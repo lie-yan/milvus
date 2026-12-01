@@ -33,8 +33,12 @@ func NumericComparisonDefinitions(boolean *types.BoolType, operands ...types.Typ
 			suffix   string
 			operator foundation.OperatorType
 		}{
-			{"eq", foundation.Equal}, {"ne", foundation.NotEqual}, {"lt", foundation.LessThan},
-			{"le", foundation.LessThanOrEqual}, {"gt", foundation.GreaterThan}, {"ge", foundation.GreaterThanOrEqual},
+			{"eq", foundation.Equal},
+			{"ne", foundation.NotEqual},
+			{"lt", foundation.LessThan},
+			{"le", foundation.LessThanOrEqual},
+			{"gt", foundation.GreaterThan},
+			{"ge", foundation.GreaterThanOrEqual},
 		} {
 			signature, err := shared.NewFunctionSignature([]types.Type{operand, operand}, boolean)
 			if err != nil {

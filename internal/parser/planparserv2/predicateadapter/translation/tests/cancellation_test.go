@@ -2,11 +2,13 @@ package translation_test
 
 import (
 	"context"
-	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"testing"
+
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
-	"testing"
+
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
 func TestMappingCancellation(t *testing.T) {
@@ -50,7 +52,6 @@ func TestMappingCancellation(t *testing.T) {
 				})
 			}
 			require.True(t, proto.Equal(expectedExport(source), candidate))
-
 		})
 	}
 }

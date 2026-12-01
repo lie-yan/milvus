@@ -115,7 +115,7 @@ func TestAbortProvenanceAndPlacement(t *testing.T) {
 	require.Nil(t, result.Candidate())
 }
 
-// Becomes cancelled at the final disposition check without timing-dependent goroutines.
+// Becomes canceled at the final disposition check without timing-dependent goroutines.
 type dispositionCancellation struct {
 	context.Context
 	checks int

@@ -97,9 +97,10 @@ func (v *importer) importLogical(source *planpb.Expr) (expressions.Expression, e
 		return nil, unsupportedSource(reason)
 	}
 	count := 2
-	if kind == trueKind {
+	switch kind {
+	case trueKind:
 		count = 0
-	} else if kind == notKind {
+	case notKind:
 		count = 1
 	}
 	var children [2]expressions.Expression

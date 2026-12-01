@@ -21,9 +21,12 @@ func TestRuntimeConstructionAndMapping(t *testing.T) {
 		milvus    planpb.OpType
 		optimizer foundation.OperatorType
 	}{
-		{planpb.OpType_Equal, foundation.Equal}, {planpb.OpType_NotEqual, foundation.NotEqual},
-		{planpb.OpType_LessThan, foundation.LessThan}, {planpb.OpType_LessEqual, foundation.LessThanOrEqual},
-		{planpb.OpType_GreaterThan, foundation.GreaterThan}, {planpb.OpType_GreaterEqual, foundation.GreaterThanOrEqual},
+		{planpb.OpType_Equal, foundation.Equal},
+		{planpb.OpType_NotEqual, foundation.NotEqual},
+		{planpb.OpType_LessThan, foundation.LessThan},
+		{planpb.OpType_LessEqual, foundation.LessThanOrEqual},
+		{planpb.OpType_GreaterThan, foundation.GreaterThan},
+		{planpb.OpType_GreaterEqual, foundation.GreaterThanOrEqual},
 	} {
 		operands := []types.Type{primitives.Int64NonNull}
 		if tc.milvus == planpb.OpType_Equal || tc.milvus == planpb.OpType_NotEqual {

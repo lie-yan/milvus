@@ -59,6 +59,7 @@ func runObserved(m *testing.M) int {
 	}
 	defer os.RemoveAll(output)
 	original := filepath.Join(root, "internal/parser/planparserv2/predicateadapter/integration/integration.go")
+	// #nosec G703 -- Fixed source path under the trusted test checkout from MILVUS_WORK_DIR.
 	source, err := os.ReadFile(original)
 	if err != nil {
 		panic(err)
@@ -81,10 +82,12 @@ func runObserved(m *testing.M) int {
 		panic(err)
 	}
 	replacement := filepath.Join(output, "integration.go")
-	if err = os.WriteFile(replacement, formatted, 0600); err != nil {
+	// #nosec G703 -- Fixed filename in the private directory created by os.MkdirTemp above.
+	if err = os.WriteFile(replacement, formatted, 0o600); err != nil {
 		panic(err)
 	}
 	rewriteOriginal := filepath.Join(root, "internal/parser/planparserv2/predicateadapter/orchestration/roundtrip.go")
+	// #nosec G703 -- Fixed source path under the trusted test checkout from MILVUS_WORK_DIR.
 	rewriteSource, err := os.ReadFile(rewriteOriginal)
 	if err != nil {
 		panic(err)
@@ -110,7 +113,8 @@ func runObserved(m *testing.M) int {
 		panic(err)
 	}
 	rewriteReplacement := filepath.Join(output, "roundtrip.go")
-	if err = os.WriteFile(rewriteReplacement, formatted, 0600); err != nil {
+	// #nosec G703 -- Fixed filename in the private directory created by os.MkdirTemp above.
+	if err = os.WriteFile(rewriteReplacement, formatted, 0o600); err != nil {
 		panic(err)
 	}
 	overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{original: replacement, rewriteOriginal: rewriteReplacement}})
@@ -118,10 +122,10 @@ func runObserved(m *testing.M) int {
 		panic(err)
 	}
 	overlayPath := filepath.Join(output, "overlay.json")
-	if err = os.WriteFile(overlayPath, overlay, 0600); err != nil {
+	if err = os.WriteFile(overlayPath, overlay, 0o600); err != nil {
 		panic(err)
 	}
-	if err = os.MkdirAll(filepath.Join(output, "bin"), 0700); err != nil {
+	if err = os.MkdirAll(filepath.Join(output, "bin"), 0o700); err != nil {
 		panic(err)
 	}
 	if err = os.Symlink(filepath.Join(root, "configs"), filepath.Join(output, "configs")); err != nil {
@@ -129,6 +133,7 @@ func runObserved(m *testing.M) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
+	// #nosec G204 -- Fixed build command; INSTALL_PATH is our private temporary directory, with no shell.
 	cmd := exec.CommandContext(ctx, "make", "build-go", "INSTALL_PATH="+filepath.Join(output, "bin"))
 	cmd.Dir = root
 	cmd.Env = append(cmd.Environ(), "GOFLAGS="+os.Getenv("GOFLAGS")+" -overlay="+overlayPath)
@@ -181,7 +186,7 @@ func (s *EmptyPipelineSuite) arm(schema *schemapb.CollectionSchema, action strin
 	data, err := json.Marshal(controls)
 	s.Require().NoError(err)
 	path := filepath.Join(s.controlDir, "control.json")
-	s.Require().NoError(os.WriteFile(path+".tmp", data, 0600))
+	s.Require().NoError(os.WriteFile(path+".tmp", data, 0o600))
 	s.Require().NoError(os.Rename(path+".tmp", path))
 	return dirs
 }
@@ -207,6 +212,11 @@ func (s *EmptyPipelineSuite) translated(dirs []string, enabled bool, outcomes ..
 		s.Require().True(entered.IndependentContext)
 		done := s.receipt(dir, "completed")
 		s.Require().False(done.Abort)
+		if i >= len(outcomes) {
+			s.T().Fatalf("missing expected outcome for receipt %d (have %d)", i, len(outcomes))
+			return
+		}
+		// #nosec G602 -- The explicit length check above returns before any out-of-range access.
 		s.Require().Equal(outcomes[i], done.Outcome)
 	}
 }

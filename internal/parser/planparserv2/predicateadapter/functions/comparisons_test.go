@@ -23,10 +23,14 @@ func TestInitialComparisonDefinitions(t *testing.T) {
 		op      foundation.OperatorType
 		operand types.Type
 	}{
-		{"i64.eq", foundation.Equal, integer}, {"i64.ne", foundation.NotEqual, integer},
-		{"i64.lt", foundation.LessThan, integer}, {"i64.le", foundation.LessThanOrEqual, integer},
-		{"i64.gt", foundation.GreaterThan, integer}, {"i64.ge", foundation.GreaterThanOrEqual, integer},
-		{"bool.eq", foundation.Equal, boolean}, {"bool.ne", foundation.NotEqual, boolean},
+		{"i64.eq", foundation.Equal, integer},
+		{"i64.ne", foundation.NotEqual, integer},
+		{"i64.lt", foundation.LessThan, integer},
+		{"i64.le", foundation.LessThanOrEqual, integer},
+		{"i64.gt", foundation.GreaterThan, integer},
+		{"i64.ge", foundation.GreaterThanOrEqual, integer},
+		{"bool.eq", foundation.Equal, boolean},
+		{"bool.ne", foundation.NotEqual, boolean},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handle, err := catalog.ComparisonFunction(tc.op, tc.operand, tc.operand)

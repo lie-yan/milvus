@@ -1,8 +1,7 @@
 package functions
 
 import (
-	"errors"
-
+	"github.com/cockroachdb/errors"
 	shared "github.com/lie-yan/predicate-optimization/functions"
 	functioninterfaces "github.com/lie-yan/predicate-optimization/functions/interfaces"
 	valueinterfaces "github.com/lie-yan/predicate-optimization/values/interfaces"

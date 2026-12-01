@@ -19,7 +19,7 @@ func TestConcurrentRoundTripIsolation(t *testing.T) {
 	// Empty-pipeline expectation; use configuration-specific candidates when adding passes.
 	expected := proto.Clone(input.Original)
 	const attempts = 4
-	const rejected, cancelled = 2, 3
+	const rejected, canceled = 2, 3
 	results := make([]orchestration.AttemptResult, attempts)
 	errors := make([]error, attempts)
 	placementCalls := make([]int, attempts)
@@ -45,7 +45,7 @@ func TestConcurrentRoundTripIsolation(t *testing.T) {
 				switch i {
 				case rejected:
 					return merr.ErrQueryPlan
-				case cancelled:
+				case canceled:
 					cancel()
 				}
 				return nil
@@ -72,10 +72,10 @@ func TestConcurrentRoundTripIsolation(t *testing.T) {
 	require.Equal(t, orchestration.StageValidate, results[rejected].Report().Stage)
 	require.ErrorIs(t, results[rejected].Report().Cause, merr.ErrQueryPlan)
 	require.Nil(t, results[rejected].Candidate())
-	require.True(t, orchestration.IsAdapterAbort(errors[cancelled]))
-	require.ErrorIs(t, errors[cancelled], context.Canceled)
-	require.Equal(t, orchestration.StageValidate, results[cancelled].Report().Stage)
-	require.Nil(t, results[cancelled].Candidate())
+	require.True(t, orchestration.IsAdapterAbort(errors[canceled]))
+	require.ErrorIs(t, errors[canceled], context.Canceled)
+	require.Equal(t, orchestration.StageValidate, results[canceled].Report().Stage)
+	require.Nil(t, results[canceled].Candidate())
 
 	// All attempts have returned before any candidate is mutated.
 	first, second := results[0].Candidate(), results[1].Candidate()

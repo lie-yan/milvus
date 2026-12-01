@@ -139,7 +139,8 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 			vectors[2*i] = float32(i + 1)
 			nullable.ValidData[i] = i%2 == 0
 		}
-		fields := []*schemapb.FieldData{integration.NewInt64FieldData("pk", rows), integration.NewInt64FieldData("i", rows), integration.NewInt64FieldDataWithStart("j", rows, 1), nullable,
+		fields := []*schemapb.FieldData{
+			integration.NewInt64FieldData("pk", rows), integration.NewInt64FieldData("i", rows), integration.NewInt64FieldDataWithStart("j", rows, 1), nullable,
 			{FieldName: "narrow", Type: schemapb.DataType_Int32, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{Data: &schemapb.ScalarField_IntData{IntData: &schemapb.IntArray{Data: narrow}}}}},
 			{FieldName: "f", Type: schemapb.DataType_Float, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{Data: &schemapb.ScalarField_FloatData{FloatData: &schemapb.FloatArray{Data: floats}}}}},
 			{FieldName: "text", Type: schemapb.DataType_VarChar, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{Data: &schemapb.ScalarField_StringData{StringData: &schemapb.StringArray{Data: texts}}}}},

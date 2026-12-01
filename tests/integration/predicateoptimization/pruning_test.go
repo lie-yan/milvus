@@ -67,7 +67,7 @@ func (s *EmptyPipelineSuite) TestSegmentPruning() {
 		insert, err := s.Cluster.MilvusClient.Insert(ctx, &milvuspb.InsertRequest{
 			CollectionName: name,
 			FieldsData: []*schemapb.FieldData{
-				&schemapb.FieldData{FieldName: "cluster_key", Type: schemapb.DataType_Int64, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{Data: &schemapb.ScalarField_LongData{LongData: &schemapb.LongArray{Data: keys}}}}},
+				{FieldName: "cluster_key", Type: schemapb.DataType_Int64, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{Data: &schemapb.ScalarField_LongData{LongData: &schemapb.LongArray{Data: keys}}}}},
 				integration.NewFloatVectorFieldData("vec", rows, dim),
 			},
 			HashKeys: integration.GenerateHashKeys(rows),

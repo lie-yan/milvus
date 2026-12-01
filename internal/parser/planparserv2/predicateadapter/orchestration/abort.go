@@ -2,7 +2,8 @@ package orchestration
 
 import (
 	"context"
-	"errors"
+
+	"github.com/cockroachdb/errors"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/translation"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"

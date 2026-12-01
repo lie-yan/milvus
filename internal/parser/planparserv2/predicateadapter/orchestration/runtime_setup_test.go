@@ -13,11 +13,11 @@ import (
 
 func TestRoundTripGatePrecedesRuntimeAcquisition(t *testing.T) {
 	input := gateInput(t)
-	for _, missing := range []string{"context", "source", "schema", "validator", "cancelled"} {
+	for _, missing := range []string{"context", "source", "schema", "validator", "canceled"} {
 		t.Run(missing, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			var attemptContext context.Context = ctx
+			attemptContext := ctx
 			in := input
 			validate := func(*planpb.Expr) error { t.Fatal("invalid attempt reached validator"); return nil }
 			var expected error = merr.ErrServiceInternal
@@ -30,7 +30,7 @@ func TestRoundTripGatePrecedesRuntimeAcquisition(t *testing.T) {
 				in.SchemaView = nil
 			case "validator":
 				validate = nil
-			case "cancelled":
+			case "canceled":
 				cancel()
 				expected = context.Canceled
 			}

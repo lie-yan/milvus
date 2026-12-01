@@ -70,8 +70,10 @@ func New(runtime Runtime, view *schema.View, primitives adapterruntime.Primitive
 		typ   *types.IntType
 		width types.IntWidth
 	}{
-		{primitives.Int8NonNull, types.Int8}, {primitives.Int16NonNull, types.Int16},
-		{primitives.Int32NonNull, types.Int32}, {integer, types.Int64},
+		{primitives.Int8NonNull, types.Int8},
+		{primitives.Int16NonNull, types.Int16},
+		{primitives.Int32NonNull, types.Int32},
+		{integer, types.Int64},
 	} {
 		if slot.typ == nil || slot.typ.IntegerWidth() != slot.width || slot.typ.Nullability() != foundation.NonNull {
 			return nil, merr.WrapErrServiceInternalMsg("predicate translation: inconsistent integer descriptor")

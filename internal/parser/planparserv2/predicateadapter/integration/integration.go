@@ -3,7 +3,8 @@ package integration
 
 import (
 	"context"
-	"errors"
+
+	"github.com/cockroachdb/errors"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
 	adapterschema "github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/schema"

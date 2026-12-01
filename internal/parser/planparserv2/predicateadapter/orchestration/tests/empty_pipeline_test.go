@@ -21,8 +21,10 @@ func TestEmptyPipelineMixedMappingsAndMetadata(t *testing.T) {
 		{FieldID: 101, Name: "left", DataType: schemapb.DataType_Int16, IsClusteringKey: true},
 		{FieldID: 102, Name: "right", DataType: schemapb.DataType_Int16},
 		{FieldID: 103, Name: "float", DataType: schemapb.DataType_Float},
-		{FieldID: 104, Name: "text", DataType: schemapb.DataType_VarChar, IsPrimaryKey: true, IsPartitionKey: true,
-			TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "20"}}},
+		{
+			FieldID: 104, Name: "text", DataType: schemapb.DataType_VarChar, IsPrimaryKey: true, IsPartitionKey: true,
+			TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "20"}},
+		},
 		{FieldID: 105, Name: "nullable", DataType: schemapb.DataType_Double, Nullable: true},
 	}}
 	helper, err := typeutil.CreateSchemaHelper(fields)

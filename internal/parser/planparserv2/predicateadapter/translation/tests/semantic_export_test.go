@@ -102,8 +102,10 @@ func TestSemanticExportFieldMetadata(t *testing.T) {
 			require.NoError(t, err)
 			translator, err := translation.New(runtime, view, runtime.Types())
 			require.NoError(t, err)
-			expected := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64,
-				IsPrimaryKey: field.IsPrimaryKey, IsAutoID: field.AutoID, IsPartitionKey: field.IsPartitionKey, IsClusteringKey: field.IsClusteringKey}
+			expected := &planpb.ColumnInfo{
+				FieldId: 101, DataType: schemapb.DataType_Int64,
+				IsPrimaryKey: field.IsPrimaryKey, IsAutoID: field.AutoID, IsPartitionKey: field.IsPartitionKey, IsClusteringKey: field.IsClusteringKey,
+			}
 			source := unarySource(proto.Clone(expected).(*planpb.ColumnInfo), planpb.OpType_Equal, integerSource(7))
 			source.IsTemplate = true
 			source.GetUnaryRangeExpr().TemplateVariableName = "bound"

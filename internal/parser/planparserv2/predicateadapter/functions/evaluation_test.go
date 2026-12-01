@@ -1,9 +1,9 @@
 package functions
 
 import (
-	"errors"
 	"testing"
 
+	"github.com/cockroachdb/errors"
 	"github.com/lie-yan/predicate-optimization/foundation"
 	shared "github.com/lie-yan/predicate-optimization/functions"
 	"github.com/lie-yan/predicate-optimization/types"

@@ -2,8 +2,8 @@ package translation
 
 import (
 	"context"
-	"errors"
 
+	"github.com/cockroachdb/errors"
 	"github.com/lie-yan/predicate-optimization/expressions"
 	shared "github.com/lie-yan/predicate-optimization/functions"
 	valueinterfaces "github.com/lie-yan/predicate-optimization/values/interfaces"

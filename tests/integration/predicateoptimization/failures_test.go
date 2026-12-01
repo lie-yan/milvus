@@ -70,7 +70,7 @@ func (s *EmptyPipelineSuite) verifyFailures(ctx context.Context, name string, sc
 		r.Equal(merr.Status(merr.ErrServiceInternal).GetRetriable(), wire.GetRetriable(), tc.name)
 	}
 	dirs := s.arm(schema, "pause", "i > 7")
-	defer os.WriteFile(filepath.Join(dirs[0], "release"), nil, 0600)
+	defer os.WriteFile(filepath.Join(dirs[0], "release"), nil, 0o600)
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	finished := make(chan error, 1)
@@ -89,7 +89,7 @@ func (s *EmptyPipelineSuite) verifyFailures(ctx context.Context, name string, sc
 	}
 	_, err := os.Stat(filepath.Join(dirs[0], "completed.json"))
 	r.True(os.IsNotExist(err), "translation must still be paused when the client returns")
-	r.NoError(os.WriteFile(filepath.Join(dirs[0], "release"), nil, 0600))
+	r.NoError(os.WriteFile(filepath.Join(dirs[0], "release"), nil, 0o600))
 	done := s.receipt(dirs[0], "completed")
 	r.False(done.Abort)
 	r.Equal(orchestration.OutcomeTranslated, done.Outcome)

@@ -88,7 +88,6 @@ func TestRoundTripImportCoverageOutcomes(t *testing.T) {
 			}
 		})
 	}
-
 }
 
 func TestRoundTripPlacementFailuresAndCancellation(t *testing.T) {
@@ -157,9 +156,9 @@ func TestRoundTripAttemptsRemainIndependent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, orchestration.OutcomeRetainedAfterFailure, retained.Outcome())
 	require.Nil(t, retained.Candidate())
-	cancelled, cancel := context.WithCancel(context.Background())
+	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	aborted, err := orchestration.RoundTrip(cancelled, input, placement)
+	aborted, err := orchestration.RoundTrip(canceled, input, placement)
 	require.True(t, orchestration.IsAdapterAbort(err))
 	require.Nil(t, aborted.Candidate())
 

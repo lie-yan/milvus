@@ -2,10 +2,10 @@ package translation
 
 import (
 	"context"
-	"errors"
 	"math"
 	"testing"
 
+	"github.com/cockroachdb/errors"
 	"github.com/lie-yan/predicate-optimization/expressions"
 	"github.com/lie-yan/predicate-optimization/types"
 	valueinterfaces "github.com/lie-yan/predicate-optimization/values/interfaces"
@@ -148,7 +148,6 @@ func TestOperandImportCoverageCoverageAndDefects(t *testing.T) {
 	_, reason, err := translator.readLiteralOperand(unknown, translator.primitives.Int64NonNull)
 	require.NoError(t, err)
 	require.Equal(t, excludedScopeOrVersion, reason)
-
 }
 
 // Public payload views deliberately hide the factory's concrete Value representation.

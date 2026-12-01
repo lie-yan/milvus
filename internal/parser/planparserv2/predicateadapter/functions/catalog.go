@@ -86,7 +86,8 @@ func (b *FunctionCatalogBuilder) Build() (*FunctionCatalog, error) {
 	if err := b.checkOpen(); err != nil {
 		return nil, err
 	}
-	catalog := &FunctionCatalog{entries: b.state.entries,
+	catalog := &FunctionCatalog{
+		entries:    b.state.entries,
 		byName:     make(map[FunctionName]*overloadSet),
 		byBuiltIn:  make(map[shared.BuiltInFunctionName]*overloadSet),
 		byOperator: make(map[foundation.OperatorType]*overloadSet),

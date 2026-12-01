@@ -30,7 +30,7 @@ func TestGateRequiredInputsAndProceed(t *testing.T) {
 	placement := func(*planpb.Expr) error { t.Fatal("gate invoked placement"); return nil }
 	for _, missing := range []string{"context", "source", "schema", "placement"} {
 		t.Run(missing, func(t *testing.T) {
-			in, ctx, check := input, context.Context(context.Background()), placement
+			in, ctx, check := input, context.Background(), placement
 			switch missing {
 			case "context":
 				ctx = nil

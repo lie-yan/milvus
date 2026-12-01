@@ -2,9 +2,9 @@ package translation_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
+	"github.com/cockroachdb/errors"
 	"github.com/lie-yan/predicate-optimization/expressions"
 	expressioninterfaces "github.com/lie-yan/predicate-optimization/expressions/interfaces"
 	"github.com/lie-yan/predicate-optimization/foundation"

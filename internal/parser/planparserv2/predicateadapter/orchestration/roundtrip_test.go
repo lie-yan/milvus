@@ -59,11 +59,11 @@ func TestRoundTripStageFailures(t *testing.T) {
 	input := gateInput(t)
 	before := proto.Clone(input.Original)
 	for _, stage := range []Stage{StageSetup, StageImport, StageExport} {
-		for _, cancelled := range []bool{false, true} {
+		for _, canceled := range []bool{false, true} {
 			ctx, cancel := context.WithCancel(context.Background())
 			build := func(in AttemptInput, runtime *adapterruntime.Runtime) (pairedTranslator, error) {
 				if stage == StageSetup {
-					if cancelled {
+					if canceled {
 						cancel()
 					}
 					return nil, merr.ErrServiceInternal
@@ -73,7 +73,7 @@ func TestRoundTripStageFailures(t *testing.T) {
 					return nil, err
 				}
 				fault := &faultTranslator{pairedTranslator: translator, stage: stage}
-				if cancelled {
+				if canceled {
 					fault.cancel = cancel
 				}
 				return fault, nil
@@ -82,10 +82,10 @@ func TestRoundTripStageFailures(t *testing.T) {
 			require.Nil(t, result.Candidate())
 			require.Equal(t, stage, result.Report().Stage)
 			require.True(t, proto.Equal(before, input.Original))
-			if cancelled || stage == StageSetup || stage == StageImport {
+			if canceled || stage == StageSetup || stage == StageImport {
 				require.True(t, IsAdapterAbort(err))
 				require.Equal(t, OutcomeUnknown, result.Outcome())
-				if cancelled {
+				if canceled {
 					require.ErrorIs(t, err, context.Canceled)
 				} else {
 					require.ErrorIs(t, err, merr.ErrServiceInternal)

@@ -63,6 +63,7 @@ func (v scalarPeer) EqualsTo(other valueinterfaces.Value) bool {
 		return v.integer == other.(valueinterfaces.IntegerValue).Integer()
 	}
 }
+
 func (v scalarPeer) WithNullability(n foundation.Nullability) (valueinterfaces.Value, error) {
 	typ, err := v.typ.WithNullability(n)
 	if err != nil {

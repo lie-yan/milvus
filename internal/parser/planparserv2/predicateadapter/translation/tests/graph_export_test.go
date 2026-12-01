@@ -31,9 +31,12 @@ func TestGraphExportChangedOperandsAndNaryLogic(t *testing.T) {
 	}
 	// All six operators are recovered from the new handle, including reversed inequalities.
 	for _, tc := range []struct{ op, reverse planpb.OpType }{
-		{planpb.OpType_Equal, planpb.OpType_Equal}, {planpb.OpType_NotEqual, planpb.OpType_NotEqual},
-		{planpb.OpType_LessThan, planpb.OpType_GreaterThan}, {planpb.OpType_LessEqual, planpb.OpType_GreaterEqual},
-		{planpb.OpType_GreaterThan, planpb.OpType_LessThan}, {planpb.OpType_GreaterEqual, planpb.OpType_LessEqual},
+		{planpb.OpType_Equal, planpb.OpType_Equal},
+		{planpb.OpType_NotEqual, planpb.OpType_NotEqual},
+		{planpb.OpType_LessThan, planpb.OpType_GreaterThan},
+		{planpb.OpType_LessEqual, planpb.OpType_GreaterEqual},
+		{planpb.OpType_GreaterThan, planpb.OpType_LessThan},
+		{planpb.OpType_GreaterEqual, planpb.OpType_LessEqual},
 	} {
 		handle, err := runtime.ComparisonFunction(tc.op, ref.Type(), ref.Type())
 		require.NoError(t, err)

@@ -2,8 +2,8 @@ package orchestration
 
 import (
 	"context"
-	"errors"
 
+	"github.com/cockroachdb/errors"
 	"github.com/lie-yan/predicate-optimization/expressions"
 
 	adapterruntime "github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/runtime"
@@ -47,8 +47,8 @@ func roundTrip(ctx context.Context, input AttemptInput, validateExpr func(*planp
 	}
 	report := Report{}
 	runtime, err := load()
-	if cancelled := ctx.Err(); cancelled != nil {
-		return newAbortResult(StageSetup, report, cancelled)
+	if canceled := ctx.Err(); canceled != nil {
+		return newAbortResult(StageSetup, report, canceled)
 	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || IsAdapterAbort(err) {

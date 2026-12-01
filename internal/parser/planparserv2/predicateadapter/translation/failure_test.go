@@ -2,9 +2,9 @@ package translation
 
 import (
 	"context"
-	"errors"
 	"testing"
 
+	"github.com/cockroachdb/errors"
 	shared "github.com/lie-yan/predicate-optimization/functions"
 	"github.com/stretchr/testify/require"
 
@@ -28,7 +28,7 @@ func TestFailureProvenanceAndCause(t *testing.T) {
 		require.ErrorIs(t, wrapped, merr.ErrServiceInternal)
 	}
 	// Cancellation remains recognizable even if a lower layer carries additional failure provenance.
-	cancelled := newFailure(TranslationDefect, StageImport, errors.Join(shared.ErrContractViolation, context.Canceled))
-	require.ErrorIs(t, cancelled, context.Canceled)
-	require.ErrorIs(t, cancelled, shared.ErrContractViolation)
+	canceled := newFailure(TranslationDefect, StageImport, errors.Join(shared.ErrContractViolation, context.Canceled))
+	require.ErrorIs(t, canceled, context.Canceled)
+	require.ErrorIs(t, canceled, shared.ErrContractViolation)
 }
