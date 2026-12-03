@@ -33,7 +33,15 @@ type pairedTranslator interface {
 
 // Builds from the acquired runtime without schema refresh.
 func newTranslator(input AttemptInput, runtime *adapterruntime.Runtime) (pairedTranslator, error) {
-	return translation.New(runtime, input.SchemaView, runtime.Types())
+	translator, err := translation.New(runtime, input.SchemaView, runtime.Types())
+	if err != nil {
+		return nil, err
+	}
+	// Check the concrete pointer before converting it to pairedTranslator.
+	if translator == nil {
+		return nil, merr.WrapErrServiceInternalMsg("predicate orchestration: missing translator")
+	}
+	return translator, nil
 }
 
 // Shares the production sequence with tests without mutable global hooks.
@@ -69,7 +77,14 @@ func roundTrip(ctx context.Context, input AttemptInput, validateExpr func(*planp
 	if err != nil {
 		return newFailureResult(ctx, StageImport, report, err, true)
 	}
-	root, err := optimize(ctx, imported.Root(), runtime)
+	if imported == nil {
+		return newFailureResult(ctx, StageImport, report, merr.WrapErrServiceInternalMsg("predicate orchestration: missing import result"), false)
+	}
+	importedRoot := imported.Root()
+	if importedRoot == nil {
+		return newFailureResult(ctx, StageImport, report, merr.WrapErrServiceInternalMsg("predicate orchestration: missing imported root"), false)
+	}
+	root, err := optimize(ctx, importedRoot, runtime)
 	if err != nil {
 		return newFailureResult(ctx, StageRewrite, report, err, true)
 	}
@@ -80,6 +95,9 @@ func roundTrip(ctx context.Context, input AttemptInput, validateExpr func(*planp
 	}
 	if err := ctx.Err(); err != nil {
 		return newAbortResult(StageValidate, report, err)
+	}
+	if candidate == nil {
+		return newFailureResult(ctx, StageExport, report, merr.WrapErrServiceInternalMsg("predicate orchestration: missing export candidate"), false)
 	}
 	if err := validateExpr(candidate); err != nil {
 		return newFailureResult(ctx, StageValidate, report, err, true)

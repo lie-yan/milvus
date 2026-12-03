@@ -60,12 +60,12 @@ func TestPredicateOptimizationRetainsOriginal(t *testing.T) {
 	}
 }
 
-func TestPredicateOptimizationAborts(t *testing.T) {
+func TestPredicateOptimizationSetupFallback(t *testing.T) {
 	helper, original := integrationFixture(t)
-	for _, kind := range []string{"missing helper", "inconsistent membership", "missing original", "unsafe source", "translator setup", "unknown outcome"} {
+	for _, kind := range []string{"missing helper", "inconsistent membership", "translator setup", "unknown outcome"} {
 		t.Run(kind, func(t *testing.T) {
-			h, source := helper, original
-			cause := merr.ErrServiceInternal
+			h := helper
+			before := proto.Clone(original)
 			switch kind {
 			case "missing helper":
 				h = nil
@@ -74,26 +74,28 @@ func TestPredicateOptimizationAborts(t *testing.T) {
 				fields := proto.Clone(&schemapb.CollectionSchema{Fields: helper.TopLevelFields()}).(*schemapb.CollectionSchema).Fields
 				patch := mockey.Mock((*typeutil.SchemaHelper).TopLevelFields).Return(fields).Build()
 				defer patch.UnPatch()
-			case "missing original":
-				source = nil
-			case "unsafe source":
-				source = &planpb.Expr{}
 			case "translator setup":
-				cause = merr.ErrServiceUnavailable
-				patch := mockey.Mock(translation.New).Return(nil, cause).Build()
+				patch := mockey.Mock(translation.New).Return(nil, merr.ErrServiceUnavailable).Build()
 				defer patch.UnPatch()
 			case "unknown outcome":
 				patch := mockey.Mock(orchestration.Optimize).Return(orchestration.AttemptResult{}, nil).Build()
 				defer patch.UnPatch()
 			}
-			got, err := Apply(h, source, acceptCandidate)
-			require.Nil(t, got)
-			require.ErrorIs(t, err, cause)
-			require.True(t, IsFailure(merr.Wrap(err, "outer parser caller")))
-			if kind == "translator setup" || kind == "unsafe source" || kind == "missing original" {
-				require.True(t, orchestration.IsAdapterAbort(err))
-			}
+			got, err := Apply(h, original, acceptCandidate)
+			require.NoError(t, err)
+			require.Same(t, original, got)
+			require.True(t, proto.Equal(before, original))
 		})
+	}
+}
+
+func TestPredicateOptimizationRejectsMissingOriginal(t *testing.T) {
+	helper, _ := integrationFixture(t)
+	for _, original := range []*planpb.Expr{nil, {}} {
+		got, err := Apply(helper, original, acceptCandidate)
+		require.Nil(t, got)
+		require.ErrorIs(t, err, merr.ErrServiceInternal)
+		require.True(t, IsFailure(merr.Wrap(err, "outer parser caller")))
 	}
 	require.False(t, IsFailure(merr.ErrServiceInternal), "error code alone is not provenance")
 }
@@ -122,8 +124,7 @@ func TestPredicateOptimizationCandidateValidator(t *testing.T) {
 		require.True(t, proto.Equal(before, original))
 	}
 	got, err := Apply(helper, original, nil)
-	require.Nil(t, got)
-	require.True(t, IsFailure(err))
-	require.True(t, orchestration.IsAdapterAbort(err))
-	require.ErrorIs(t, err, merr.ErrServiceInternal)
+	require.NoError(t, err)
+	require.Same(t, original, got)
+	require.True(t, proto.Equal(before, original))
 }

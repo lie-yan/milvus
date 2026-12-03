@@ -108,6 +108,8 @@ func TestUnaryComparisonImportCoverage(t *testing.T) {
 			e.GetUnaryRangeExpr().Op = planpb.OpType_TextMatch
 			e.GetUnaryRangeExpr().ExtraValues = []*planpb.GenericValue{integerSource(1)}
 		}, translation.UnsupportedExpression},
+		{"unknown unary metadata", func(e *planpb.Expr) { e.GetUnaryRangeExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 1}) }, translation.UnsupportedExpression},
+		{"scalar extra values", func(e *planpb.Expr) { e.GetUnaryRangeExpr().ExtraValues = []*planpb.GenericValue{integerSource(1)} }, translation.UnsupportedExpression},
 		{"future operator", func(e *planpb.Expr) { e.GetUnaryRangeExpr().Op = 999 }, translation.UnsupportedExpression},
 		{"unknown literal", func(e *planpb.Expr) { e.GetUnaryRangeExpr().Value.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 1}) }, translation.UnsupportedExpression},
 	} {

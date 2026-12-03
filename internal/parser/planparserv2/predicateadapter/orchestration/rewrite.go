@@ -31,7 +31,7 @@ func rewrite(ctx context.Context, root expressions.Expression, runtime *adapterr
 	return applyRewriters(ctx, root, rewriteRules(runtime))
 }
 
-// Keeps intermediate immutable graphs private and checks cancellation between passes.
+// Requires an admitted nonnil root; keeps intermediate graphs private and checks cancellation between passes.
 func applyRewriters(ctx context.Context, root expressions.Expression, rules []rewriter.ExpressionRewriter[struct{}]) (expressions.Expression, error) {
 	for i, rule := range rules {
 		if err := ctx.Err(); err != nil {
@@ -40,6 +40,9 @@ func applyRewriters(ctx context.Context, root expressions.Expression, rules []re
 		next, err := rewriter.NewExpressionTreeRewriter[struct{}](rule).Rewrite(root, struct{}{})
 		if err != nil {
 			return nil, merr.Wrapf(err, "predicate rewrite pass %d", i+1)
+		}
+		if next == nil {
+			return nil, merr.WrapErrServiceInternalMsg("predicate rewrite pass %d returned no root", i+1)
 		}
 		root = next
 	}

@@ -76,17 +76,19 @@ func (t *Translator) readFieldOperand(source *planpb.ColumnInfo) (fieldOperand, 
 		if err != nil {
 			return fieldOperand{}, noLimitation, newFailure(UnsafeSource, StageImport, merr.WrapErrServiceInternalErr(err, "predicate translation: missing VARCHAR bound"))
 		}
-		maxBytes, err := strconv.ParseUint(bound, 10, 64)
+		// DDL parses signed decimal bounds, including a leading plus sign.
+		maxLength, err := strconv.ParseInt(bound, 10, 64)
 		if err != nil {
 			return fieldOperand{}, noLimitation, newFailure(UnsafeSource, StageImport, merr.WrapErrServiceInternalErr(err, "predicate translation: invalid VARCHAR bound"))
 		}
-		if maxBytes == 0 {
-			return fieldOperand{}, noLimitation, sourceDefect("invalid zero VARCHAR schema bound")
+		if maxLength <= 0 {
+			return fieldOperand{}, noLimitation, sourceDefect("nonpositive VARCHAR schema bound")
 		}
 		nullability := foundation.NonNull
 		if field.GetNullable() {
 			nullability = foundation.MayNull
 		}
+		maxBytes := uint64(maxLength)
 		typ, err = types.NewVarCharType(&maxBytes, nullability)
 		if err != nil {
 			return fieldOperand{}, noLimitation, newFailure(UnsafeSource, StageImport, err)

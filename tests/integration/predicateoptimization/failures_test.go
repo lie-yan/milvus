@@ -20,6 +20,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -33,41 +34,51 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Exercise real server abort projection and client cancellation during a paused translation.
+// Exercise successful fallback after an adapter abort and client cancellation during a paused translation.
 func (s *EmptyPipelineSuite) verifyFailures(ctx context.Context, name string, schema *schemapb.CollectionSchema, search *milvuspb.SearchRequest) {
 	r := s.Require()
-	s.setEnabled(ctx, true)
 	c := s.Cluster.MilvusClient
 	calls := []struct {
 		name, source string
-		call         func() (*commonpb.Status, error)
+		call         func() ([]int64, []float32)
 	}{
-		{"query", "i > 7", func() (*commonpb.Status, error) {
-			v, e := c.Query(ctx, &milvuspb.QueryRequest{CollectionName: name, Expr: "i > 7", OutputFields: []string{"pk"}})
-			return v.GetStatus(), e
+		{"query", "i > 7", func() ([]int64, []float32) {
+			v, e := c.Query(ctx, &milvuspb.QueryRequest{CollectionName: name, Expr: "i > 7", OutputFields: []string{"pk"}, ConsistencyLevel: commonpb.ConsistencyLevel_Strong})
+			r.NoError(merr.CheckRPCCall(v, e), "query")
+			ids := append([]int64(nil), v.GetFieldsData()[0].GetScalars().GetLongData().GetData()...)
+			sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+			return ids, nil
 		}},
-		{"search", "i > 7", func() (*commonpb.Status, error) {
+		{"search", "i > 7", func() ([]int64, []float32) {
 			v, e := c.Search(ctx, proto.Clone(search).(*milvuspb.SearchRequest))
-			return v.GetStatus(), e
+			r.NoError(merr.CheckRPCCall(v, e), "search")
+			return v.GetResults().GetIds().GetIntId().GetData(), v.GetResults().GetScores()
 		}},
-		{"scorer", "i < 12", func() (*commonpb.Status, error) {
+		{"scorer", "i < 12", func() ([]int64, []float32) {
 			request := proto.Clone(search).(*milvuspb.SearchRequest)
 			request.Dsl = "i + 1 < 20"
 			request.FunctionScore = &schemapb.FunctionScore{Functions: []*schemapb.FunctionSchema{{Name: "boost", Type: schemapb.FunctionType_Rerank, Params: []*commonpb.KeyValuePair{{Key: "reranker", Value: "boost"}, {Key: "filter", Value: "i < 12"}, {Key: "weight", Value: "2"}}}}}
 			v, e := c.Search(ctx, request)
-			return v.GetStatus(), e
+			r.NoError(merr.CheckRPCCall(v, e), "scorer")
+			return v.GetResults().GetIds().GetIntId().GetData(), v.GetResults().GetScores()
 		}},
 	}
 	for _, tc := range calls {
-		dirs := s.arm(schema, "unsafe", tc.source)
-		wire, err := tc.call()
-		r.NoError(err, tc.name)
+		s.setEnabled(ctx, false)
+		dirs := s.arm(schema, "observe", tc.source)
+		baselineIDs, baselineScores := tc.call()
+		r.NotEmpty(baselineIDs, tc.name)
+		s.translated(dirs, false)
+
+		s.setEnabled(ctx, true)
+		dirs = s.arm(schema, "unsafe", tc.source)
+		ids, scores := tc.call()
+		// The internal abort remains observable, but Apply retains the original predicate.
 		done := s.receipt(dirs[0], "completed")
 		r.True(done.Abort, tc.name)
-		r.Equal(merr.Code(merr.ErrServiceInternal), done.Code)
-		r.Equal(done.Code, wire.GetCode(), tc.name)
-		r.NotEqual("true", wire.GetExtraInfo()["is_input_error"], tc.name)
-		r.Equal(merr.Status(merr.ErrServiceInternal).GetRetriable(), wire.GetRetriable(), tc.name)
+		r.Equal(merr.Code(merr.ErrServiceInternal), done.Code, tc.name)
+		r.Equal(baselineIDs, ids, tc.name)
+		r.Equal(baselineScores, scores, tc.name)
 	}
 	dirs := s.arm(schema, "pause", "i > 7")
 	defer os.WriteFile(filepath.Join(dirs[0], "release"), nil, 0o600)

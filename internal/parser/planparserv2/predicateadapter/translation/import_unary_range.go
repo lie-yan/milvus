@@ -3,7 +3,6 @@ package translation
 import (
 	"github.com/lie-yan/predicate-optimization/expressions"
 
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/internal/assertions"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
@@ -17,10 +16,14 @@ type unaryRangeOperands struct {
 
 // Admits scalar comparisons supported by the catalog without implicit conversion.
 func (v *importer) readUnaryRangeOperands(node *planpb.Expr_UnaryRangeExpr) (unaryRangeOperands, error) {
-	// Milvus supplies a populated plan; only translation coverage needs checking here.
-	assertions.NotNilPointer(node)
+	if node == nil || node.UnaryRangeExpr == nil {
+		return unaryRangeOperands{}, sourceDefect("missing unary range")
+	}
 	n := node.UnaryRangeExpr
-	assertions.NotNilPointer(n)
+	// Paired translation cannot preserve unknown fields or operator-specific options.
+	if len(n.ProtoReflect().GetUnknown()) != 0 || len(n.ExtraValues) != 0 {
+		return unaryRangeOperands{}, unsupportedSource(excludedScopeOrVersion)
+	}
 	switch n.Op {
 	case planpb.OpType_Equal, planpb.OpType_NotEqual, planpb.OpType_LessThan, planpb.OpType_LessEqual, planpb.OpType_GreaterThan, planpb.OpType_GreaterEqual:
 	default:

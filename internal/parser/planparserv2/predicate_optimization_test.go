@@ -3,6 +3,7 @@ package planparserv2
 import (
 	"context"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/bytedance/mockey"
@@ -10,6 +11,7 @@ import (
 	shared "github.com/lie-yan/predicate-optimization/functions"
 	functioninterfaces "github.com/lie-yan/predicate-optimization/functions/interfaces"
 	valueinterfaces "github.com/lie-yan/predicate-optimization/values/interfaces"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
@@ -693,5 +695,185 @@ func TestPredicateOptimizationTouchstoneWiring(t *testing.T) {
 				require.True(t, proto.Equal(original, output))
 			})
 		}
+	}
+}
+
+func TestPredicateOptimizationVarCharBounds(t *testing.T) {
+	enablePredicateOptimization(t)
+	for _, tc := range []struct {
+		name, bound, value string
+		translated         bool
+	}{
+		{"plain", "32", "a", true},
+		{"signed positive", "+32", "a", true},
+		{"at byte bound", "32", strings.Repeat("é", 16), true},
+		{"over byte bound", "32", strings.Repeat("é", 17), false},
+		{"signed over byte bound", "+32", strings.Repeat("é", 17), false},
+		{"missing", "", "a", false},
+		{"zero", "0", "a", false},
+		{"negative", "-32", "a", false},
+		{"malformed", "bad", "a", false},
+		{"signed overflow", "9223372036854775808", "a", false},
+		{"unsigned overflow", "18446744073709551616", "a", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := &schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 101, Name: "s", DataType: schemapb.DataType_VarChar}}}
+			if tc.name != "missing" {
+				schema.Fields[0].TypeParams = []*commonpb.KeyValuePair{{Key: "max_length", Value: tc.bound}}
+			}
+			beforeSchema := proto.Clone(schema)
+			helper, err := typeutil.CreateSchemaHelper(schema)
+			require.NoError(t, err)
+			params := paramtable.Get()
+			key := params.ProxyCfg.EnablePredicateOptimization.Key
+			require.NoError(t, params.Save(key, "false"))
+			source := `s == "` + tc.value + `"`
+			legacy, err := ParseExpr(helper, source, nil)
+			require.NoError(t, err, "query parsing is separate from DDL schema validation")
+			require.NoError(t, params.Save(key, "true"))
+			var original, before *planpb.Expr
+			var outcome orchestration.Outcome
+			var attemptErr error
+			calls := 0
+			var run func(context.Context, orchestration.AttemptInput, func(*planpb.Expr) error) (orchestration.AttemptResult, error)
+			patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(ctx context.Context, input orchestration.AttemptInput, validate func(*planpb.Expr) error) (orchestration.AttemptResult, error) {
+				calls++
+				original, before = input.Original, proto.Clone(input.Original).(*planpb.Expr)
+				result, err := run(ctx, input, validate)
+				outcome, attemptErr = result.Outcome(), err
+				return result, err
+			}).Build()
+			defer patch.UnPatch()
+			got, err := ParseExpr(helper, source, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, calls)
+			require.True(t, proto.Equal(legacy, got))
+			require.True(t, proto.Equal(before, original))
+			require.True(t, proto.Equal(beforeSchema, schema))
+			t.Logf("outcome=%v attempt error=%v retained=%v", outcome, attemptErr, got == original)
+			// Confirm actual failure retention even when the desired translation assertion fails.
+			if attemptErr != nil || outcome != orchestration.OutcomeTranslated {
+				assert.Same(t, original, got)
+			}
+			if tc.translated {
+				assert.NoError(t, attemptErr)
+				assert.Equal(t, orchestration.OutcomeTranslated, outcome)
+				assert.NotSame(t, original, got)
+			} else {
+				assert.Same(t, original, got)
+			}
+		})
+	}
+}
+
+func TestPredicateOptimizationTextMetadataRetention(t *testing.T) {
+	params := paramtable.Get()
+	key := params.ProxyCfg.EnablePredicateOptimization.Key
+	previous := params.ProxyCfg.EnablePredicateOptimization.GetValue()
+	require.NoError(t, params.Save(key, "false"))
+	t.Cleanup(func() { require.NoError(t, params.Save(key, previous)) })
+	schema := newTestSchema(true)
+	enableMatch(schema)
+	helper, err := typeutil.CreateSchemaHelper(schema)
+	require.NoError(t, err)
+	for _, source := range []string{`text_match(VarCharField, "query", minimum_should_match=2)`, `phrase_match(VarCharField, "query", 2)`} {
+		t.Run(source, func(t *testing.T) {
+			original, err := ParseExpr(helper, source, nil)
+			require.NoError(t, err)
+			require.NotEmpty(t, original.GetUnaryRangeExpr().ExtraValues)
+			before := proto.Clone(original)
+			got, err := integration.Apply(helper, original, func(*planpb.Expr) error { t.Fatal("unsupported text operator reached validator"); return nil })
+			require.NoError(t, err)
+			require.Same(t, original, got)
+			require.True(t, proto.Equal(before, original))
+			require.NoError(t, params.Save(key, "true"))
+			enabled, err := ParseExpr(helper, source, nil)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, enabled))
+			require.NoError(t, params.Save(key, "false"))
+		})
+	}
+}
+
+// Checks parser-produced coverage misses, including template/literal coercion differences.
+func TestPredicateOptimizationCoverageBoundaries(t *testing.T) {
+	enablePredicateOptimization(t)
+	schema := &schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
+		{FieldID: 101, Name: "small", DataType: schemapb.DataType_Int8},
+		{FieldID: 102, Name: "wide", DataType: schemapb.DataType_Int64},
+		{FieldID: 103, Name: "f", DataType: schemapb.DataType_Float},
+		{FieldID: 104, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "32"}}},
+	}}
+	helper, err := typeutil.CreateSchemaHelper(schema)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, source string
+		translated   bool
+		template     bool
+	}{
+		{"exact float", "f == 1.5", true, false},
+		{"narrow endpoint", "small == 127", true, false},
+		{"narrow overflow", "small == 128", false, false},
+		{"float rounding", "f == 0.1", false, false},
+		{"float underflow", "f == 1e-50", false, false},
+		{"float overflow", "f == 1e40", false, false},
+		{"mixed widths", "small == wide", false, false},
+		{"mixed supported domains", "wide > 7 and f == 1.5", true, false},
+		{"late unsupported AND", "wide > 7 and f == 0.1", false, false},
+		{"late unsupported OR", "wide > 7 or f == 0.1", false, false},
+		{"unsupported NOT", "not (f == 0.1)", false, false},
+		{"floating array integer literal", "array_contains(items, 1)", false, false},
+		{"floating array integer template", "array_contains(items, {candidate})", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			params := paramtable.Get()
+			key := params.ProxyCfg.EnablePredicateOptimization.Key
+			values := map[string]*schemapb.TemplateValue{"candidate": {Val: &schemapb.TemplateValue_Int64Val{Int64Val: 1}}}
+			require.NoError(t, params.Save(key, "false"))
+			baseline, err := ParseExpr(helper, tc.source, values)
+			require.NoError(t, err)
+			if node := baseline.GetJsonContainsExpr(); node != nil {
+				require.Len(t, node.Elements, 1)
+				if tc.template {
+					require.IsType(t, &planpb.GenericValue_FloatVal{}, node.Elements[0].Val)
+				} else {
+					require.IsType(t, &planpb.GenericValue_Int64Val{}, node.Elements[0].Val)
+				}
+			}
+			beforeSchema := proto.Clone(schema)
+			require.NoError(t, params.Save(key, "true"))
+			calls, validations := 0, 0
+			var original, before *planpb.Expr
+			var run func(context.Context, orchestration.AttemptInput, func(*planpb.Expr) error) (orchestration.AttemptResult, error)
+			patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(ctx context.Context, input orchestration.AttemptInput, validate func(*planpb.Expr) error) (orchestration.AttemptResult, error) {
+				calls++
+				original, before = input.Original, proto.Clone(input.Original).(*planpb.Expr)
+				require.True(t, proto.Equal(baseline, original))
+				result, err := run(ctx, input, func(candidate *planpb.Expr) error { validations++; return validate(candidate) })
+				require.NoError(t, err)
+				if tc.translated {
+					require.Equal(t, orchestration.OutcomeTranslated, result.Outcome())
+				} else {
+					require.Equal(t, orchestration.OutcomeUnsupported, result.Outcome())
+					require.Nil(t, result.Candidate())
+					require.Equal(t, orchestration.StageImport, result.Report().Stage)
+				}
+				return result, err
+			}).Build()
+			defer patch.UnPatch()
+			got, err := ParseExpr(helper, tc.source, values)
+			require.NoError(t, err)
+			require.Equal(t, 1, calls)
+			require.True(t, proto.Equal(before, original))
+			require.True(t, proto.Equal(beforeSchema, schema))
+			if tc.translated {
+				require.NotSame(t, original, got)
+				require.Equal(t, 1, validations)
+			} else {
+				require.Same(t, original, got)
+				require.True(t, proto.Equal(baseline, got))
+				require.Zero(t, validations)
+			}
+		})
 	}
 }

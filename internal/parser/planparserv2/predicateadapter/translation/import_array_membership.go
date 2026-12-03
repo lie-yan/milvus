@@ -13,10 +13,10 @@ import (
 
 // Exposes physical-array containment as a built-in call with typed reference and literal operands.
 func (v *importer) importArrayMembership(node *planpb.Expr_JsonContainsExpr) (expressions.Expression, error) {
-	n := node.JsonContainsExpr
-	if n == nil || n.ColumnInfo == nil {
+	if node == nil || node.JsonContainsExpr == nil || node.JsonContainsExpr.ColumnInfo == nil {
 		return nil, sourceDefect("missing array containment operand")
 	}
+	n := node.JsonContainsExpr
 	if len(n.ProtoReflect().GetUnknown()) != 0 {
 		return nil, unsupportedSource(excludedScopeOrVersion)
 	}
