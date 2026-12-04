@@ -10,7 +10,6 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
-	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Successful constructors and imports return complete, valid, immutable descriptors.
@@ -30,16 +29,18 @@ type StructField struct {
 	Type *Type
 }
 
-// Predefined numeric Types are nonnullable unless suffixed Nullable; Float32/Float64 map to Float/Double.
+// Predefined scalar Types are nonnullable unless suffixed Nullable; Float32/Float64 map to Float/Double.
 // Treat these shared descriptors and their variable bindings as read-only.
 var (
-	Int8Type    = mustScalarType(schemapb.DataType_Int8)
-	Int16Type   = mustScalarType(schemapb.DataType_Int16)
-	Int32Type   = mustScalarType(schemapb.DataType_Int32)
-	Int64Type   = mustScalarType(schemapb.DataType_Int64)
-	Float32Type = mustScalarType(schemapb.DataType_Float)
-	Float64Type = mustScalarType(schemapb.DataType_Double)
+	BoolType    = NewScalarType(schemapb.DataType_Bool, false)
+	Int8Type    = NewScalarType(schemapb.DataType_Int8, false)
+	Int16Type   = NewScalarType(schemapb.DataType_Int16, false)
+	Int32Type   = NewScalarType(schemapb.DataType_Int32, false)
+	Int64Type   = NewScalarType(schemapb.DataType_Int64, false)
+	Float32Type = NewScalarType(schemapb.DataType_Float, false)
+	Float64Type = NewScalarType(schemapb.DataType_Double, false)
 
+	BoolTypeNullable    = BoolType.WithNullability(true)
 	Int8TypeNullable    = Int8Type.WithNullability(true)
 	Int16TypeNullable   = Int16Type.WithNullability(true)
 	Int32TypeNullable   = Int32Type.WithNullability(true)
@@ -48,13 +49,6 @@ var (
 	Float64TypeNullable = Float64Type.WithNullability(true)
 )
 
-// Initializes a nonnullable scalar constant from a known supported tag.
-func mustScalarType(kind schemapb.DataType) *Type {
-	t, err := NewScalarType(kind, false)
-	assertions.True(err == nil, "predefined scalar type must be supported")
-	return t
-}
-
 // Creates an owned leaf schema; callers validate the kind and supply any required layout.
 func leafType(kind schemapb.DataType, nullable bool) *Type {
 	return &Type{schema: &schemapb.TypeSchema{
@@ -62,80 +56,61 @@ func leafType(kind schemapb.DataType, nullable bool) *Type {
 	}}
 }
 
-// Reports missing schema binding context needed to construct a complete Type.
-// Use errors.As to distinguish it from unsupported domains.
-type UnresolvedTypeError struct {
-	reason string
-}
-
-// Describes the missing binding context.
-func (e *UnresolvedTypeError) Error() string { return "unresolved predicate Type: " + e.reason }
-
-// Classifies unresolved types as merr.ErrServiceUnimplemented at Milvus boundaries.
-func (e *UnresolvedTypeError) Unwrap() error { return merr.ErrServiceUnimplemented }
-
-// Reports an internal descriptor violation; the parser boundary owns user-input classification.
-func invalidType(reason string) error {
-	return merr.WrapErrServiceInternalMsg("invalid predicate Type: %s", reason)
-}
-
-// Reports a domain or schema feature outside the supported Type contract.
-func unsupportedType(reason string) error {
-	return merr.Wrap(merr.ErrServiceUnimplemented, "predicate Type: "+reason)
-}
-
-// Constructs a supported parameterless leaf domain.
-// VarChar, Array and Struct require their dedicated constructors.
-func NewScalarType(kind schemapb.DataType, nullable bool) (*Type, error) {
+// Recognizes the supported parameterless scalar domains.
+func scalarKind(kind schemapb.DataType) bool {
 	switch kind {
 	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16,
 		schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float,
 		schemapb.DataType_Double, schemapb.DataType_JSON, schemapb.DataType_Timestamptz:
-		return leafType(kind, nullable), nil
-	case schemapb.DataType_None, schemapb.DataType_VarChar, schemapb.DataType_Array,
-		schemapb.DataType_Struct, schemapb.DataType_ArrayOfStruct:
-		return nil, invalidType("missing or non-scalar domain: " + kind.String())
+		return true
 	default:
-		return nil, unsupportedType("domain " + kind.String())
+		return false
 	}
 }
 
+// Constructs a supported parameterless scalar; other domains require their dedicated constructors.
+func NewScalarType(kind schemapb.DataType, nullable bool) *Type {
+	assertions.True(scalarKind(kind), "expected a supported scalar kind")
+	return leafType(kind, nullable)
+}
+
 // Snapshots an optional byte bound; nil means unbounded and zero permits only empty non-null strings.
-func NewVarCharType(maxBytes *uint64, nullable bool) (*Type, error) {
+func NewVarCharType(maxBytes *uint64, nullable bool) *Type {
 	t := leafType(schemapb.DataType_VarChar, nullable)
 	if maxBytes != nil {
 		t.schema.TypeParams = []*commonpb.KeyValuePair{{Key: "max_length", Value: strconv.FormatUint(*maxBytes, 10)}}
 	}
-	return t, nil
+	return t
 }
 
-// Checks constructor inputs for nil or zero values; constructed children need no recursive validation.
-func validType(t *Type) bool { return t != nil && t.schema != nil }
+// Asserts that a caller supplied a constructed Type; deeper invariants are guaranteed at construction.
+func assertValidType(t *Type) {
+	assertions.True(t != nil && t.schema != nil, "expected a constructed Type")
+}
 
 // Shares a valid immutable element Type and sets only the array's outer nullability.
-func NewArrayType(element *Type, nullable bool) (*Type, error) {
-	if !validType(element) {
-		return nil, invalidType("missing array element")
-	}
+func NewArrayType(element *Type, nullable bool) *Type {
+	assertValidType(element)
 	return &Type{schema: &schemapb.TypeSchema{
 		Kind: &schemapb.TypeSchema_ArrayElement{ArrayElement: element.schema}, Nullable: nullable,
-	}, fields: element.fields}, nil
+	}, fields: element.fields}
 }
 
 // Copies an ordered layout with unique nonempty names and valid child Types.
-// Nil fields constructs an explicit empty Struct.
-func NewStructType(fields []StructField, nullable bool) (*Type, error) {
-	seen := make(map[string]bool, len(fields))
-	for _, f := range fields {
-		if f.Name == "" || seen[f.Name] || !validType(f.Type) {
-			return nil, invalidType("empty/duplicate field name or invalid field Type")
+// Debug builds assert layout validity; nil fields constructs an explicit empty Struct.
+func NewStructType(fields []StructField, nullable bool) *Type {
+	if assertions.Enabled {
+		seen := make(map[string]bool, len(fields))
+		for _, f := range fields {
+			assertValidType(f.Type)
+			assertions.True(f.Name != "" && !seen[f.Name], "expected unique nonempty field names")
+			seen[f.Name] = true
 		}
-		seen[f.Name] = true
 	}
 	t := leafType(schemapb.DataType_Struct, nullable)
 	t.fields = make([]StructField, len(fields))
 	copy(t.fields, fields)
-	return t, nil
+	return t
 }
 
 // Returns Array for an array schema node, or the native leaf tag.
@@ -253,86 +228,41 @@ func (t *Type) EqualIgnoringOuterNullability(other *Type) bool {
 	return true
 }
 
-// Returns an independent, lossless snapshot.
-// Structs, including those under arrays, return merr.ErrServiceUnimplemented because TypeSchema cannot encode fields.
-func (t *Type) ToTypeSchema() (*schemapb.TypeSchema, error) {
-	if t.fields != nil {
-		return nil, unsupportedType("TypeSchema cannot encode struct fields")
-	}
-	return proto.Clone(t.schema).(*schemapb.TypeSchema), nil
+// Clones a native-representable Type; callers must exclude Struct layouts, including those under arrays.
+func (t *Type) ToTypeSchema() *schemapb.TypeSchema {
+	assertValidType(t)
+	assertions.True(t.fields == nil, "TypeSchema cannot encode struct fields")
+	return proto.Clone(t.schema).(*schemapb.TypeSchema)
 }
 
-// Validates, normalizes and snapshots scalar/array descriptors without retaining source pointers.
-// Errors distinguish missing struct context (UnresolvedTypeError), unsupported features (merr.ErrServiceUnimplemented) and malformed descriptors (merr.ErrServiceInternal).
-func TypeFromTypeSchema(source *schemapb.TypeSchema) (*Type, error) {
-	return importTypeSchema(source, make(map[*schemapb.TypeSchema]bool))
-}
-
-// Imports one schema chain, using visiting to reject cycles before publishing a Type.
-func importTypeSchema(s *schemapb.TypeSchema, visiting map[*schemapb.TypeSchema]bool) (*Type, error) {
-	if s == nil || visiting[s] {
-		return nil, invalidType("missing or cyclic schema")
-	}
-	visiting[s] = true
-	defer delete(visiting, s)
-	if len(s.ProtoReflect().GetUnknown()) != 0 {
-		return nil, unsupportedType("unknown schema fields")
-	}
-	var kind schemapb.DataType
-	var arrayElement *schemapb.TypeSchema
-	switch k := s.Kind.(type) {
-	case *schemapb.TypeSchema_LeafType:
-		if k == nil {
-			return nil, invalidType("missing leaf kind")
-		}
-		kind = k.LeafType
+// Snapshots a well-formed, acyclic scalar/array schema without unknown extensions or unresolved struct layouts.
+// Debug builds assert shape and parameter preconditions; accepted bounds are normalized to decimal.
+func TypeFromTypeSchema(source *schemapb.TypeSchema) *Type {
+	assertions.True(source != nil, "expected a native TypeSchema")
+	switch kind := source.Kind.(type) {
 	case *schemapb.TypeSchema_ArrayElement:
-		if k == nil || k.ArrayElement == nil {
-			return nil, invalidType("missing array element")
+		assertions.True(kind != nil && kind.ArrayElement != nil, "expected an array element schema")
+		assertions.True(len(source.TypeParams) == 0, "array schema cannot have type parameters")
+		return NewArrayType(TypeFromTypeSchema(kind.ArrayElement), source.Nullable)
+	case *schemapb.TypeSchema_LeafType:
+		assertions.True(kind != nil, "expected a leaf schema")
+		if kind.LeafType == schemapb.DataType_VarChar {
+			assertions.True(len(source.TypeParams) <= 1, "VarChar accepts only one max_length parameter")
+			if len(source.TypeParams) == 0 {
+				return NewVarCharType(nil, source.Nullable)
+			}
+			param := source.TypeParams[0]
+			assertions.True(param != nil && param.Key == "max_length", "expected max_length parameter")
+			assertions.True(param.Value != "" && strings.IndexFunc(param.Value, func(r rune) bool { return r < '0' || r > '9' }) < 0, "max_length requires unsigned decimal digits")
+			bound, err := strconv.ParseUint(param.Value, 10, 64)
+			assertions.True(err == nil, "max_length must fit uint64")
+			return NewVarCharType(&bound, source.Nullable)
 		}
-		arrayElement = k.ArrayElement
+		assertions.True(len(source.TypeParams) == 0, "scalar schema cannot have type parameters")
+		return NewScalarType(kind.LeafType, source.Nullable)
 	default:
-		return nil, invalidType("missing schema kind")
-	}
-	seen := make(map[string]bool, len(s.TypeParams))
-	var bound *uint64
-	for _, p := range s.TypeParams {
-		if p == nil || seen[p.Key] {
-			return nil, invalidType("nil or duplicate type parameter")
-		}
-		seen[p.Key] = true
-		if len(p.ProtoReflect().GetUnknown()) != 0 {
-			return nil, unsupportedType("unknown parameter fields")
-		}
-		if p.Key != "max_length" {
-			return nil, unsupportedType("parameter " + p.Key)
-		}
-		if kind != schemapb.DataType_VarChar {
-			return nil, invalidType("max_length requires VarChar")
-		}
-		if p.Value == "" || strings.IndexFunc(p.Value, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
-			return nil, invalidType("max_length must be an unsigned decimal")
-		}
-		n, err := strconv.ParseUint(p.Value, 10, 64)
-		if err != nil {
-			return nil, invalidType("max_length exceeds uint64")
-		}
-		bound = &n
-	}
-	if arrayElement != nil {
-		element, err := importTypeSchema(arrayElement, visiting)
-		if err != nil {
-			return nil, err
-		}
-		return NewArrayType(element, s.Nullable)
-	}
-	switch kind {
-	case schemapb.DataType_VarChar:
-		return NewVarCharType(bound, s.Nullable)
-	case schemapb.DataType_Struct, schemapb.DataType_ArrayOfStruct:
-		return nil, &UnresolvedTypeError{reason: "Struct layout requires schema context"}
-	default:
-		return NewScalarType(kind, s.Nullable)
+		assertions.True(false, "expected a scalar or array schema kind")
+		return nil
 	}
 }
 

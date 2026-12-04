@@ -8,7 +8,6 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
-	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Verify numeric companions preserve native kinds and widths while differing only in nullability.
@@ -28,8 +27,7 @@ func TestNumericTypes(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.kind.String(), func(t *testing.T) {
-			fresh, err := NewScalarType(c.kind, false)
-			require.NoError(t, err)
+			fresh := NewScalarType(c.kind, false)
 			require.Equal(t, c.kind, c.base.Kind())
 			require.True(t, c.base.Equal(fresh))
 			require.False(t, c.base.Nullable())
@@ -54,8 +52,7 @@ func TestNumericTypes(t *testing.T) {
 	require.False(t, Int8Type.Equal(Int64Type))
 	require.False(t, Float32Type.Equal(Float64Type))
 	for _, kind := range []schemapb.DataType{schemapb.DataType_Bool, schemapb.DataType_JSON, schemapb.DataType_Timestamptz} {
-		typ, err := NewScalarType(kind, true)
-		require.NoError(t, err)
+		typ := NewScalarType(kind, true)
 		require.Equal(t, kind, typ.Kind())
 		width, ok := typ.IntegerWidth()
 		require.Zero(t, width)
@@ -70,8 +67,7 @@ func TestNumericTypes(t *testing.T) {
 // Reject schema exports that would lose struct fields.
 func TestCompositeTypeOwnershipAndEquality(t *testing.T) {
 	fields := []StructField{{Name: "age", Type: Int64TypeNullable}, {Name: "score", Type: Float32Type}}
-	record, err := NewStructType(fields, false)
-	require.NoError(t, err)
+	record := NewStructType(fields, false)
 	fields[0].Name = "changed"
 	record.Fields()[0].Name = "also changed"
 	field, ok := record.Field("age")
@@ -79,10 +75,8 @@ func TestCompositeTypeOwnershipAndEquality(t *testing.T) {
 	require.True(t, field.Type.Equal(Int64TypeNullable))
 	_, ok = record.Field("Age")
 	require.False(t, ok)
-	array, err := NewArrayType(record, true)
-	require.NoError(t, err)
-	nested, err := NewArrayType(array, false)
-	require.NoError(t, err)
+	array := NewArrayType(record, true)
+	nested := NewArrayType(array, false)
 	inner, ok := nested.WithNullability(true).Element()
 	require.True(t, ok)
 	require.True(t, inner.Equal(array))
@@ -95,25 +89,22 @@ func TestCompositeTypeOwnershipAndEquality(t *testing.T) {
 		require.PanicsWithValue(t, "predicate_opt: Fields requires a Struct Type", func() { array.Fields() })
 		require.PanicsWithValue(t, "predicate_opt: Field requires a Struct Type", func() { array.Field("age") })
 	}
-	altered, err := NewArrayType(record.WithNullability(true), true)
-	require.NoError(t, err)
+	altered := NewArrayType(record.WithNullability(true), true)
 	require.False(t, array.EqualIgnoringOuterNullability(altered))
 	for _, changed := range [][]StructField{
 		{{Name: "other", Type: Int64TypeNullable}, {Name: "score", Type: Float32Type}},
 		{{Name: "score", Type: Float32Type}, {Name: "age", Type: Int64TypeNullable}},
 		{{Name: "age", Type: Int64Type}, {Name: "score", Type: Float32Type}},
 	} {
-		other, err := NewStructType(changed, false)
-		require.NoError(t, err)
+		other := NewStructType(changed, false)
 		require.False(t, record.Equal(other))
 	}
-	for _, typ := range []*Type{record, array, nested} {
-		exported, err := typ.ToTypeSchema()
-		require.Nil(t, exported)
-		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	if assertions.Enabled {
+		for _, typ := range []*Type{record, array, nested} {
+			require.PanicsWithValue(t, "predicate_opt: TypeSchema cannot encode struct fields", func() { typ.ToTypeSchema() })
+		}
 	}
-	empty, err := NewStructType(nil, false)
-	require.NoError(t, err)
+	empty := NewStructType(nil, false)
 	require.NotNil(t, empty.Fields())
 	require.Empty(t, empty.Fields())
 	require.Equal(t, "Array<Struct{\"age\": Int64?, \"score\": Float!}!>?", array.String())
@@ -123,85 +114,74 @@ func TestCompositeTypeOwnershipAndEquality(t *testing.T) {
 // Keep an unbounded VarChar distinct from a zero-byte bound.
 func TestTypeSchemaRoundTripAndOwnership(t *testing.T) {
 	bound := uint64(32)
-	varchar, err := NewVarCharType(&bound, true)
-	require.NoError(t, err)
+	varchar := NewVarCharType(&bound, true)
 	bound = 99
 	n, ok := varchar.MaxBytes()
 	require.True(t, ok)
 	require.Equal(t, uint64(32), n)
-	unbounded, err := NewVarCharType(nil, true)
-	require.NoError(t, err)
+	unbounded := NewVarCharType(nil, true)
 	zero := uint64(0)
-	empty, err := NewVarCharType(&zero, true)
-	require.NoError(t, err)
+	empty := NewVarCharType(&zero, true)
 	require.False(t, empty.Equal(unbounded))
 	n, ok = unbounded.MaxBytes()
 	require.False(t, ok)
 	require.Zero(t, n)
-	array, err := NewArrayType(varchar, false)
-	require.NoError(t, err)
-	source, err := array.ToTypeSchema()
-	require.NoError(t, err)
+	array := NewArrayType(varchar, false)
+	source := array.ToTypeSchema()
 	source.GetArrayElement().TypeParams[0].Value = "00032"
-	imported, err := TypeFromTypeSchema(source)
-	require.NoError(t, err)
+	imported := TypeFromTypeSchema(source)
 	require.True(t, array.Equal(imported))
 	source.GetArrayElement().TypeParams[0].Value = "99"
 	require.True(t, array.Equal(imported))
-	exported, err := imported.ToTypeSchema()
-	require.NoError(t, err)
+	exported := imported.ToTypeSchema()
 	require.Equal(t, "32", exported.GetArrayElement().TypeParams[0].Value)
 	exported.GetArrayElement().Nullable = false
 	require.True(t, array.Equal(imported))
 }
 
-// Verify malformed, unsupported and unresolved descriptors produce distinguishable errors instead of incomplete Types.
-func TestInvalidAndUnsupportedTypes(t *testing.T) {
+// Verify schema and constructor misuse is asserted in debug builds without promising release validation.
+func TestTypePreconditions(t *testing.T) {
+	if !assertions.Enabled {
+		t.Skip("Type preconditions are debug assertions")
+	}
 	leaf := func(kind schemapb.DataType, params ...*commonpb.KeyValuePair) *schemapb.TypeSchema {
 		return &schemapb.TypeSchema{Kind: &schemapb.TypeSchema_LeafType{LeafType: kind}, TypeParams: params}
 	}
-	param := func(value string) *commonpb.KeyValuePair {
-		return &commonpb.KeyValuePair{Key: "max_length", Value: value}
-	}
-	cycle := &schemapb.TypeSchema{}
-	cycle.Kind = &schemapb.TypeSchema_ArrayElement{ArrayElement: cycle}
-	invalid := []*schemapb.TypeSchema{nil, {}, cycle, leaf(schemapb.DataType_None), leaf(schemapb.DataType_Array),
-		{Kind: &schemapb.TypeSchema_ArrayElement{}},
-		{Kind: (*schemapb.TypeSchema_LeafType)(nil), TypeParams: []*commonpb.KeyValuePair{param("1")}},
-		leaf(schemapb.DataType_VarChar, nil), leaf(schemapb.DataType_VarChar, param("1"), param("1")),
-		leaf(schemapb.DataType_Int64, param("1")),
-	}
-	for _, value := range []string{"", "-1", "+1", "x", "18446744073709551616"} {
-		invalid = append(invalid, leaf(schemapb.DataType_VarChar, param(value)))
-	}
-	for _, source := range invalid {
-		typ, err := TypeFromTypeSchema(source)
-		require.Nil(t, typ)
-		require.ErrorIs(t, err, merr.ErrServiceInternal)
-	}
+	param := func(s string) *commonpb.KeyValuePair { return &commonpb.KeyValuePair{Key: "max_length", Value: s} }
 	for _, source := range []*schemapb.TypeSchema{
-		leaf(schemapb.DataType_FloatVector),
-		leaf(schemapb.DataType_VarChar, &commonpb.KeyValuePair{Key: "future_param", Value: "1"}),
+		nil, {}, leaf(schemapb.DataType_Struct), leaf(schemapb.DataType_ArrayOfStruct),
+		{Kind: &schemapb.TypeSchema_ArrayElement{}},
+		leaf(schemapb.DataType_Int64, param("1")),
+		leaf(schemapb.DataType_VarChar, param("1"), param("1")),
+		leaf(schemapb.DataType_VarChar, &commonpb.KeyValuePair{Key: "other"}),
+		leaf(schemapb.DataType_VarChar, param("-1")),
+		leaf(schemapb.DataType_VarChar, param("18446744073709551616")),
 	} {
-		typ, err := TypeFromTypeSchema(source)
-		require.Nil(t, typ)
-		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-	}
-	for _, kind := range []schemapb.DataType{schemapb.DataType_Struct, schemapb.DataType_ArrayOfStruct} {
-		typ, err := TypeFromTypeSchema(leaf(kind))
-		require.Nil(t, typ)
-		var unresolved *UnresolvedTypeError
-		require.ErrorAs(t, err, &unresolved)
+		require.Panics(t, func() { TypeFromTypeSchema(source) })
 	}
 	for _, element := range []*Type{nil, {}} {
-		_, err := NewArrayType(element, false)
-		require.ErrorIs(t, err, merr.ErrServiceInternal)
+		require.Panics(t, func() { NewArrayType(element, false) })
+		require.Panics(t, func() { NewStructType([]StructField{{Name: "x", Type: element}}, false) })
 	}
 	for _, fields := range [][]StructField{
-		{{Name: "", Type: Int8Type}}, {{Name: "x"}}, {{Name: "x", Type: &Type{}}},
+		{{Name: "", Type: Int8Type}},
 		{{Name: "x", Type: Int8Type}, {Name: "x", Type: Int64Type}},
 	} {
-		_, err := NewStructType(fields, false)
-		require.ErrorIs(t, err, merr.ErrServiceInternal)
+		require.Panics(t, func() { NewStructType(fields, false) })
 	}
+	for _, kind := range []schemapb.DataType{schemapb.DataType_None, schemapb.DataType_Array, schemapb.DataType_VarChar, schemapb.DataType_Struct, schemapb.DataType_FloatVector} {
+		require.Panics(t, func() { NewScalarType(kind, false) })
+	}
+}
+
+// Verify Boolean companions differ only in outer nullability and match independently constructed Types.
+func TestBoolTypes(t *testing.T) {
+	require.Equal(t, schemapb.DataType_Bool, BoolType.Kind())
+	require.False(t, BoolType.Nullable())
+	require.True(t, BoolTypeNullable.Nullable())
+	require.True(t, BoolType.Equal(NewScalarType(schemapb.DataType_Bool, false)))
+	require.False(t, BoolType.Equal(BoolTypeNullable))
+	require.True(t, BoolType.EqualIgnoringOuterNullability(BoolTypeNullable))
+	require.True(t, BoolType.WithNullability(true).Equal(BoolTypeNullable))
+	require.True(t, BoolTypeNullable.WithNullability(false).Equal(BoolType))
 }
