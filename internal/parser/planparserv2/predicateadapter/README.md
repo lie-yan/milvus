@@ -4,19 +4,15 @@ Current translation contract (2026-11-26): Import(ctx, source) checks coverage a
 
 This package establishes the Milvus-owned boundary for paired expression translation. The `values` subpackage exposes the bundled stateless ValueFactory as `values.Factory` through its public interface and supplies shared immutable NonNull/MayNull descriptors for Bool, Int8/16/32/64 and Float32/64. Factory capability remains broader than translator admission. Paired opaque preservation, native logical forms, unary/field comparisons, binary ranges and scalar membership are implemented for the documented D2 domains; standalone orchestration is implemented in `orchestration/`, while production wiring remains pending.
 
+## Native NULL-test representation
+
+`IS NULL` imports as `SpecialFormIsNull(field)` with a nonnullable Boolean result. `IS NOT NULL` imports as `NOT(IS_NULL(field))`. Export maps IS_NULL to Milvus `NullExpr_IsNull` and retains the ordinary NOT wrapper for IS NOT NULL. The framework accepts any argument type; adapter export requires an owned field reference and retains the existing top-level Bool, integer, float, and VARCHAR coverage. NULL-test evaluation, folding, and fact extraction remain deferred.
+
 ## Dependency resolution
 
-The Milvus root `go.mod` requires `github.com/lie-yan/predicate-optimization` at the pseudo-version corresponding to submodule commit `198aa79c148c10b92165fe59f6a57b523ee0272e` and replaces it with `./third-party/predicate-optimization`. No dependency is added to `pkg/go.mod`.
+The root `go.mod` currently pins the published optimizer dependency. The new `SpecialFormIsNull` API is in the local `third-party/predicate-optimization` checkout and requires that updated dependency when building this change.
 
-Initialize the source dependency in a fresh checkout:
-
-```sh
-git submodule update --init third-party/predicate-optimization
-```
-
-Local builds use that checkout, including any uncommitted optimizer edits. Reproducible CI/release builds must initialize the submodule at the commit recorded by the Milvus checkout and use a clean optimizer tree. The local replacement means Go does not verify the selected source against the require version: update the requirement and Git submodule pointer together when advancing the dependency. Do not use a floating submodule branch for release builds. Source archives/build uploads must include this submodule or initialize it before invoking Go; no remote-only release build is established by this setup.
-
-No optimizer go.sum entry is needed for the local replacement. Avoid a repository-wide go mod tidy merely to add this dependency. There is no go.work requirement or absolute developer path.
+For local validation, use a temporary Go workspace containing both the Milvus root and the optimizer checkout. The implementation was tested using `GOWORK=/tmp/predicate-is-null.work`; no absolute-path replacement or dependency pin change is committed. Publishing the framework revision and updating the Milvus dependency pin remain integration steps before a standalone build can consume this API.
 
 ## Package direction and placement seam
 

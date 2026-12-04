@@ -41,7 +41,7 @@ func TestTermMappings(t *testing.T) {
 		for _, nullable := range []bool{false, true} {
 			t.Run(tc.typ.String(), func(t *testing.T) {
 				translator, fields := compareFixture(t, tc.typ, tc.typ, nullable)
-				for _, count := range []int{1, len(tc.values)} {
+				for _, count := range []int{0, 1, len(tc.values)} {
 					source := termSource(fields.GetCompareExpr().RightColumnInfo, tc.values[:count]...)
 					for _, negated := range []bool{false, true} {
 						input := source
@@ -55,6 +55,8 @@ func TestTermMappings(t *testing.T) {
 							in = in.ChildAt(0)
 						}
 						special := in.(*expressions.SpecialFormExpression)
+						require.Equal(t, count+1, special.ChildCount())
+						require.Equal(t, special.ChildAt(0).Type().Nullability(), special.Type().Nullability())
 						rebuilt, err := expressions.NewSpecialFormExpression(special.Form(), special.Type(), special.Children())
 						require.NoError(t, err)
 						var graph expressions.Expression = rebuilt
@@ -87,7 +89,6 @@ func TestTermImportCoverage(t *testing.T) {
 		values []*planpb.GenericValue
 		kind   translation.FailureKind
 	}{
-		{"empty", schemapb.DataType_Int64, nil, translation.UnsupportedExpression},
 		{"overflow", schemapb.DataType_Int8, []*planpb.GenericValue{integerSource(300)}, translation.UnsupportedExpression},
 		{"float rounding", schemapb.DataType_Float, []*planpb.GenericValue{floatSource(0.1)}, translation.UnsupportedExpression},
 		{"conversion", schemapb.DataType_Double, []*planpb.GenericValue{integerSource(1)}, translation.UnsupportedExpression},
@@ -154,4 +155,48 @@ func TestTermCorrespondenceAndOwnership(t *testing.T) {
 	again, err := translator.Export(ctx, joined, shared)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(expectedExport(mixed), again))
+}
+
+func TestEmptyTermArrayTarget(t *testing.T) {
+	ctx := context.Background()
+	for _, nullable := range []bool{false, true} {
+		translator, column := arrayFixture(t, schemapb.DataType_Int64, nullable, false)
+		for _, negated := range []bool{false, true} {
+			source := termSource(column)
+			if negated {
+				source = notSource(source)
+			}
+			imported := importSource(t, translator, source)
+			root := imported.Root()
+			in := root
+			if negated {
+				in = root.ChildAt(0)
+			}
+			require.Equal(t, 1, in.ChildCount())
+			require.Equal(t, in.ChildAt(0).Type().Nullability(), in.Type().Nullability())
+			rebuilt, err := expressions.NewSpecialFormExpression(foundation.SpecialFormIn, in.Type(), in.Children())
+			require.NoError(t, err)
+			var graph expressions.Expression = rebuilt
+			if negated {
+				graph = logicalGraph(t, foundation.Not, graph)
+			}
+			output, err := translator.Export(ctx, imported, graph)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(expectedExport(source), output))
+		}
+	}
+}
+
+func TestEmptyTermScope(t *testing.T) {
+	ctx := context.Background()
+	translator, fields := compareFixture(t, schemapb.DataType_Int64, schemapb.DataType_Int64, false)
+	for _, change := range []func(*planpb.TermExpr){
+		func(n *planpb.TermExpr) { n.IsInField = true },
+		func(n *planpb.TermExpr) { n.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 1}) },
+	} {
+		source := termSource(fields.GetCompareExpr().LeftColumnInfo)
+		change(source.GetTermExpr())
+		_, err := translator.Import(ctx, source)
+		assertFailure(t, err, translation.UnsupportedExpression, translation.StageImport)
+	}
 }

@@ -16,7 +16,7 @@ type termOperands struct {
 	candidates []literalOperand
 }
 
-// Admits homogeneous nonempty scalar membership while preserving order and duplicates.
+// Admits empty membership for any admitted target type, or homogeneous scalar candidates.
 func (v *importer) readTermOperands(node *planpb.Expr_TermExpr) (*termOperands, error) {
 	if node == nil || node.TermExpr == nil {
 		return nil, sourceDefect("missing term expression")
@@ -28,7 +28,7 @@ func (v *importer) readTermOperands(node *planpb.Expr_TermExpr) (*termOperands, 
 	if len(n.ProtoReflect().GetUnknown()) != 0 {
 		return nil, unsupportedSource(excludedScopeOrVersion)
 	}
-	if n.IsInField || len(n.Values) == 0 {
+	if n.IsInField {
 		return nil, unsupportedSource(unsupportedForm)
 	}
 	field, reason, err := v.result.owner.readFieldOperand(n.ColumnInfo)

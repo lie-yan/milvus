@@ -53,7 +53,7 @@ func (v *importer) importExpr(source *planpb.Expr) (expressions.Expression, erro
 	case *planpb.Expr_UnaryRangeExpr:
 		return v.importUnaryRange(node)
 	case *planpb.Expr_NullExpr:
-		return v.importOpaque(source, node)
+		return v.importNull(source, node)
 	case *planpb.Expr_CallExpr:
 		return nil, unsupportedSource(unknownResultType)
 	default:

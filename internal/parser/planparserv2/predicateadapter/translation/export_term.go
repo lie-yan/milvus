@@ -10,9 +10,9 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
-// Emits homogeneous scalar membership with a fresh sorted candidate list for native pruning.
+// Emits empty membership or homogeneous scalar candidates sorted for native pruning.
 func (v *exporter) exportTerm(graph *expressions.SpecialFormExpression) (*planpb.Expr, error) {
-	if graph.Form() != foundation.SpecialFormIn || graph.ChildCount() < 2 {
+	if graph.Form() != foundation.SpecialFormIn || graph.ChildCount() < 1 {
 		return nil, unsupportedExport("membership form or domain")
 	}
 	target := graph.ChildAt(0)

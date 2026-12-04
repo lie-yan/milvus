@@ -95,7 +95,7 @@ func TestAllMappingsCompose(t *testing.T) {
 		require.IsType(t, expected, graph.ChildAt(0))
 		graph = graph.ChildAt(1)
 	}
-	require.IsType(t, &expressions.OpaqueExpression{}, graph)
+	require.IsType(t, &expressions.SpecialFormExpression{}, graph)
 	output, err := translator.Export(context.Background(), imported, imported.Root())
 	require.NoError(t, err)
 	require.True(t, proto.Equal(expectedExport(source), output))
@@ -145,15 +145,8 @@ func TestCompositionImportCoverageAndLateGraphFailure(t *testing.T) {
 	for foreignLeaf.ChildCount() == 2 {
 		foreignLeaf = foreignLeaf.ChildAt(1)
 	}
-	originalLeaf := imported.Root()
-	for originalLeaf.ChildCount() == 2 {
-		originalLeaf = originalLeaf.ChildAt(1)
-	}
-	runtime, err := adapterruntime.SharedRuntime()
-	require.NoError(t, err)
-	wrongType, err := expressions.NewOpaqueExpression(originalLeaf.(*expressions.OpaqueExpression).ID(), runtime.Types().BoolMayNull, "changed")
-	require.NoError(t, err)
-	for _, leaf := range []expressions.Expression{foreignLeaf, wrongType} {
+
+	for _, leaf := range []expressions.Expression{foreignLeaf} {
 		bad := replaceLastGraph(t, imported.Root(), leaf)
 		output, err := translator.Export(ctx, imported, bad)
 		require.Nil(t, output)

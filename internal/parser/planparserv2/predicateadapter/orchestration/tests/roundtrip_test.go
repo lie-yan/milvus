@@ -169,3 +169,31 @@ func TestRoundTripAttemptsRemainIndependent(t *testing.T) {
 	require.True(t, proto.Equal(before, input.Original))
 	require.True(t, proto.Equal(schemaBefore, fields))
 }
+
+func TestEmptyTermOptimizationPreservesRepresentation(t *testing.T) {
+	input, _ := roundTripInput(t)
+	for _, column := range []*planpb.ColumnInfo{
+		{FieldId: 101, DataType: schemapb.DataType_Int64},
+		{FieldId: 102, DataType: schemapb.DataType_Bool, Nullable: true},
+	} {
+		for _, negated := range []bool{false, true} {
+			source := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column}}}
+			if negated {
+				source = &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: source}}}
+			}
+			input.Original = source
+			before := proto.Clone(source)
+			calls := 0
+			result, err := orchestration.Optimize(context.Background(), input, func(candidate *planpb.Expr) error {
+				calls++
+				require.True(t, proto.Equal(before, candidate))
+				return nil
+			})
+			require.NoError(t, err)
+			require.Equal(t, 1, calls)
+			require.Equal(t, orchestration.OutcomeTranslated, result.Outcome())
+			require.True(t, proto.Equal(before, result.Candidate()))
+			require.True(t, proto.Equal(before, source))
+		}
+	}
+}

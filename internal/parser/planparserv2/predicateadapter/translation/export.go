@@ -5,6 +5,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/lie-yan/predicate-optimization/expressions"
+	"github.com/lie-yan/predicate-optimization/foundation"
 	shared "github.com/lie-yan/predicate-optimization/functions"
 	valueinterfaces "github.com/lie-yan/predicate-optimization/values/interfaces"
 
@@ -47,6 +48,9 @@ func (v *exporter) exportExpr(graph expressions.Expression) (*planpb.Expr, error
 	case *expressions.CallExpression:
 		return v.exportCall(node)
 	case *expressions.SpecialFormExpression:
+		if node.Form() == foundation.SpecialFormIsNull {
+			return v.exportNull(node)
+		}
 		return v.exportTerm(node)
 	default:
 		return nil, unsupportedExport("unrepresentable predicate expression")

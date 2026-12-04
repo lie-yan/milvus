@@ -13,12 +13,18 @@ func expectedExport(source *planpb.Expr) *planpb.Expr {
 	result := proto.Clone(source).(*planpb.Expr)
 	switch n := result.Expr.(type) {
 	case *planpb.Expr_NullExpr:
-		return result // Opaque payloads retain exact metadata.
+		// IS NOT NULL is represented and exported as NOT(IS_NULL).
+		if n.NullExpr.Op == planpb.NullExpr_IsNotNull {
+			n.NullExpr.Op = planpb.NullExpr_IsNull
+			result.IsTemplate = false
+			return notSource(result)
+		}
 	case *planpb.Expr_BinaryExpr:
 		n.BinaryExpr.Left = expectedExport(n.BinaryExpr.Left)
 		n.BinaryExpr.Right = expectedExport(n.BinaryExpr.Right)
 	case *planpb.Expr_UnaryExpr:
 		n.UnaryExpr.Child = expectedExport(n.UnaryExpr.Child)
+
 	case *planpb.Expr_UnaryRangeExpr:
 		n.UnaryRangeExpr.TemplateVariableName = ""
 	case *planpb.Expr_BinaryRangeExpr:

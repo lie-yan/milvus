@@ -11,6 +11,7 @@ import (
 	valueinterfaces "github.com/lie-yan/predicate-optimization/values/interfaces"
 	"github.com/stretchr/testify/require"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	adapterruntime "github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/runtime"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/schema"
@@ -38,6 +39,9 @@ func (r *guardedRuntime) FunctionContext() functioninterfaces.FunctionContext { 
 func opaqueFixture(t *testing.T, typ schemapb.DataType, nullable bool) (*translation.Translator, *planpb.Expr, *schemapb.FieldSchema) {
 	t.Helper()
 	field := &schemapb.FieldSchema{FieldID: 101, Name: "field", DataType: typ, Nullable: nullable}
+	if typ == schemapb.DataType_VarChar {
+		field.TypeParams = []*commonpb.KeyValuePair{{Key: "max_length", Value: "100"}}
+	}
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{field}})
 	require.NoError(t, err)
 	view, err := schema.NewView(helper, []*schemapb.FieldSchema{field})

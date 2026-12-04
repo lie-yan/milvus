@@ -2,15 +2,15 @@ package translation
 
 import (
 	"github.com/lie-yan/predicate-optimization/expressions"
+	"github.com/lie-yan/predicate-optimization/foundation"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/schema"
-	translationutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/translation/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Checks the complete known O1 payload without constructing operand Types or binding fields.
+// Checks the known NULL-test payload and existing supported field domains.
 func checkNullRegion(view *schema.View, source *planpb.Expr, node *planpb.Expr_NullExpr) (limitation, error) {
 	if source == nil || node == nil || node.NullExpr == nil || node.NullExpr.ColumnInfo == nil {
 		return noLimitation, merr.WrapErrServiceInternalMsg("predicate translation: missing null predicate payload")
@@ -41,8 +41,8 @@ func checkNullRegion(view *schema.View, source *planpb.Expr, node *planpb.Expr_N
 	}
 }
 
-// Registers a complete borrowed region and creates its typed opaque graph leaf.
-func (v *importer) importOpaque(source *planpb.Expr, node *planpb.Expr_NullExpr) (expressions.Expression, error) {
+// Imports IS NOT NULL as NOT(IS_NULL), sharing the native field binding path.
+func (v *importer) importNull(source *planpb.Expr, node *planpb.Expr_NullExpr) (expressions.Expression, error) {
 	reason, err := checkNullRegion(v.result.owner.view, source, node)
 	if err != nil {
 		return nil, newFailure(UnsafeSource, StageImport, err)
@@ -50,18 +50,25 @@ func (v *importer) importOpaque(source *planpb.Expr, node *planpb.Expr_NullExpr)
 	if reason != noLimitation {
 		return nil, unsupportedSource(reason)
 	}
-	if v.result.opaques == nil {
-		registry, err := translationutils.NewOpaqueRegistry()
-		if err != nil {
-			return nil, newFailure(TranslationDefect, StageImport, err)
-		}
-		v.result.opaques = registry
-	}
-	binding, err := v.result.opaques.Register(source, v.result.owner.primitives.BoolNonNull)
+	operand, reason, err := v.result.owner.readFieldOperand(node.NullExpr.ColumnInfo)
 	if err != nil {
-		return nil, newFailure(TranslationDefect, StageImport, err)
+		return nil, err
 	}
-	graph, err := expressions.NewOpaqueExpression(binding.ID(), binding.Type(), "Milvus null predicate")
+	if reason != noLimitation {
+		return nil, unsupportedSource(reason)
+	}
+	if err := v.ensureFields(); err != nil {
+		return nil, err
+	}
+	field, err := importField(v.result.fields, operand)
+	if err != nil {
+		return nil, err
+	}
+	var graph expressions.Expression
+	graph, err = expressions.NewSpecialFormExpression(foundation.SpecialFormIsNull, v.result.owner.primitives.BoolNonNull, []expressions.Expression{field})
+	if err == nil && node.NullExpr.Op == planpb.NullExpr_IsNotNull {
+		graph, err = expressions.NewLogicalExpression(foundation.Not, []expressions.Expression{graph})
+	}
 	if err != nil {
 		return nil, newFailure(TranslationDefect, StageImport, err)
 	}

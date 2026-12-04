@@ -6,29 +6,18 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/lie-yan/predicate-optimization/expressions"
-	expressioninterfaces "github.com/lie-yan/predicate-optimization/expressions/interfaces"
 	"github.com/lie-yan/predicate-optimization/foundation"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	adapterexpressions "github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/expressions"
 	adapterruntime "github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/runtime"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/translation"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// External identity representation, deliberately not Go-comparable.
-type opaquePeer struct{ parts []string }
-
-func (id opaquePeer) Key() string    { return id.parts[0] }
-func (id opaquePeer) String() string { return "rebuilt region" }
-func (id opaquePeer) EqualsTo(other expressioninterfaces.OpaqueID) bool {
-	return id.Key() == other.Key()
-}
-
-func TestOpaqueScalarNullRoundTrip(t *testing.T) {
+func TestNativeNullScalarNullRoundTrip(t *testing.T) {
 	runtime, err := adapterruntime.SharedRuntime()
 	require.NoError(t, err)
 	for _, typ := range []schemapb.DataType{schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar} {
@@ -37,23 +26,35 @@ func TestOpaqueScalarNullRoundTrip(t *testing.T) {
 				t.Run(typ.String()+"/"+op.String()+map[bool]string{false: "/required", true: "/nullable"}[nullable], func(t *testing.T) {
 					translator, source, _ := opaqueFixture(t, typ, nullable)
 					source.GetNullExpr().Op = op
-					// Preserve envelope metadata as received at the completed parser boundary.
+					// Native export clears filled template metadata.
 					source.IsTemplate = true
 					imported := importSource(t, translator, source)
-					leaf := imported.Root().(*expressions.OpaqueExpression)
+					leaf := imported.Root()
+					if op == planpb.NullExpr_IsNotNull {
+						logical := leaf.(*expressions.LogicalExpression)
+						require.Equal(t, foundation.Not, logical.Operator())
+						leaf = logical.ChildAt(0)
+					}
+					special := leaf.(*expressions.SpecialFormExpression)
+					require.Equal(t, foundation.SpecialFormIsNull, special.Form())
+					require.Equal(t, 1, special.ChildCount())
 					require.Same(t, runtime.Types().BoolNonNull, leaf.Type())
-					rebuilt, err := expressions.NewOpaqueExpression(opaquePeer{[]string{leaf.ID().Key()}}, leaf.Type(), "different spelling")
+					rebuilt, err := expressions.NewSpecialFormExpression(special.Form(), special.Type(), special.Children())
 					require.NoError(t, err)
-					candidate, err := translator.Export(context.Background(), imported, rebuilt)
+					var graph expressions.Expression = rebuilt
+					if op == planpb.NullExpr_IsNotNull {
+						graph = logicalGraph(t, foundation.Not, graph)
+					}
+					candidate, err := translator.Export(context.Background(), imported, graph)
 					require.NoError(t, err)
-					require.True(t, proto.Equal(source, candidate))
+					require.True(t, proto.Equal(expectedExport(source), candidate))
 				})
 			}
 		}
 	}
 }
 
-func TestOpaqueImportCoverageFailures(t *testing.T) {
+func TestNativeNullImportCoverageFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(*planpb.Expr) *planpb.Expr
@@ -110,27 +111,21 @@ func TestOpaqueImportCoverageFailures(t *testing.T) {
 	assertFailure(t, err, translation.UnsupportedExpression, translation.StageImport)
 }
 
-func TestOpaqueGraphOwnership(t *testing.T) {
+func TestNativeNullGraphOwnership(t *testing.T) {
 	translator, source, field := opaqueFixture(t, schemapb.DataType_VarChar, true)
 	imported := importSource(t, translator, source)
 	otherImport, err := translator.Import(context.Background(), source)
 	require.NoError(t, err)
-	root := imported.Root().(*expressions.OpaqueExpression)
-	otherRoot := otherImport.Root().(*expressions.OpaqueExpression)
-	require.False(t, root.ID().EqualsTo(otherRoot.ID()))
-	runtime, err := adapterruntime.SharedRuntime()
+	root := imported.Root()
+	output, err := translator.Export(context.Background(), imported, otherImport.Root())
+	require.Nil(t, output)
+	assertFailure(t, err, translation.TranslationDefect, translation.StageExport)
+	// A valid IS_NULL expression with a non-field operand cannot be exported to NullExpr.
+	nested, err := expressions.NewSpecialFormExpression(foundation.SpecialFormIsNull, root.Type(), []expressions.Expression{root})
 	require.NoError(t, err)
-	changedType, err := expressions.NewOpaqueExpression(root.ID(), runtime.Types().BoolMayNull, "")
-	require.NoError(t, err)
-	unregistered, err := expressions.NewOpaqueExpression(opaquePeer{[]string{root.ID().Key() + "0"}}, root.Type(), "")
-	require.NoError(t, err)
-	foreignID, err := expressions.NewOpaqueExpression(adapterexpressions.NewOpaqueID(1, 999), root.Type(), "")
-	require.NoError(t, err)
-	for _, graph := range []expressions.Expression{otherRoot, changedType, unregistered, foreignID} {
-		output, err := translator.Export(context.Background(), imported, graph)
-		require.Nil(t, output)
-		assertFailure(t, err, translation.TranslationDefect, translation.StageExport)
-	}
+	output, err = translator.Export(context.Background(), imported, nested)
+	require.Nil(t, output)
+	assertFailure(t, err, translation.UnsupportedExpression, translation.StageExport)
 
 	before := proto.Clone(source)
 	first, err := translator.Export(context.Background(), imported, root)
@@ -150,7 +145,7 @@ func TestOpaqueGraphOwnership(t *testing.T) {
 	require.True(t, proto.Equal(before, second))
 }
 
-func TestOpaqueStageIsolationAndCancellation(t *testing.T) {
+func TestNativeNullStageIsolationAndCancellation(t *testing.T) {
 	translator, source, _ := opaqueFixture(t, schemapb.DataType_Int64, false)
 	imported := importSource(t, translator, source)
 	candidate, err := translator.Export(context.Background(), imported, imported.Root())
@@ -168,7 +163,7 @@ func TestOpaqueStageIsolationAndCancellation(t *testing.T) {
 		require.Nil(t, out)
 		require.ErrorIs(t, err, context.Canceled)
 	}
-	// A single opaque export checks context at entry, exporter, then final return.
+	// A single NULL-test export checks context at entry, exporter, then final return.
 	for _, checks := range []int{3} {
 		out, err := translator.Export(&cancellationContext{Context: context.Background(), remaining: checks}, imported, imported.Root())
 		require.Nil(t, out)
@@ -176,10 +171,10 @@ func TestOpaqueStageIsolationAndCancellation(t *testing.T) {
 		var failure *translation.Failure
 		require.False(t, errors.As(err, &failure))
 	}
-	require.True(t, proto.Equal(source, candidate))
+	require.True(t, proto.Equal(expectedExport(source), candidate))
 }
 
-func TestOpaqueMovementAndDuplication(t *testing.T) {
+func TestNativeNullMovementAndDuplication(t *testing.T) {
 	translator, left, _ := opaqueFixture(t, schemapb.DataType_Int64, true)
 	right := proto.Clone(left).(*planpb.Expr)
 	right.GetNullExpr().Op = planpb.NullExpr_IsNotNull
@@ -190,17 +185,17 @@ func TestOpaqueMovementAndDuplication(t *testing.T) {
 	swapped := logicalGraph(t, foundation.Or, graph.ChildAt(1), graph.ChildAt(0))
 	output, err := translator.Export(context.Background(), imported, swapped)
 	require.NoError(t, err)
-	require.True(t, proto.Equal(right, output.GetBinaryExpr().Left))
-	require.True(t, proto.Equal(left, output.GetBinaryExpr().Right))
+	require.True(t, proto.Equal(expectedExport(right), output.GetBinaryExpr().Left))
+	require.True(t, proto.Equal(expectedExport(left), output.GetBinaryExpr().Right))
 	duplicated := logicalGraph(t, foundation.Or, graph.ChildAt(1), graph.ChildAt(1))
 	first, err := translator.Export(context.Background(), imported, duplicated)
 	require.NoError(t, err)
 	second, err := translator.Export(context.Background(), imported, duplicated)
 	require.NoError(t, err)
-	require.True(t, proto.Equal(right, first.GetBinaryExpr().Left))
-	first.GetBinaryExpr().Left.GetNullExpr().ColumnInfo.FieldId = 999
-	require.True(t, proto.Equal(right, first.GetBinaryExpr().Right))
-	require.True(t, proto.Equal(right, second.GetBinaryExpr().Left))
-	require.True(t, proto.Equal(right, second.GetBinaryExpr().Right))
+	require.True(t, proto.Equal(expectedExport(right), first.GetBinaryExpr().Left))
+	first.GetBinaryExpr().Left.GetUnaryExpr().Child.GetNullExpr().ColumnInfo.FieldId = 999
+	require.True(t, proto.Equal(expectedExport(right), first.GetBinaryExpr().Right))
+	require.True(t, proto.Equal(expectedExport(right), second.GetBinaryExpr().Left))
+	require.True(t, proto.Equal(expectedExport(right), second.GetBinaryExpr().Right))
 	require.True(t, proto.Equal(before, source))
 }

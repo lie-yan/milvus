@@ -163,9 +163,13 @@ func TestRoundTripDoesNotExecute(t *testing.T) {
 	provider, err := builder.Build()
 	require.NoError(t, err)
 	counter := &executionCounter{FunctionContext: provider}
+	expected := proto.Clone(input.Original).(*planpb.Expr)
+	nullTest := expected.GetBinaryExpr().Right
+	nullTest.GetNullExpr().Op = planpb.NullExpr_IsNull
+	expected.GetBinaryExpr().Right = &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: nullTest}}}
 	var importedCount, exportedCount int
 	result, err := roundTrip(context.Background(), input, func(candidate *planpb.Expr) error {
-		require.True(t, proto.Equal(input.Original, candidate))
+		require.True(t, proto.Equal(expected, candidate))
 		return nil
 	}, func() (*adapterruntime.Runtime, error) { return runtime, nil }, identityRewrite, func(in AttemptInput, runtime *adapterruntime.Runtime) (pairedTranslator, error) {
 		translator, err := translation.New(&instrumentedRuntime{Runtime: runtime, provider: counter}, in.SchemaView, p)

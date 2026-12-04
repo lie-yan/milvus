@@ -36,8 +36,8 @@ func TestLogicalMixedRoundTrip(t *testing.T) {
 	require.Equal(t, foundation.And, right.Operator())
 	require.Equal(t, foundation.Not, left.ChildAt(1).(*expressions.LogicalExpression).Operator())
 	require.Equal(t, foundation.Not, right.ChildAt(1).(*expressions.LogicalExpression).ChildAt(0).(*expressions.LogicalExpression).Operator())
-	require.False(t, left.ChildAt(0).(*expressions.OpaqueExpression).ID().EqualsTo(right.ChildAt(0).(*expressions.OpaqueExpression).ID()))
-	// Registered opaque leaves may be shared across source positions.
+	require.True(t, left.ChildAt(0).EqualsTo(right.ChildAt(0)))
+	// Native NULL tests may share the same registered field across source positions.
 	sharedOpaque := logicalGraph(t, foundation.And,
 		logicalGraph(t, foundation.Or, right.ChildAt(0), left.ChildAt(1)), right)
 	sharedOutput, err := translator.Export(ctx, imported, sharedOpaque)

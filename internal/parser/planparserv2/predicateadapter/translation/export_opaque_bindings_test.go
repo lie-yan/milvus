@@ -63,7 +63,7 @@ func TestImportWithoutOpaqueRegistry(t *testing.T) {
 	opaqueSource := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: columns[3], Op: planpb.NullExpr_IsNull}}}
 	opaque, err := translator.Import(t.Context(), opaqueSource)
 	require.NoError(t, err)
-	require.NotNil(t, opaque.opaques)
+	require.Nil(t, opaque.opaques)
 	output, err = translator.Export(t.Context(), imported, opaque.Root())
 	require.Nil(t, output)
 	requireOperandFailure(t, err, TranslationDefect, StageExport)
