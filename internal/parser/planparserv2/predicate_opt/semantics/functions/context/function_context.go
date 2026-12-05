@@ -29,20 +29,20 @@ type ImplementationRegistration struct {
 type FunctionContext struct {
 	// Shared declaration and handle identity domain.
 	catalog *FunctionCatalog
-	// Optional callbacks keyed by opaque declaration identity.
-	implementations map[DeclarationID]FunctionImplementation
+	// Optional callbacks indexed by canonical declaration position.
+	implementations []FunctionImplementation
 }
 
 // Copies evaluator associations and asserts valid, unique declaration registrations.
 func NewFunctionContext(catalog *FunctionCatalog, registrations []ImplementationRegistration) *FunctionContext {
 	assertions.True(catalog != nil, "expected a constructed catalog")
-	c := &FunctionContext{catalog: catalog, implementations: make(map[DeclarationID]FunctionImplementation)}
+	c := &FunctionContext{catalog: catalog, implementations: make([]FunctionImplementation, len(catalog.entries))}
 	for _, registration := range registrations {
 		assertions.True(registration.Signature != nil && registration.Implementation != nil, "expected a declaration signature and implementation")
 		identity, found := catalog.DeclarationID(registration.Name, registration.Signature)
 		assertions.True(found, "implementation declaration is not registered in catalog")
-		assertions.True(c.implementations[identity] == nil, "duplicate implementation registration")
-		c.implementations[identity] = registration.Implementation
+		assertions.True(c.implementations[identity.index] == nil, "duplicate implementation registration")
+		c.implementations[identity.index] = registration.Implementation
 	}
 	return c
 }
@@ -137,7 +137,7 @@ func (c *FunctionContext) Evaluate(handle *FunctionHandle, arguments []*semantic
 			return semantics.NewNull(effective.ResultType()), nil
 		}
 	}
-	implementation := c.implementations[handle.DeclarationID()]
+	implementation := c.implementations[handle.index]
 	if implementation == nil {
 		return nil, NewEvaluationError(EvaluationUnavailable, nil)
 	}
