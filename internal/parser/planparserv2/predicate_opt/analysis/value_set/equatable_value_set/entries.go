@@ -1,4 +1,4 @@
-package finite
+package equatable_value_set
 
 import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/internal/scalar"

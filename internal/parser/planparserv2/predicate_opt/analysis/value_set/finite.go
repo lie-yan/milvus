@@ -1,14 +1,14 @@
 package value_set
 
 import (
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/finite"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
 // Copies and normalizes non-null scalar inclusions, preserving the full scalar domain.
 func NewEquatableValueSet(typ *semantics.Type, elements []*semantics.Value) (*ValueSet, error) {
-	set, err := finite.New(typ, elements, true)
+	set, err := equatable_value_set.New(typ, elements, true)
 	if err != nil {
 		return nil, err
 	}
@@ -17,7 +17,7 @@ func NewEquatableValueSet(typ *semantics.Type, elements []*semantics.Value) (*Va
 
 // Constructs finite exclusions from the complete non-null scalar universe.
 func NewExcludedEquatableValueSet(typ *semantics.Type, elements []*semantics.Value) (*ValueSet, error) {
-	set, err := finite.New(typ, elements, false)
+	set, err := equatable_value_set.New(typ, elements, false)
 	if err != nil {
 		return nil, err
 	}
@@ -25,7 +25,7 @@ func NewExcludedEquatableValueSet(typ *semantics.Type, elements []*semantics.Val
 }
 
 // Wraps constructed immutable finite storage without repeating normalization.
-func wrapFinite(set *finite.Set) *ValueSet {
+func wrapFinite(set *equatable_value_set.Set) *ValueSet {
 	return &ValueSet{typ: set.Type(), kind: FiniteRepresentation, finite: set}
 }
 

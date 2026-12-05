@@ -1,4 +1,4 @@
-package finite_test
+package equatable_value_set_test
 
 import (
 	valueset "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"

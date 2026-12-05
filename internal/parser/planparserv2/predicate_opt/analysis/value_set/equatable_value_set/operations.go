@@ -1,4 +1,4 @@
-package finite
+package equatable_value_set
 
 // These algorithms require constructed finite sets with matching non-null domains.
 
