@@ -60,19 +60,17 @@ func (s *EquatableValueSet) Values() []*semantics.Value {
 func (s *EquatableValueSet) IsInclusion() bool { s.assertConstructed(); return s.inclusion }
 
 // Checks mathematical membership after validating the non-null scalar domain.
-func (s *EquatableValueSet) Contains(value *semantics.Value) (bool, error) {
+func (s *EquatableValueSet) Contains(value *semantics.Value) bool {
 	s.assertConstructed()
 	value, err := scalar.Normalize(s.typ, value)
-	if err != nil {
-		return false, err
-	}
-	return s.elements.contains(value) == s.inclusion, nil
+	assertions.True(err == nil, "constructed compatible inputs must permit exact set operations")
+	return s.elements.contains(value) == s.inclusion
 }
 
 // Flips polarity while sharing immutable entries.
-func (s *EquatableValueSet) Complement() (value_set.ValueSet, error) {
+func (s *EquatableValueSet) Complement() value_set.ValueSet {
 	s.assertConstructed()
-	return newSet(s.typ, s.elements, !s.inclusion), nil
+	return newSet(s.typ, s.elements, !s.inclusion)
 }
 
 // Renders stored inclusions or exclusions without their Type; diagnostic text is not set identity.
@@ -103,21 +101,21 @@ func (s *EquatableValueSet) String() string {
 }
 
 // Includes finite-universe coverage when checking exclusions for emptiness.
-func (s *EquatableValueSet) IsEmpty() (bool, error) {
+func (s *EquatableValueSet) IsEmpty() bool {
 	s.assertConstructed()
 	if s.inclusion {
-		return len(s.elements.values) == 0, nil
+		return len(s.elements.values) == 0
 	}
-	return coversUniverse(s.typ, uint64(len(s.elements.values))), nil
+	return coversUniverse(s.typ, uint64(len(s.elements.values)))
 }
 
 // Includes finite-universe coverage when checking inclusions for universality.
-func (s *EquatableValueSet) IsUniversal() (bool, error) {
+func (s *EquatableValueSet) IsUniversal() bool {
 	s.assertConstructed()
 	if !s.inclusion {
-		return len(s.elements.values) == 0, nil
+		return len(s.elements.values) == 0
 	}
-	return coversUniverse(s.typ, uint64(len(s.elements.values))), nil
+	return coversUniverse(s.typ, uint64(len(s.elements.values)))
 }
 
 // Constructs immutable finite inclusions, normalizing non-null Values and outer nullability.

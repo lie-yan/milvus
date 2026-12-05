@@ -11,7 +11,7 @@ import (
 )
 
 // Stores an immutable region of a full scalar universe, with explicit NULL-input membership.
-// Binary operations require equal full Types and propagate non-null set failures.
+// Operations require constructed inputs; binary operations assert equal full Types.
 type InputValueSet struct {
 	// Full universe Type; may admit NULL even when this set excludes it.
 	typ *semantics.Type
@@ -54,116 +54,74 @@ func (s *InputValueSet) NonNullValues() value_set.ValueSet {
 func (s *InputValueSet) IncludesNull() bool { s.assertConstructed(); return s.includesNull }
 
 // Returns inputs belonging to either set.
-func (s *InputValueSet) Union(other *InputValueSet) (*InputValueSet, error) {
-	if err := s.checkCompatible(other); err != nil {
-		return nil, err
-	}
-	values, err := s.nonNullValues.Union(other.nonNullValues)
-	if err != nil {
-		return nil, err
-	}
-	return NewInputValueSet(s.typ, values, s.includesNull || other.includesNull)
+func (s *InputValueSet) Union(other *InputValueSet) *InputValueSet {
+	s.assertCompatible(other)
+	values := s.nonNullValues.Union(other.nonNullValues)
+	return &InputValueSet{typ: s.typ, nonNullValues: values, includesNull: s.includesNull || other.includesNull}
 }
 
 // Returns inputs belonging to both sets.
-func (s *InputValueSet) Intersect(other *InputValueSet) (*InputValueSet, error) {
-	if err := s.checkCompatible(other); err != nil {
-		return nil, err
-	}
-	values, err := s.nonNullValues.Intersect(other.nonNullValues)
-	if err != nil {
-		return nil, err
-	}
-	return NewInputValueSet(s.typ, values, s.includesNull && other.includesNull)
+func (s *InputValueSet) Intersect(other *InputValueSet) *InputValueSet {
+	s.assertCompatible(other)
+	values := s.nonNullValues.Intersect(other.nonNullValues)
+	return &InputValueSet{typ: s.typ, nonNullValues: values, includesNull: s.includesNull && other.includesNull}
 }
 
 // Returns inputs in s but not other; this is complement relative to s.
-func (s *InputValueSet) Difference(other *InputValueSet) (*InputValueSet, error) {
-	if err := s.checkCompatible(other); err != nil {
-		return nil, err
-	}
-	values, err := s.nonNullValues.Difference(other.nonNullValues)
-	if err != nil {
-		return nil, err
-	}
-	return NewInputValueSet(s.typ, values, s.includesNull && !other.includesNull)
+func (s *InputValueSet) Difference(other *InputValueSet) *InputValueSet {
+	s.assertCompatible(other)
+	values := s.nonNullValues.Difference(other.nonNullValues)
+	return &InputValueSet{typ: s.typ, nonNullValues: values, includesNull: s.includesNull && !other.includesNull}
 }
 
 // Returns inputs outside s in its declared universe.
 // NULL membership flips only for nullable universes; use Difference for a restricted domain.
-func (s *InputValueSet) Complement() (*InputValueSet, error) {
+func (s *InputValueSet) Complement() *InputValueSet {
 	s.assertConstructed()
-	values, err := s.nonNullValues.Complement()
-	if err != nil {
-		return nil, err
-	}
-	return NewInputValueSet(s.typ, values, s.typ.Nullable() && !s.includesNull)
+	values := s.nonNullValues.Complement()
+	return &InputValueSet{typ: s.typ, nonNullValues: values, includesNull: s.typ.Nullable() && !s.includesNull}
 }
 
 // Reports whether every input in s belongs to other, including NULL.
-func (s *InputValueSet) IsSubsetOf(other *InputValueSet) (bool, error) {
-	if err := s.checkCompatible(other); err != nil {
-		return false, err
-	}
-	subset, err := s.nonNullValues.IsSubsetOf(other.nonNullValues)
-	if err != nil {
-		return false, err
-	}
-	return subset && (!s.includesNull || other.includesNull), nil
+func (s *InputValueSet) IsSubsetOf(other *InputValueSet) bool {
+	s.assertCompatible(other)
+	subset := s.nonNullValues.IsSubsetOf(other.nonNullValues)
+	return subset && (!s.includesNull || other.includesNull)
 }
 
 // Reports whether the sets share no input, including NULL.
-func (s *InputValueSet) IsDisjointFrom(other *InputValueSet) (bool, error) {
-	if err := s.checkCompatible(other); err != nil {
-		return false, err
-	}
-	disjoint, err := s.nonNullValues.IsDisjointFrom(other.nonNullValues)
-	if err != nil {
-		return false, err
-	}
-	return disjoint && (!s.includesNull || !other.includesNull), nil
+func (s *InputValueSet) IsDisjointFrom(other *InputValueSet) bool {
+	s.assertCompatible(other)
+	disjoint := s.nonNullValues.IsDisjointFrom(other.nonNullValues)
+	return disjoint && (!s.includesNull || !other.includesNull)
 }
 
 // Compares mathematical regions, independently of representation.
-func (s *InputValueSet) EqualsTo(other *InputValueSet) (bool, error) {
-	if err := s.checkCompatible(other); err != nil {
-		return false, err
-	}
-	equal, err := s.nonNullValues.EqualsTo(other.nonNullValues)
-	if err != nil {
-		return false, err
-	}
-	return equal && s.includesNull == other.includesNull, nil
+func (s *InputValueSet) EqualsTo(other *InputValueSet) bool {
+	s.assertCompatible(other)
+	equal := s.nonNullValues.EqualsTo(other.nonNullValues)
+	return equal && s.includesNull == other.includesNull
 }
 
 // Reports whether s contains no inputs; a null-only set is nonempty.
-func (s *InputValueSet) IsEmpty() (bool, error) {
+func (s *InputValueSet) IsEmpty() bool {
 	s.assertConstructed()
-	empty, err := s.nonNullValues.IsEmpty()
-	if err != nil {
-		return false, err
-	}
-	return empty && !s.includesNull, nil
+	empty := s.nonNullValues.IsEmpty()
+	return empty && !s.includesNull
 }
 
 // Reports coverage of every input admitted by the declared Type.
-func (s *InputValueSet) IsUniversal() (bool, error) {
+func (s *InputValueSet) IsUniversal() bool {
 	s.assertConstructed()
-	universal, err := s.nonNullValues.IsUniversal()
-	if err != nil {
-		return false, err
-	}
-	return universal && (!s.typ.Nullable() || s.includesNull), nil
+	universal := s.nonNullValues.IsUniversal()
+	return universal && (!s.typ.Nullable() || s.includesNull)
 }
 
 // Validates construction and the full universe before set operations.
-func (s *InputValueSet) checkCompatible(other *InputValueSet) error {
+func (s *InputValueSet) assertCompatible(other *InputValueSet) {
 	s.assertConstructed()
 	other.assertConstructed()
-	if !s.typ.Equal(other.typ) {
-		return analysis.NewError(analysis.IncompatibleTypes, "input value set: outcome universes must have equal full Types", nil)
-	}
-	return nil
+	assertions.True(s.typ.Equal(other.typ), "input sets require equal full Types")
 }
 
 // Rejects nil/zero receivers; shared inputs remain trusted immutable values.

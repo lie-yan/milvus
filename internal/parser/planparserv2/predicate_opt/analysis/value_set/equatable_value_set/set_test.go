@@ -19,37 +19,28 @@ func TestBooleanAlgebra(t *testing.T) {
 	values := []*semantics.Value{semantics.NewBool(semantics.BoolType, false), semantics.NewBool(semantics.BoolType, true)}
 	for a := 0; a < 8; a++ {
 		left, leftMask := booleanSet(t, a, values)
-		complement, err := left.Complement()
-		require.NoError(t, err)
+		complement := left.Complement()
 		checkMembers(t, complement, values, []bool{leftMask&1 == 0, leftMask&2 == 0})
-		empty, err := left.IsEmpty()
-		require.NoError(t, err)
+		empty := left.IsEmpty()
 		require.Equal(t, leftMask == 0, empty)
-		all, err := left.IsUniversal()
-		require.NoError(t, err)
+		all := left.IsUniversal()
 		require.Equal(t, leftMask == 3, all)
 		for b := 0; b < 8; b++ {
 			right, rightMask := booleanSet(t, b, values)
-			union, err := left.Union(right)
-			require.NoError(t, err)
-			intersection, err := left.Intersect(right)
-			require.NoError(t, err)
-			difference, err := left.Difference(right)
-			require.NoError(t, err)
+			union := left.Union(right)
+			intersection := left.Intersect(right)
+			difference := left.Difference(right)
 			for _, tc := range []struct {
 				set  valueset.ValueSet
 				mask int
 			}{{union, leftMask | rightMask}, {intersection, leftMask & rightMask}, {difference, leftMask &^ rightMask}} {
 				checkMembers(t, tc.set, values, []bool{tc.mask&1 != 0, tc.mask&2 != 0})
 			}
-			subset, err := left.IsSubsetOf(right)
-			require.NoError(t, err)
+			subset := left.IsSubsetOf(right)
 			require.Equal(t, leftMask&^rightMask == 0, subset)
-			disjoint, err := left.IsDisjointFrom(right)
-			require.NoError(t, err)
+			disjoint := left.IsDisjointFrom(right)
 			require.Equal(t, leftMask&rightMask == 0, disjoint)
-			equal, err := left.EqualsTo(right)
-			require.NoError(t, err)
+			equal := left.EqualsTo(right)
 			require.Equal(t, leftMask == rightMask, equal)
 		}
 	}
@@ -77,8 +68,7 @@ func booleanSet(t *testing.T, encoding int, values []*semantics.Value) (valueset
 func checkMembers(t *testing.T, set valueset.ValueSet, values []*semantics.Value, want []bool) {
 	t.Helper()
 	for i, v := range values {
-		got, err := set.Contains(v)
-		require.NoError(t, err)
+		got := set.Contains(v)
 		require.Equal(t, want[i], got)
 	}
 }
@@ -101,12 +91,9 @@ func TestOrderedAlgebra(t *testing.T) {
 				return s
 			}
 			left, right := makeSet([]int64{127, 0, -128, 0}, leftIncluded), makeSet([]int64{1, 0}, rightIncluded)
-			union, err := left.Union(right)
-			require.NoError(t, err)
-			intersection, err := left.Intersect(right)
-			require.NoError(t, err)
-			difference, err := left.Difference(right)
-			require.NoError(t, err)
+			union := left.Union(right)
+			intersection := left.Intersect(right)
+			difference := left.Difference(right)
 			subset, disjoint, equal := true, true, true
 			for n := int64(-128); n <= 127; n++ {
 				a := (n == -128 || n == 0 || n == 127) == leftIncluded
@@ -119,14 +106,11 @@ func TestOrderedAlgebra(t *testing.T) {
 				disjoint = disjoint && !(a && b)
 				equal = equal && (a == b)
 			}
-			got, err := left.IsSubsetOf(right)
-			require.NoError(t, err)
+			got := left.IsSubsetOf(right)
 			require.Equal(t, subset, got)
-			got, err = left.IsDisjointFrom(right)
-			require.NoError(t, err)
+			got = left.IsDisjointFrom(right)
 			require.Equal(t, disjoint, got)
-			got, err = left.EqualsTo(right)
-			require.NoError(t, err)
+			got = left.EqualsTo(right)
 			require.Equal(t, equal, got)
 		}
 	}
@@ -149,8 +133,7 @@ func TestNormalizationAndOwnership(t *testing.T) {
 		input[0] = semantics.NewFloat(typ, 2)
 		exposed := set.Values()
 		exposed[0] = semantics.NewFloat(typ, 3)
-		complement, err := set.Complement()
-		require.NoError(t, err)
+		complement := set.Complement()
 		complement.(*equatable.EquatableValueSet).Values()[0] = semantics.NewFloat(typ, 4)
 		require.Equal(t, "{-Inf, 0, +Inf, NaN}", set.String())
 	}
@@ -188,25 +171,20 @@ func TestUniverseCoverage(t *testing.T) {
 	} {
 		included, err := equatable.NewEquatableValueSet(tc.typ, tc.entries)
 		require.NoError(t, err)
-		all, err := included.IsUniversal()
-		require.NoError(t, err)
+		all := included.IsUniversal()
 		require.True(t, all)
-		excluded, err := included.Complement()
-		require.NoError(t, err)
-		empty, err := excluded.IsEmpty()
-		require.NoError(t, err)
+		excluded := included.Complement()
+		empty := excluded.IsEmpty()
 		require.True(t, empty)
 		universe, err := equatable.NewExcludedEquatableValueSet(tc.typ, nil)
 		require.NoError(t, err)
-		same, err := included.EqualsTo(universe)
-		require.NoError(t, err)
+		same := included.EqualsTo(universe)
 		require.True(t, same)
 	}
 	for _, typ := range []*semantics.Type{semantics.NewVarCharType(&huge, false), semantics.NewVarCharType(nil, false)} {
 		set, err := equatable.NewEquatableValueSet(typ, []*semantics.Value{semantics.NewVarChar(typ, "\xff"), semantics.NewVarChar(typ, "")})
 		require.NoError(t, err)
-		all, err := set.IsUniversal()
-		require.NoError(t, err)
+		all := set.IsUniversal()
 		require.False(t, all)
 		require.Equal(t, `{"", "\xff"}`, set.String())
 	}
@@ -228,26 +206,4 @@ func TestInvalidDomains(t *testing.T) {
 		_, err = equatable.NewEquatableValueSet(typ, nil)
 		checkError(err, analysis.Unsupported)
 	}
-	bound := uint64(1)
-	for _, pair := range [][2]*semantics.Type{{semantics.Int32Type, semantics.Int64Type}, {semantics.Float32Type, semantics.Float64Type}, {semantics.NewVarCharType(&bound, false), semantics.NewVarCharType(nil, false)}} {
-		left, err := equatable.NewEquatableValueSet(pair[0], nil)
-		require.NoError(t, err)
-		right, err := equatable.NewEquatableValueSet(pair[1], nil)
-		require.NoError(t, err)
-		for _, operation := range []func(valueset.ValueSet) (valueset.ValueSet, error){left.Union, left.Intersect, left.Difference} {
-			result, err := operation(right)
-			require.Nil(t, result)
-			checkError(err, analysis.IncompatibleTypes)
-		}
-		for _, query := range []func(valueset.ValueSet) (bool, error){left.IsSubsetOf, left.IsDisjointFrom, left.EqualsTo} {
-			_, err := query(right)
-			checkError(err, analysis.IncompatibleTypes)
-		}
-	}
-	set, err := equatable.NewEquatableValueSet(semantics.Int64Type, nil)
-	require.NoError(t, err)
-	_, err = set.Contains(semantics.NewNull(semantics.Int64TypeNullable))
-	checkError(err, analysis.InvalidInput)
-	_, err = set.Contains(semantics.NewInteger(semantics.Int32Type, 1))
-	checkError(err, analysis.IncompatibleTypes)
 }

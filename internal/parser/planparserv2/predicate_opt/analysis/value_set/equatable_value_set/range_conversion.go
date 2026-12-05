@@ -44,24 +44,20 @@ func (s *EquatableValueSet) ToSortedRangeSet() (*sorted_range_set.SortedRangeSet
 	if s.IsInclusion() {
 		return result, nil
 	}
-	complement, err := result.Complement()
-	if err != nil {
-		return nil, err
-	}
+	complement := result.Complement()
 	return complement.(*sorted_range_set.SortedRangeSet), nil
 }
 
 // Filters finite entries against a range region, retaining a finite inclusion result.
-func (s *EquatableValueSet) filterByRange(region *sorted_range_set.SortedRangeSet, keepMembers bool) (value_set.ValueSet, error) {
+func (s *EquatableValueSet) filterByRange(region *sorted_range_set.SortedRangeSet, keepMembers bool) value_set.ValueSet {
 	retained := make([]*semantics.Value, 0)
 	for _, value := range s.Values() {
-		member, err := region.Contains(value)
-		if err != nil {
-			return nil, err
-		}
+		member := region.Contains(value)
 		if member == keepMembers {
 			retained = append(retained, value)
 		}
 	}
-	return NewEquatableValueSet(s.typ, retained)
+	result, err := NewEquatableValueSet(s.typ, retained)
+	assertions.True(err == nil, "retained entries must preserve the domain")
+	return result
 }

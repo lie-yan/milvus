@@ -1,6 +1,7 @@
 package value_set_test
 
 import (
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"math"
 	"testing"
 
@@ -58,33 +59,25 @@ func checkAlgebra(t *testing.T, universe []*semantics.Value, regions []region) {
 	t.Helper()
 	for i, a := range regions {
 		before := a.set.String()
-		complement, err := a.set.Complement()
-		require.NoError(t, err)
+		complement := a.set.Complement()
 		empty, all := true, true
 		for _, v := range universe {
 			expected := a.contains(v)
 			empty = empty && !expected
 			all = all && expected
-			got, err := a.set.Contains(v)
-			require.NoError(t, err)
+			got := a.set.Contains(v)
 			require.Equal(t, expected, got, "source %d", i)
-			got, err = complement.Contains(v)
-			require.NoError(t, err)
+			got = complement.Contains(v)
 			require.Equal(t, !expected, got)
 		}
-		got, err := a.set.IsEmpty()
-		require.NoError(t, err)
+		got := a.set.IsEmpty()
 		require.Equal(t, empty, got)
-		got, err = a.set.IsUniversal()
-		require.NoError(t, err)
+		got = a.set.IsUniversal()
 		require.Equal(t, all, got)
 		for j, b := range regions {
-			union, err := a.set.Union(b.set)
-			require.NoError(t, err)
-			intersection, err := a.set.Intersect(b.set)
-			require.NoError(t, err)
-			difference, err := a.set.Difference(b.set)
-			require.NoError(t, err)
+			union := a.set.Union(b.set)
+			intersection := a.set.Intersect(b.set)
+			difference := a.set.Difference(b.set)
 			subset, disjoint, equal := true, true, true
 			for _, v := range universe {
 				x, y := a.contains(v), b.contains(v)
@@ -92,22 +85,18 @@ func checkAlgebra(t *testing.T, universe []*semantics.Value, regions []region) {
 					s    vs.ValueSet
 					want bool
 				}{{union, x || y}, {intersection, x && y}, {difference, x && !y}} {
-					got, err := tc.s.Contains(v)
-					require.NoError(t, err)
+					got := tc.s.Contains(v)
 					require.Equal(t, tc.want, got, "pair %d,%d value %s", i, j, v.String())
 				}
 				subset = subset && (!x || y)
 				disjoint = disjoint && !(x && y)
 				equal = equal && (x == y)
 			}
-			got, err := a.set.IsSubsetOf(b.set)
-			require.NoError(t, err)
+			got := a.set.IsSubsetOf(b.set)
 			require.Equal(t, subset, got)
-			got, err = a.set.IsDisjointFrom(b.set)
-			require.NoError(t, err)
+			got = a.set.IsDisjointFrom(b.set)
 			require.Equal(t, disjoint, got)
-			got, err = a.set.EqualsTo(b.set)
-			require.NoError(t, err)
+			got = a.set.EqualsTo(b.set)
 			require.Equal(t, equal, got)
 			require.True(t, a.set.Type().Equal(union.Type()))
 		}
@@ -131,15 +120,12 @@ func TestIntegerRangeAlgebra(t *testing.T) {
 	fullFinite := finiteSet(t, typ, universe, true)
 	fullRanges, err := fullFinite.ToSortedRangeSet()
 	require.NoError(t, err)
-	all, err := fullRanges.IsUniversal()
-	require.NoError(t, err)
+	all := fullRanges.IsUniversal()
 	require.True(t, all)
-	excluded, err := fullFinite.Complement()
-	require.NoError(t, err)
+	excluded := fullFinite.Complement()
 	emptyRanges, err := excluded.(*equatable.EquatableValueSet).ToSortedRangeSet()
 	require.NoError(t, err)
-	empty, err := emptyRanges.IsEmpty()
-	require.NoError(t, err)
+	empty := emptyRanges.IsEmpty()
 	require.True(t, empty)
 	normalized := rangeSet(t, typ, []*ranges.Range{closed(3, 5), closed(-3, 0), closed(0, 2), closed(-3, 0)}, false)
 	require.Len(t, normalized.Ranges(), 1)
@@ -172,8 +158,7 @@ func TestByteRangeAlgebra(t *testing.T) {
 	})
 	// Alternative cuts describe the same discrete region.
 	explicit := rangeSet(t, typ, []*ranges.Range{interval(t, typ, cut(t, value("b"), true), cut(t, value("c"), true))}, false)
-	same, err := explicit.EqualsTo(rangeSet(t, typ, []*ranges.Range{middle}, false))
-	require.NoError(t, err)
+	same := explicit.EqualsTo(rangeSet(t, typ, []*ranges.Range{middle}, false))
 	require.True(t, same)
 }
 
@@ -184,31 +169,24 @@ func TestFloatRangeMembership(t *testing.T) {
 		whole := interval(t, typ, ranges.RangeEndpoint{}, ranges.RangeEndpoint{})
 		ordered := rangeSet(t, typ, []*ranges.Range{whole}, false)
 		require.Equal(t, "(-∞,+∞)", ordered.String())
-		all, err := ordered.IsUniversal()
-		require.NoError(t, err)
+		all := ordered.IsUniversal()
 		require.False(t, all)
-		nanOnly, err := ordered.Complement()
-		require.NoError(t, err)
+		nanOnly := ordered.Complement()
 		require.Equal(t, "{NaN}", nanOnly.String())
 		require.True(t, nanOnly.(*sorted.SortedRangeSet).IncludesNaN())
 		require.Empty(t, nanOnly.(*sorted.SortedRangeSet).Ranges())
 		finite := finiteSet(t, typ, []*semantics.Value{value(math.NaN()), value(math.Copysign(0, -1)), value(math.Inf(1))}, true)
 		converted, err := finite.ToSortedRangeSet()
 		require.NoError(t, err)
-		same, err := converted.EqualsTo(finite)
-		require.NoError(t, err)
+		same := converted.EqualsTo(finite)
 		require.True(t, same)
 		samples := []float64{math.Inf(-1), -1, math.Copysign(0, -1), 0, 1, math.Inf(1), math.NaN()}
 		for _, left := range []vs.ValueSet{ordered, nanOnly, finite, converted} {
-			excluded, err := finite.Complement()
-			require.NoError(t, err)
+			excluded := finite.Complement()
 			for _, right := range []vs.ValueSet{ordered, nanOnly, finite, excluded} {
-				union, err := left.Union(right)
-				require.NoError(t, err)
-				intersection, err := left.Intersect(right)
-				require.NoError(t, err)
-				difference, err := left.Difference(right)
-				require.NoError(t, err)
+				union := left.Union(right)
+				intersection := left.Intersect(right)
+				difference := left.Difference(right)
 				for _, n := range samples {
 					v := value(n)
 					oracle := func(s vs.ValueSet) bool {
@@ -228,8 +206,7 @@ func TestFloatRangeMembership(t *testing.T) {
 						s    vs.ValueSet
 						want bool
 					}{{union, a || b}, {intersection, a && b}, {difference, a && !b}} {
-						got, err := tc.s.Contains(v)
-						require.NoError(t, err)
+						got := tc.s.Contains(v)
 						require.Equal(t, tc.want, got)
 					}
 				}
@@ -249,8 +226,7 @@ func TestFloatRangeMembership(t *testing.T) {
 		}
 		zeroRange := rangeSet(t, typ, []*ranges.Range{interval(t, typ, cut(t, value(-epsilon), false), cut(t, value(epsilon), false))}, false)
 		zeroSet := finiteSet(t, typ, []*semantics.Value{value(0)}, true)
-		equal, err := zeroRange.EqualsTo(zeroSet)
-		require.NoError(t, err)
+		equal := zeroRange.EqualsTo(zeroSet)
 		require.True(t, equal)
 	}
 }
@@ -264,25 +240,11 @@ func TestRangeOwnershipAndErrors(t *testing.T) {
 	source[0] = nil
 	set.Ranges()[0] = nil
 	require.Same(t, whole, set.Ranges()[0])
-	bad := rangeSet(t, semantics.Int32Type, nil, false)
-	for _, op := range []func(vs.ValueSet) (vs.ValueSet, error){set.Union, set.Intersect, set.Difference} {
-		result, err := op(bad)
-		require.Nil(t, result)
-		category(t, err, analysis.IncompatibleTypes)
-	}
-	for _, query := range []func(vs.ValueSet) (bool, error){set.IsSubsetOf, set.IsDisjointFrom, set.EqualsTo} {
-		_, err := query(bad)
-		category(t, err, analysis.IncompatibleTypes)
-	}
 	_, err := sorted.NewSortedRangeSet(typ, nil, true)
 	category(t, err, analysis.InvalidInput)
 	_, err = sorted.NewSortedRangeSet(semantics.BoolType, nil, false)
 	category(t, err, analysis.Unsupported)
 	_, err = sorted.NewSortedRangeSet(semantics.Int32Type, []*ranges.Range{whole}, false)
-	category(t, err, analysis.IncompatibleTypes)
-	_, err = set.Contains(semantics.NewNull(semantics.Int64TypeNullable))
-	category(t, err, analysis.InvalidInput)
-	_, err = set.Contains(semantics.NewInteger(semantics.Int32Type, 1))
 	category(t, err, analysis.IncompatibleTypes)
 	for _, include := range []bool{true, false} {
 		boolean := finiteSet(t, semantics.BoolType, nil, include)
@@ -298,43 +260,20 @@ func category(t *testing.T, err error, want analysis.ErrorCategory) {
 	require.Equal(t, want, failure.Category())
 }
 
-// Embedding exposes only the declared domain; dispatch must reject this representation without calling its missing methods.
-type unsupportedSet struct {
-	vs.ValueSet
-	typ *semantics.Type
-}
-
-func (s *unsupportedSet) Type() *semantics.Type { return s.typ }
-
-type failingConversion struct {
-	unsupportedSet
-	cause error
-}
-
-func (s *failingConversion) ToSortedRangeSet() (*sorted.SortedRangeSet, error) { return nil, s.cause }
-
-// Interface dispatch must distinguish an unsupported representation from a failed exact conversion.
-func TestInterfaceDispatchFailures(t *testing.T) {
-	typ := semantics.Int64Type
-	finite := finiteSet(t, typ, nil, true)
-	ordered := rangeSet(t, typ, nil, false)
-	unknown := &unsupportedSet{typ: typ}
-	for _, set := range []vs.ValueSet{finite, ordered} {
-		for _, operation := range []func(vs.ValueSet) (vs.ValueSet, error){set.Union, set.Intersect, set.Difference} {
-			result, err := operation(unknown)
-			require.Nil(t, result)
-			category(t, err, analysis.Unsupported)
-		}
-		for _, query := range []func(vs.ValueSet) (bool, error){set.IsSubsetOf, set.IsDisjointFrom, set.EqualsTo} {
-			_, err := query(unknown)
-			category(t, err, analysis.Unsupported)
-		}
+// Debug assertions enforce compatible domains and non-null membership probes for both representations.
+func TestOperationPreconditions(t *testing.T) {
+	if !assertions.Enabled {
+		t.Skip("debug assertions disabled")
 	}
-	cause := analysis.NewError(analysis.InvalidInput, "conversion failure", nil)
-	broken := &failingConversion{unsupportedSet: unsupportedSet{typ: typ}, cause: cause}
-	for _, operation := range []func(vs.ValueSet) (vs.ValueSet, error){ordered.Union, ordered.Intersect, ordered.Difference} {
-		result, err := operation(broken)
-		require.Nil(t, result)
-		require.ErrorIs(t, err, cause)
+	for _, set := range []vs.ValueSet{finiteSet(t, semantics.Int64Type, nil, true), rangeSet(t, semantics.Int64Type, nil, false)} {
+		bad := finiteSet(t, semantics.Int32Type, nil, true)
+		for _, op := range []func(vs.ValueSet) vs.ValueSet{set.Union, set.Intersect, set.Difference} {
+			require.Panics(t, func() { op(bad) })
+		}
+		for _, op := range []func(vs.ValueSet) bool{set.IsSubsetOf, set.IsDisjointFrom, set.EqualsTo} {
+			require.Panics(t, func() { op(bad) })
+		}
+		require.Panics(t, func() { set.Contains(semantics.NewNull(semantics.Int64TypeNullable)) })
+		require.Panics(t, func() { set.Contains(semantics.NewInteger(semantics.Int32Type, 1)) })
 	}
 }

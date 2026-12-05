@@ -82,26 +82,20 @@ func (s *SortedRangeSet) Ranges() []*ranges.Range {
 func (s *SortedRangeSet) IncludesNaN() bool { s.assertConstructed(); return s.includesNaN }
 
 // Checks membership after validating the non-null scalar domain; signed zeros share one position.
-func (s *SortedRangeSet) Contains(value *semantics.Value) (bool, error) {
+func (s *SortedRangeSet) Contains(value *semantics.Value) bool {
 	s.assertConstructed()
 	value, err := scalar.Normalize(s.typ, value)
-	if err != nil {
-		return false, err
-	}
+	assertions.True(err == nil, "constructed compatible inputs must permit exact set operations")
 	if _, floating := s.typ.FloatWidth(); floating && math.IsNaN(value.Float()) {
-		return s.includesNaN, nil
+		return s.includesNaN
 	}
 	point, err := ranges.NewRangeEndpoint(value, true)
-	if err != nil {
-		return false, err
-	}
+	assertions.True(err == nil, "constructed compatible inputs must permit exact set operations")
 	lo, hi := 0, len(s.ranges)
 	for lo < hi {
 		middle := lo + (hi-lo)/2
 		order, err := ranges.CompareLowerEndpoints(s.ranges[middle].Lower(), point)
-		if err != nil {
-			return false, err
-		}
+		assertions.True(err == nil, "constructed compatible inputs must permit exact set operations")
 		if order <= 0 {
 			lo = middle + 1
 		} else {
@@ -109,32 +103,33 @@ func (s *SortedRangeSet) Contains(value *semantics.Value) (bool, error) {
 		}
 	}
 	if lo == 0 {
-		return false, nil
+		return false
 	}
 	order, err := ranges.CompareUpperEndpoints(s.ranges[lo-1].Upper(), point)
-	return order >= 0, err
+	assertions.True(err == nil, "compatible endpoints must be comparable")
+	return order >= 0
 }
 
 // Reports whether neither ordered values nor NaN are present.
-func (s *SortedRangeSet) IsEmpty() (bool, error) {
+func (s *SortedRangeSet) IsEmpty() bool {
 	s.assertConstructed()
-	return len(s.ranges) == 0 && !s.includesNaN, nil
+	return len(s.ranges) == 0 && !s.includesNaN
 }
 
 // Requires the full ordered region and, for floats, NaN membership.
-func (s *SortedRangeSet) IsUniversal() (bool, error) {
+func (s *SortedRangeSet) IsUniversal() bool {
 	s.assertConstructed()
 	if len(s.ranges) != 1 || !s.ranges[0].Lower().IsUnbounded() || !s.ranges[0].Upper().IsUnbounded() {
-		return false, nil
+		return false
 	}
 	_, floating := s.typ.FloatWidth()
-	return !floating || s.includesNaN, nil
+	return !floating || s.includesNaN
 }
 
 // Renders normalized intervals and NaN without the Type; text is not identity or serialization.
 func (s *SortedRangeSet) String() string {
 	s.assertConstructed()
-	if universal, _ := s.IsUniversal(); universal {
+	if s.IsUniversal() {
 		return "ALL"
 	}
 	if len(s.ranges) == 0 {
