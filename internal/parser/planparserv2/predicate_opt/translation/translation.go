@@ -55,6 +55,9 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 	case *planpb.Expr_UnaryRangeExpr:
 		assertions.True(node != nil, "expected a unary range variant")
 		return t.translateUnaryRange(node.UnaryRangeExpr, expectedType)
+	case *planpb.Expr_BinaryArithOpEvalRangeExpr:
+		assertions.True(node != nil, "expected an arithmetic comparison variant")
+		return t.translateArithmeticComparison(source, expectedType)
 	case *planpb.Expr_BinaryArithExpr:
 		assertions.True(node != nil, "expected a binary arithmetic variant")
 		return t.translateArithmetic(source, expectedType)
@@ -70,14 +73,10 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported literal metadata")
 		}
 		if expectedType == nil {
-			assertions.True(node.ValueExpr.Value != nil, "expected a literal value")
-			switch node.ValueExpr.Value.Val.(type) {
-			case *planpb.GenericValue_Int64Val:
-				expectedType = semantics.Int64Type
-			case *planpb.GenericValue_FloatVal:
-				expectedType = semantics.Float64Type
-			default:
-				return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: literal requires contextual typing")
+			var err error
+			expectedType, err = numericLiteralType(node.ValueExpr.Value)
+			if err != nil {
+				return nil, err
 			}
 		}
 		return translateLiteral(node.ValueExpr.Value, expectedType)

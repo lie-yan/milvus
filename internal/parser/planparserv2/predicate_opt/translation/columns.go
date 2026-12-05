@@ -15,6 +15,19 @@ import (
 
 // Resolves a plain column and constructs an owned reference, including for inline operands.
 func (t *Translator) translateReference(column *planpb.ColumnInfo, expectedType *semantics.Type) (expressions.Expression, error) {
+	field, err := t.resolveColumn(column)
+	if err != nil {
+		return nil, err
+	}
+	typ, err := referenceType(field, expectedType)
+	if err != nil {
+		return nil, err
+	}
+	return expressions.NewReferenceExpression(column, typ, field.Name), nil
+}
+
+// Resolves trusted plain-column metadata independently of scalar Type construction.
+func (t *Translator) resolveColumn(column *planpb.ColumnInfo) (*schemapb.FieldSchema, error) {
 	assertions.True(column != nil, "expected a column descriptor")
 	if len(column.NestedPath) != 0 || column.IsElementLevel || len(column.ProtoReflect().GetUnknown()) != 0 {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported column path, scope or metadata")
@@ -30,11 +43,7 @@ func (t *Translator) translateReference(column *planpb.ColumnInfo, expectedType 
 			column.IsAutoID == field.AutoID && column.IsPartitionKey == field.IsPartitionKey &&
 			column.IsClusteringKey == field.IsClusteringKey, "expected column metadata consistent with schema")
 	}
-	typ, err := referenceType(field, expectedType)
-	if err != nil {
-		return nil, err
-	}
-	return expressions.NewReferenceExpression(column, typ, field.Name), nil
+	return field, nil
 }
 
 // Resolves complete scalar typing and contextual constraints before reference construction.

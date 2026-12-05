@@ -49,3 +49,16 @@ func translateInlineLiteral(source *planpb.GenericValue, fieldType *semantics.Ty
 	assertions.True(fieldType != nil, "expected a resolved field Type")
 	return translateLiteral(source, fieldType.WithNullability(false))
 }
+
+// Supplies the parser's default numeric literal domain when no contextual Type is provided.
+func numericLiteralType(source *planpb.GenericValue) (*semantics.Type, error) {
+	assertions.True(source != nil && source.Val != nil, "expected a present numeric value")
+	switch source.Val.(type) {
+	case *planpb.GenericValue_Int64Val:
+		return semantics.Int64Type, nil
+	case *planpb.GenericValue_FloatVal:
+		return semantics.Float64Type, nil
+	default:
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: literal requires contextual typing")
+	}
+}

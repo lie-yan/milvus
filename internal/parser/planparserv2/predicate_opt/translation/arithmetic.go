@@ -28,19 +28,7 @@ func (t *Translator) translateArithmetic(source *planpb.Expr, expectedType *sema
 	if err != nil {
 		return nil, err
 	}
-	_, leftFloat := left.Type().FloatWidth()
-	_, rightFloat := right.Type().FloatWidth()
-	if assertions.Enabled {
-		_, leftInteger := left.Type().IntegerWidth()
-		_, rightInteger := right.Type().IntegerWidth()
-		assertions.True((leftInteger || leftFloat) && (rightInteger || rightFloat), "expected numeric arithmetic operands")
-		assertions.True((operator != 0 && operator != functionutils.Modulus) || (leftInteger && rightInteger), "expected integer operands for modulo or bitwise arithmetic")
-	}
-	resultType := semantics.Int64Type
-	if leftFloat || rightFloat {
-		resultType = semantics.Float64Type
-	}
-	resultType = resultType.WithNullability(left.Type().Nullable() || right.Type().Nullable())
+	resultType := arithmeticResultType(operator, left.Type(), right.Type())
 	if assertions.Enabled {
 		assertions.True(expectedType == nil || resultType.Equal(expectedType), "expected native arithmetic result Type")
 	}
@@ -48,11 +36,35 @@ func (t *Translator) translateArithmetic(source *planpb.Expr, expectedType *sema
 	if operator == 0 {
 		return expressions.NewOpaqueExpression(source, resultType, "integer bitwise arithmetic"), nil
 	}
+	call, err := t.bindArithmetic(operator, left, right, resultType)
+	if missingOverload(err) {
+		return expressions.NewOpaqueExpression(source, resultType, "arithmetic without overload"), nil
+	}
+	return call, err
+}
+
+// Derives native numeric promotion while leaving operand Types unchanged.
+func arithmeticResultType(operator functionutils.OperatorType, left, right *semantics.Type) *semantics.Type {
+	_, leftFloat := left.FloatWidth()
+	_, rightFloat := right.FloatWidth()
+	if assertions.Enabled {
+		_, leftInteger := left.IntegerWidth()
+		_, rightInteger := right.IntegerWidth()
+		assertions.True((leftInteger || leftFloat) && (rightInteger || rightFloat), "expected numeric arithmetic operands")
+		assertions.True((operator != 0 && operator != functionutils.Modulus) || (leftInteger && rightInteger), "expected integer operands for modulo or bitwise arithmetic")
+	}
+	resultType := semantics.Int64Type
+	if leftFloat || rightFloat {
+		resultType = semantics.Float64Type
+	}
+	resultType = resultType.WithNullability(left.Nullable() || right.Nullable())
+	return resultType
+}
+
+// Binds exact arithmetic operands without deciding the caller's native fallback boundary.
+func (t *Translator) bindArithmetic(operator functionutils.OperatorType, left, right expressions.Expression, resultType *semantics.Type) (expressions.Expression, error) {
 	handle, err := t.functions.ArithmeticFunction(operator, []*semantics.Type{left.Type(), right.Type()})
 	if err != nil {
-		if missingOverload(err) {
-			return expressions.NewOpaqueExpression(source, resultType, "arithmetic without overload"), nil
-		}
 		return nil, err
 	}
 	if assertions.Enabled {
@@ -63,6 +75,59 @@ func (t *Translator) translateArithmetic(source *planpb.Expr, expectedType *sema
 		return nil, err
 	}
 	return call, nil
+}
+
+// Constructs a field arithmetic call followed by comparison, preserving the whole predicate on lookup gaps.
+func (t *Translator) translateArithmeticComparison(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+	node := source.GetBinaryArithOpEvalRangeExpr()
+	assertions.True(node != nil, "expected an arithmetic comparison payload")
+	assertions.True(node.OperandTemplateVariableName == "" && node.ValueTemplateVariableName == "", "expected bound arithmetic comparison values")
+	if assertions.Enabled {
+		assertions.True(len(node.ProtoReflect().GetUnknown()) == 0, "expected known arithmetic comparison metadata")
+	}
+	comparison, err := comparisonOperator(node.Op)
+	if err != nil {
+		return nil, err
+	}
+	if node.ArithOp == planpb.ArithOpType_ArrayLength {
+		return t.preserveArrayLengthComparison(source, expectedType)
+	}
+	operator, err := arithmeticOperator(node.ArithOp)
+	if err != nil {
+		return nil, err
+	}
+	reference, err := t.translateReference(node.ColumnInfo, nil)
+	if err != nil {
+		return nil, err
+	}
+	operandType, err := numericLiteralType(node.RightOperand)
+	if err != nil {
+		return nil, err
+	}
+	operand, err := translateLiteral(node.RightOperand, operandType)
+	if err != nil {
+		return nil, err
+	}
+	arithmeticType := arithmeticResultType(operator, reference.Type(), operand.Type())
+	predicateType := semantics.BoolType.WithNullability(arithmeticType.Nullable())
+	if assertions.Enabled {
+		assertions.True(expectedType == nil || expectedType.Equal(predicateType), "expected arithmetic comparison result Type")
+	}
+	if operator == 0 {
+		return expressions.NewOpaqueExpression(source, predicateType, "bitwise comparison"), nil
+	}
+	arithmetic, err := t.bindArithmetic(operator, reference, operand, arithmeticType)
+	if err != nil {
+		if missingOverload(err) {
+			return expressions.NewOpaqueExpression(source, predicateType, "arithmetic comparison without overload"), nil
+		}
+		return nil, err
+	}
+	value, err := translateInlineLiteral(node.Value, arithmeticType)
+	if err != nil {
+		return nil, err
+	}
+	return t.bindComparison(comparison, arithmetic, value, expectedType, source)
 }
 
 // Maps scalar arithmetic; zero denotes known integer operations retained as opaque pending dedicated operators.

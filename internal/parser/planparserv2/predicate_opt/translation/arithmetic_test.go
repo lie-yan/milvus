@@ -135,3 +135,95 @@ func TestArithmeticFallbackBoundaries(t *testing.T) {
 		})
 	}
 }
+
+// Decode specialized inline operands in their promoted domain, preserving field-first arithmetic and comparison order.
+func TestTranslateArithmeticComparison(t *testing.T) {
+	for _, test := range []struct {
+		native   planpb.ArithOpType
+		operator functionutils.OperatorType
+	}{
+		{planpb.ArithOpType_Add, functionutils.Add},
+		{planpb.ArithOpType_Sub, functionutils.Subtract},
+		{planpb.ArithOpType_Div, functionutils.Divide},
+	} {
+		for _, fieldType := range []*semantics.Type{semantics.Int8Type, semantics.Float32Type} {
+			typ := semantics.Int64Type
+			operand, value := semantics.NewInteger(typ, 2), semantics.NewInteger(typ, 18)
+			if fieldType == semantics.Float32Type {
+				typ = semantics.Float64Type
+				operand, value = semantics.NewFloat(typ, 2), semantics.NewFloat(typ, 18)
+			}
+			translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "field", DataType: fieldType.Kind(), Nullable: true})
+			catalog := functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{
+				arithmeticDeclaration("arithmetic", test.operator, fieldType, typ, typ),
+				arithmeticDeclaration("comparison", functionutils.GreaterThan, typ, typ, semantics.BoolType),
+			})
+			translator.functions = functioncontext.NewFunctionContext(catalog, nil)
+			node := &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: fieldType.Kind(), Nullable: true}, ArithOp: test.native, RightOperand: operand.ToGenericValue(), Op: planpb.OpType_GreaterThan, Value: value.ToGenericValue()}
+			source := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: node}}
+			result, err := translator.FromExpr(source, semantics.BoolTypeNullable)
+			require.NoError(t, err)
+			comparison := result.(*expressions.CallExpression)
+			require.True(t, comparison.Type().Equal(semantics.BoolTypeNullable))
+			arithmetic := comparison.ChildAt(0).(*expressions.CallExpression)
+			require.True(t, arithmetic.Type().Equal(typ.WithNullability(true)))
+			require.True(t, arithmetic.ChildAt(0).Type().Equal(fieldType.WithNullability(true)))
+			require.True(t, arithmetic.ChildAt(1).(*expressions.LiteralExpression).Value().Equal(operand))
+			require.True(t, comparison.ChildAt(1).(*expressions.LiteralExpression).Value().Equal(value))
+			handle, err := translator.functions.ArithmeticFunction(test.operator, []*semantics.Type{fieldType.WithNullability(true), typ})
+			require.NoError(t, err)
+			require.True(t, handle.Equal(arithmetic.Handle()))
+			handle, err = translator.functions.ComparisonFunction(functionutils.GreaterThan, typ.WithNullability(true), typ)
+			require.NoError(t, err)
+			require.True(t, handle.Equal(comparison.Handle()))
+		}
+	}
+}
+
+// Missing either overload preserves the entire predicate; ambiguity and failed literal construction expose no partial call.
+func TestArithmeticComparisonFallback(t *testing.T) {
+	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
+	node := &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, ArithOp: planpb.ArithOpType_Add, RightOperand: semantics.NewInteger(semantics.Int64Type, 1).ToGenericValue(), Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue()}
+	source := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: node}}
+	arithmetic := arithmeticDeclaration("add", functionutils.Add, semantics.Int64Type, semantics.Int64Type, semantics.Int64Type)
+	comparison := arithmeticDeclaration("gt", functionutils.GreaterThan, semantics.Int64Type, semantics.Int64Type, semantics.BoolType)
+	for _, entries := range [][]declarations.FunctionDeclaration{{comparison}, {arithmetic}} {
+		translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog(entries), nil)
+		result, err := translator.FromExpr(source, nil)
+		require.NoError(t, err)
+		require.Equal(t, expressions.OpaqueKind, result.Kind())
+		require.True(t, result.Type().Equal(semantics.BoolType))
+		exported, err := result.ToExpr()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(source, exported))
+	}
+	duplicate := arithmeticDeclaration("other_gt", functionutils.GreaterThan, semantics.Int64Type, semantics.Int64Type, semantics.BoolType)
+	translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{arithmetic, comparison, duplicate}), nil)
+	result, err := translator.FromExpr(source, nil)
+	require.Nil(t, result)
+	var lookup *functioncontext.CatalogError
+	require.ErrorAs(t, err, &lookup)
+	require.Equal(t, functioncontext.AmbiguousLookup, lookup.Category())
+	node.Value = &planpb.GenericValue{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{1}}}
+	result, err = translator.FromExpr(source, nil)
+	require.Nil(t, result)
+	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+}
+
+// ArrayLength's specialized predicate has no right operand and is preserved only for an admitted plain-array scope.
+func TestArrayLengthComparisonFallback(t *testing.T) {
+	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true})
+	node := &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true}, ArithOp: planpb.ArithOpType_ArrayLength, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 0).ToGenericValue()}
+	source := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: node}}
+	result, err := translator.FromExpr(source, semantics.BoolTypeNullable)
+	require.NoError(t, err)
+	require.Equal(t, expressions.OpaqueKind, result.Kind())
+	require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
+	exported, err := result.ToExpr()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(source, exported))
+	node.ColumnInfo.NestedPath = []string{"0"}
+	result, err = translator.FromExpr(source, nil)
+	require.Nil(t, result)
+	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+}
