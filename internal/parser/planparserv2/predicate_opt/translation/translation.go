@@ -40,6 +40,12 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 	case *planpb.Expr_BinaryExpr:
 		assertions.True(node != nil, "expected a binary variant")
 		return t.translateBinary(node.BinaryExpr, expectedType)
+	case *planpb.Expr_TermExpr:
+		assertions.True(node != nil, "expected a term variant")
+		return t.translateTerm(node.TermExpr, expectedType)
+	case *planpb.Expr_NullExpr:
+		assertions.True(node != nil, "expected a null-test variant")
+		return t.translateNull(node.NullExpr, expectedType)
 	case *planpb.Expr_ColumnExpr:
 		assertions.True(node != nil && node.ColumnExpr != nil, "expected a column payload")
 		if len(node.ColumnExpr.ProtoReflect().GetUnknown()) != 0 {
