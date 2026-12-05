@@ -69,7 +69,7 @@ func (t *Translator) bindComparison(operator functionutils.OperatorType, left, r
 	}
 	handle, err := t.functions.ComparisonFunction(operator, left.Type(), right.Type())
 	if err != nil {
-		if missingComparisonOverload(err) {
+		if missingOverload(err) {
 			typ := semantics.BoolType.WithNullability(left.Type().Nullable() || right.Type().Nullable())
 			return expressions.NewOpaqueExpression(source, typ, "comparison without overload"), nil
 		}

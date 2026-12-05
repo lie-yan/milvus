@@ -122,3 +122,17 @@ func TestTranslateAlwaysTrue(t *testing.T) {
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 }
+
+// Default numeric literal Types allow ordinary recursive translation without arithmetic-specific dispatch.
+func TestNumericLiteralDefaults(t *testing.T) {
+	translator := referenceTranslator(t)
+	for _, value := range []*semantics.Value{
+		semantics.NewInteger(semantics.Int64Type, 256),
+		semantics.NewFloat(semantics.Float64Type, 1.5),
+	} {
+		source := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: value.ToGenericValue()}}}
+		result, err := translator.FromExpr(source, nil)
+		require.NoError(t, err)
+		require.True(t, result.(*expressions.LiteralExpression).Value().Equal(value))
+	}
+}

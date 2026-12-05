@@ -12,7 +12,7 @@ import (
 )
 
 // Recognizes only missing compatible overloads, not ambiguity or contract failures sharing the same code.
-func missingComparisonOverload(err error) bool {
+func missingOverload(err error) bool {
 	var lookup *functioncontext.CatalogError
 	return errors.As(err, &lookup) && lookup.Category() == functioncontext.UnsupportedLookup
 }
