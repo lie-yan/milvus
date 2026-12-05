@@ -30,13 +30,31 @@ func NewTranslator(schema *typeutil.SchemaHelper, functions *functioncontext.Fun
 // Success returns a valid expression; failures encountered during translation return no root.
 func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
 	assertions.True(source != nil && source.Expr != nil, "expected a populated source expression")
+	if source.IsTemplate || len(source.ProtoReflect().GetUnknown()) != 0 {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported expression metadata")
+	}
 	switch node := source.Expr.(type) {
 	case *planpb.Expr_ColumnExpr:
 		assertions.True(node != nil && node.ColumnExpr != nil, "expected a column payload")
-		if source.IsTemplate || len(source.ProtoReflect().GetUnknown()) != 0 || len(node.ColumnExpr.ProtoReflect().GetUnknown()) != 0 {
+		if len(node.ColumnExpr.ProtoReflect().GetUnknown()) != 0 {
 			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported column metadata")
 		}
 		return t.translateReference(node.ColumnExpr.Info, expectedType)
+	case *planpb.Expr_ValueExpr:
+		assertions.True(node != nil && node.ValueExpr != nil, "expected a literal payload")
+		if node.ValueExpr.TemplateVariableName != "" || len(node.ValueExpr.ProtoReflect().GetUnknown()) != 0 {
+			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported literal metadata")
+		}
+		return translateLiteral(node.ValueExpr.Value, expectedType)
+	case *planpb.Expr_AlwaysTrueExpr:
+		assertions.True(node != nil && node.AlwaysTrueExpr != nil, "expected a true predicate payload")
+		if len(node.AlwaysTrueExpr.ProtoReflect().GetUnknown()) != 0 {
+			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported true predicate metadata")
+		}
+		if expectedType != nil && !semantics.BoolType.Equal(expectedType) {
+			return nil, merr.WrapErrServiceInternalMsg("predicate translation: true predicate requires nonnullable Bool")
+		}
+		return translateLiteral(&planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}, semantics.BoolType)
 	default:
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported native variant %T", source.Expr)
 	}

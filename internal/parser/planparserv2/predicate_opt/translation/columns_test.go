@@ -53,10 +53,10 @@ func TestTranslateReference(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, proto.Equal(source, exported))
 			}
-			result, err := translator.FromExpr(source, expected.WithNullability(false))
-			require.Nil(t, result)
-			require.ErrorIs(t, err, merr.ErrServiceInternal)
-			result, err = translator.FromExpr(source, nil)
+			if assertions.Enabled {
+				require.Panics(t, func() { _, _ = translator.FromExpr(source, expected.WithNullability(false)) })
+			}
+			result, err := translator.FromExpr(source, nil)
 			require.NoError(t, err)
 			column.FieldId = 999
 			require.Equal(t, int64(100), result.(*expressions.ReferenceExpression).FieldID())

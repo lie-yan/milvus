@@ -59,8 +59,8 @@ func referenceType(field *schemapb.FieldSchema, expectedType *semantics.Type) (*
 	default:
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported reference domain %s", field.DataType)
 	}
-	if expectedType != nil && !typ.Equal(expectedType) {
-		return nil, merr.WrapErrServiceInternalMsg("predicate translation: field %d requires %s, context requires %s", field.FieldID, typ, expectedType)
+	if assertions.Enabled {
+		assertions.True(expectedType == nil || typ.Equal(expectedType), "expected contextual Type consistent with schema")
 	}
 	return typ, nil
 }
