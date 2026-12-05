@@ -127,3 +127,44 @@ func TestCallbackEmbedding(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, recorder.calls)
 }
+
+// A context failure during rebinding returns no root and leaves the original call operands intact.
+func TestTreeReconstructionFailure(t *testing.T) {
+	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	replacement, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	metadata := functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.BoolType, semantics.BoolType}, semantics.BoolType), "equal", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(functionutils.Equal), []functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull})
+	ctx := functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "equal"), metadata)}), nil)
+	handle, err := ctx.ComparisonFunction(functionutils.Equal, semantics.BoolType, semantics.BoolType)
+	require.NoError(t, err)
+	root, err := expressions.NewCallExpression(ctx, handle, []expressions.Expression{leaf, leaf})
+	require.NoError(t, err)
+	originalContext := *ctx
+	defer func() { *ctx = originalContext }()
+	*ctx = *functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog(nil), nil)
+	rule := &callbackRule{}
+	rule.Fallback = rule
+	tree := NewExpressionTreeRewriter[int](rule)
+	visits := 0
+	rule.callback = func(node expressions.Expression, _ int, _ *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+		if node == leaf {
+			visits++
+			return utils.Some[expressions.Expression](replacement), nil
+		}
+		return utils.Optional[expressions.Expression]{}, nil
+	}
+	result, err := tree.Rewrite(root, 0)
+	require.Nil(t, result)
+	var failure *functioncontext.CatalogError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, functioncontext.IncompatibleHandle, failure.Category())
+	require.Equal(t, 2, visits)
+	require.Same(t, leaf, root.ChildAt(0))
+	require.Same(t, leaf, root.ChildAt(1))
+	*ctx = originalContext
+	result, err = tree.Rewrite(root, 0)
+	require.NoError(t, err)
+	require.Same(t, replacement, result.ChildAt(0))
+	require.Same(t, leaf, root.ChildAt(0))
+}

@@ -126,3 +126,82 @@ func TestTreeReplacementFailures(t *testing.T) {
 	require.ErrorIs(t, err, merr.ErrServiceUnavailable)
 	require.Same(t, leaf, root.ChildAt(0))
 }
+
+// Shared nodes receive independent derived contexts rather than a cached result from another occurrence.
+func TestTreeDerivedContexts(t *testing.T) {
+	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	replacement, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	root, err := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{leaf, leaf})
+	require.NoError(t, err)
+	rule := &callbackRule{}
+	rule.Fallback = rule
+	tree := NewExpressionTreeRewriter[int](rule)
+	var contexts []int
+	rule.callback = func(node expressions.Expression, context int, tree *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+		if node == root {
+			left, err := tree.Rewrite(node.ChildAt(0), context+1)
+			if err != nil {
+				return utils.Optional[expressions.Expression]{}, err
+			}
+			right, err := tree.Rewrite(node.ChildAt(1), context+2)
+			if err != nil {
+				return utils.Optional[expressions.Expression]{}, err
+			}
+			rebuilt, err := node.WithChildren([]expressions.Expression{left, right})
+			return utils.Some(rebuilt), err
+		}
+		contexts = append(contexts, context)
+		if context == 11 {
+			return utils.Some[expressions.Expression](replacement), nil
+		}
+		return utils.Some(node), nil
+	}
+	parentContext := 10
+	result, err := tree.Rewrite(root, parentContext)
+	require.NoError(t, err)
+	require.Equal(t, []int{11, 12}, contexts)
+	require.Equal(t, 10, parentContext)
+	require.Same(t, replacement, result.ChildAt(0))
+	require.Same(t, leaf, result.ChildAt(1))
+	require.Same(t, leaf, root.ChildAt(0))
+	require.Same(t, leaf, root.ChildAt(1))
+}
+
+// Post-order rules see rebuilt children once and can simplify the parent without re-entering its callback.
+func TestTreePostOrder(t *testing.T) {
+	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	replacement, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	inner, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{leaf})
+	require.NoError(t, err)
+	root, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{inner})
+	require.NoError(t, err)
+	rule := &callbackRule{}
+	rule.Fallback = rule
+	tree := NewExpressionTreeRewriter[int](rule)
+	var completed []expressions.Expression
+	rule.callback = func(node expressions.Expression, context int, tree *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+		rebuilt, err := tree.DefaultRewrite(node, context)
+		if err != nil {
+			return utils.Optional[expressions.Expression]{}, err
+		}
+		completed = append(completed, node)
+		if node == leaf {
+			return utils.Some[expressions.Expression](replacement), nil
+		}
+		if node == root {
+			require.Same(t, replacement, rebuilt.ChildAt(0).ChildAt(0))
+			return utils.Some(rebuilt.ChildAt(0).ChildAt(0)), nil
+		}
+		return utils.Some(rebuilt), nil
+	}
+	result, err := tree.Rewrite(root, 0)
+	require.NoError(t, err)
+	require.Same(t, replacement, result)
+	require.Equal(t, []expressions.Expression{leaf, inner, root}, completed)
+	require.Same(t, inner, root.ChildAt(0))
+	require.Same(t, leaf, inner.ChildAt(0))
+}
