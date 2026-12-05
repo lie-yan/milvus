@@ -7,6 +7,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/client/v3/membership/roaringfilter"
+	"github.com/milvus-io/milvus/client/v3/membership/sbbf"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -215,6 +217,54 @@ func TestOpaqueSpatialAndTimestampPredicates(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported))
 			exported.Reset()
+			exported, err = result.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, exported))
+		})
+	}
+}
+
+// Retain materialized membership blobs as owned opaque leaves without decoding or evaluating them.
+func TestOpaqueMembershipFilters(t *testing.T) {
+	bloom, err := sbbf.NewBuilder(2, 0.01)
+	require.NoError(t, err)
+	bloom.AddInt64(-1)
+	bloom.AddInt64(42)
+	roaring, err := roaringfilter.Build([]int64{-1, 42})
+	require.NoError(t, err)
+	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}
+	translator := referenceTranslator(t)
+	for _, test := range []struct {
+		name   string
+		source *planpb.Expr
+	}{
+		{"bloom", &planpb.Expr{Expr: &planpb.Expr_BloomFilterExpr{BloomFilterExpr: &planpb.BloomFilterExpr{ColumnInfo: column, FilterBlob: bloom.Marshal()}}}},
+		{"roaring", &planpb.Expr{Expr: &planpb.Expr_RoaringFilterExpr{RoaringFilterExpr: &planpb.RoaringFilterExpr{ColumnInfo: column, BitmapBlob: roaring}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := proto.Clone(test.source).(*planpb.Expr)
+			original := proto.Clone(source)
+			result, err := translator.FromExpr(source, nil)
+			require.NoError(t, err)
+			require.Equal(t, expressions.OpaqueKind, result.Kind())
+			require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
+			require.Zero(t, result.ChildCount())
+			require.True(t, proto.Equal(original, source))
+			mutate := func(expr *planpb.Expr) {
+				if node := expr.GetBloomFilterExpr(); node != nil {
+					node.FilterBlob[0] ^= 0xff
+					node.ColumnInfo.Reset()
+				} else {
+					node := expr.GetRoaringFilterExpr()
+					node.BitmapBlob[0] ^= 0xff
+					node.ColumnInfo.Reset()
+				}
+			}
+			mutate(source)
+			exported, err := result.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, exported))
+			mutate(exported)
 			exported, err = result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported))

@@ -59,6 +59,12 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 	case *planpb.Expr_TimestamptzArithCompareExpr:
 		assertions.True(node != nil && node.TimestamptzArithCompareExpr != nil, "expected a timestamp arithmetic predicate payload")
 		return preserveOpaquePredicate(source, expectedType, "timestamp arithmetic comparison"), nil
+	case *planpb.Expr_BloomFilterExpr:
+		assertions.True(node != nil && node.BloomFilterExpr != nil && node.BloomFilterExpr.ColumnInfo != nil, "expected a materialized Bloom filter payload")
+		return preserveOpaquePredicate(source, expectedType, "Bloom filter"), nil
+	case *planpb.Expr_RoaringFilterExpr:
+		assertions.True(node != nil && node.RoaringFilterExpr != nil && node.RoaringFilterExpr.ColumnInfo != nil, "expected a materialized Roaring filter payload")
+		return preserveOpaquePredicate(source, expectedType, "Roaring filter"), nil
 	case *planpb.Expr_ColumnExpr:
 		assertions.True(node != nil && node.ColumnExpr != nil, "expected a column payload")
 		if len(node.ColumnExpr.ProtoReflect().GetUnknown()) != 0 {
