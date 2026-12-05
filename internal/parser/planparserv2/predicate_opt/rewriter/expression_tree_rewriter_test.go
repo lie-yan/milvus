@@ -1,0 +1,128 @@
+package rewriter
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
+)
+
+type callbackRule struct {
+	BaseExpressionRewriter[int]
+	callback func(expressions.Expression, int, *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error)
+}
+
+func (r *callbackRule) RewriteExpression(node expressions.Expression, context int, tree *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+	return r.callback(node, context, tree)
+}
+
+// Traverse shared occurrences in order and rebuild by pointer changes without mutating the original.
+func TestTreeTraversal(t *testing.T) {
+	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	root, err := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{leaf, leaf})
+	require.NoError(t, err)
+	replacement, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	var visited []expressions.Expression
+	replace := false
+	rule := &callbackRule{}
+	rule.Fallback = rule
+	tree := NewExpressionTreeRewriter[int](rule)
+	rule.callback = func(node expressions.Expression, context int, actual *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+		require.Equal(t, 9, context)
+		require.Same(t, tree, actual)
+		visited = append(visited, node)
+		if replace && node == leaf {
+			return utils.Some[expressions.Expression](replacement), nil
+		}
+		return utils.Optional[expressions.Expression]{}, nil
+	}
+	result, err := tree.Rewrite(root, 9)
+	require.NoError(t, err)
+	require.Same(t, root, result)
+	require.Equal(t, []expressions.Expression{root, leaf, leaf}, visited)
+	replace, visited = true, nil
+	result, err = tree.Rewrite(root, 9)
+	require.NoError(t, err)
+	require.NotSame(t, root, result)
+	require.True(t, root.Equal(result))
+	require.Same(t, replacement, result.ChildAt(0))
+	require.Same(t, replacement, result.ChildAt(1))
+	require.Same(t, leaf, root.ChildAt(0))
+	require.Equal(t, []expressions.Expression{root, leaf, leaf}, visited)
+}
+
+// Explicit results stop traversal; default rewriting bypasses only the current callback.
+func TestTreeShortCircuitAndBypass(t *testing.T) {
+	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	root, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{leaf})
+	require.NoError(t, err)
+	rule := &callbackRule{}
+	rule.Fallback = rule
+	tree := NewExpressionTreeRewriter[int](rule)
+	var visited []expressions.Expression
+	rule.callback = func(node expressions.Expression, _ int, _ *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+		visited = append(visited, node)
+		return utils.Some(node), nil
+	}
+	result, err := tree.Rewrite(root, 0)
+	require.NoError(t, err)
+	require.Same(t, root, result)
+	require.Equal(t, []expressions.Expression{root}, visited)
+	visited = nil
+	result, err = tree.DefaultRewrite(root, 0)
+	require.NoError(t, err)
+	require.Same(t, root, result)
+	require.Equal(t, []expressions.Expression{leaf}, visited)
+	rule.callback = func(node expressions.Expression, _ int, _ *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+		require.Same(t, root, node)
+		return utils.Some[expressions.Expression](leaf), nil
+	}
+	result, err = tree.Rewrite(root, 0)
+	require.NoError(t, err)
+	require.Same(t, leaf, result)
+}
+
+// Invalid replacements and nested callback errors return no root while preserving their categories and causes.
+func TestTreeReplacementFailures(t *testing.T) {
+	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	root, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{leaf})
+	require.NoError(t, err)
+	nullable, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, true))
+	require.NoError(t, err)
+	var typedNil *expressions.LiteralExpression
+	rule := &callbackRule{}
+	rule.Fallback = rule
+	tree := NewExpressionTreeRewriter[int](rule)
+	for _, replacement := range []expressions.Expression{nil, typedNil, nullable} {
+		rule.callback = func(node expressions.Expression, _ int, _ *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+			if node == root {
+				return utils.Optional[expressions.Expression]{}, nil
+			}
+			return utils.Some(replacement), nil
+		}
+		result, err := tree.Rewrite(root, 0)
+		require.Nil(t, result)
+		var failure *RewriteError
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, InvalidReplacement, failure.Category())
+		require.ErrorIs(t, err, merr.ErrServiceInternal)
+	}
+	rule.callback = func(node expressions.Expression, _ int, _ *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+		if node == root {
+			return utils.Optional[expressions.Expression]{}, nil
+		}
+		return utils.Some[expressions.Expression](leaf), merr.ErrServiceUnavailable
+	}
+	result, err := tree.Rewrite(root, 0)
+	require.Nil(t, result)
+	require.ErrorIs(t, err, merr.ErrServiceUnavailable)
+	require.Same(t, leaf, root.ChildAt(0))
+}

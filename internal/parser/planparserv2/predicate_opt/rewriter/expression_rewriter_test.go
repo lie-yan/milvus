@@ -55,6 +55,7 @@ func TestBaseCallbacks(t *testing.T) {
 	call, err := expressions.NewCallExpression(ctx, handle, []expressions.Expression{reference, literal})
 	require.NoError(t, err)
 	recorder := &recordingRule{}
+	recorder.Fallback = recorder
 	tree := NewExpressionTreeRewriter[int](recorder)
 	require.Same(t, recorder, tree.rule)
 	for _, test := range []struct {
@@ -92,8 +93,11 @@ func TestBaseCallbacks(t *testing.T) {
 		require.Same(t, node, recorder.node)
 		require.Equal(t, 7, recorder.context)
 		require.Same(t, tree, recorder.tree)
+		rewritten, err := tree.Rewrite(test.node, 7)
+		require.NoError(t, err)
+		require.Same(t, test.node, rewritten)
 	}
-	require.Equal(t, 6, recorder.calls)
+	require.Equal(t, 12, recorder.calls)
 	recorder.err = merr.ErrServiceInternal
 	_, err = (BaseExpressionRewriter[int]{Fallback: recorder}).RewriteExpression(literal, 9, tree)
 	require.ErrorIs(t, err, recorder.err)
