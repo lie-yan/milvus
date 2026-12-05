@@ -6,10 +6,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	functioncontext "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -167,4 +169,88 @@ func TestPrettyPrintGolden(t *testing.T) {
     └ arg[1]: LiteralExpression value=1 : Int64!`
 	require.Equal(t, want, PrettyPrint(root))
 	require.Equal(t, `LiteralExpression value=1 : Int64!`, PrettyPrint(one))
+}
+
+// Printing a shared call must neither execute its callback nor access its retained context.
+func TestPrettyPrintWithoutContextQueries(t *testing.T) {
+	signature := functions.NewFunctionSignature([]*semantics.Type{semantics.Int64Type, semantics.Int64Type}, semantics.BoolType)
+	ctx := functioncontext.NewFunctionContext(callTestCatalog(), []functioncontext.ImplementationRegistration{{
+		Name:      functionutils.NewFunctionName("test", "equal"),
+		Signature: functions.DeclarationFromSignature(signature),
+		Implementation: func([]*semantics.Value) (*semantics.Value, error) {
+			t.Fatal("printing evaluated a function")
+			return nil, nil
+		},
+	}})
+	literal, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	require.NoError(t, err)
+	handle, err := ctx.ComparisonFunction(functionutils.Equal, literal.Type(), literal.Type())
+	require.NoError(t, err)
+	call, err := NewCallExpression(ctx, handle, []Expression{literal, literal})
+	require.NoError(t, err)
+	root, err := NewLogicalExpression(And, []Expression{call, call})
+	require.NoError(t, err)
+	before := root.String()
+	const want = `LogicalExpression AND : Bool!
+├ operand[0]: CallExpression function="test"."equal" : Bool!
+│ ├ arg[0]: LiteralExpression value=1 : Int64!
+│ └ arg[1]: LiteralExpression value=1 : Int64!
+└ operand[1]: CallExpression function="test"."equal" : Bool!
+  ├ arg[0]: LiteralExpression value=1 : Int64!
+  └ arg[1]: LiteralExpression value=1 : Int64!`
+	require.Equal(t, want, PrettyPrint(root))
+	// Disable context services after construction; the handle still owns its immutable catalog.
+	saved := *ctx
+	defer func() { *ctx = saved }()
+	*ctx = functioncontext.FunctionContext{}
+	require.Equal(t, want, PrettyPrint(root))
+	require.Equal(t, before, root.String())
+	require.Same(t, call, root.ChildAt(0))
+	require.Same(t, call, root.ChildAt(1))
+	require.Same(t, literal, call.ChildAt(0))
+	require.Same(t, literal, call.ChildAt(1))
+	require.Same(t, handle, call.Handle())
+	require.Same(t, ctx, call.Context())
+}
+
+// Native descendants stay hidden and every owned carrier, Type and child pointer survives printing unchanged.
+func TestPrettyPrintPreservesNativeBoundaries(t *testing.T) {
+	literal, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	reference := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Bool}, semantics.BoolType, "flag")
+	hidden := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{
+		Op:    planpb.UnaryExpr_Not,
+		Child: &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}}}},
+	}}}
+	hidden.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+	opaque := NewOpaqueExpression(hidden, semantics.BoolType, "native predicate")
+	root, err := NewLogicalExpression(And, []Expression{literal, reference, opaque, opaque})
+	require.NoError(t, err)
+	nodes := []Expression{root, literal, reference, opaque}
+	snapshots := make([]*planpb.Expr, len(nodes))
+	types := make([]*semantics.Type, len(nodes))
+	descriptions := make([]string, len(nodes))
+	for i, node := range nodes {
+		snapshots[i], err = node.ToExpr()
+		require.NoError(t, err)
+		types[i], descriptions[i] = node.Type(), node.String()
+	}
+	const want = `LogicalExpression AND : Bool!
+├ operand[0]: LiteralExpression value=true : Bool!
+├ operand[1]: ReferenceExpression name="flag" field_id=101 nested_path=[] element_level=false : Bool!
+├ operand[2]: OpaqueExpression name="native predicate" : Bool!
+└ operand[3]: OpaqueExpression name="native predicate" : Bool!`
+	require.Equal(t, want, PrettyPrint(root))
+	require.Equal(t, want, PrettyPrint(root))
+	for i, node := range nodes {
+		after, err := node.ToExpr()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(snapshots[i], after))
+		require.Same(t, types[i], node.Type())
+		require.Equal(t, descriptions[i], node.String())
+	}
+	for i, child := range []Expression{literal, reference, opaque, opaque} {
+		require.Same(t, child, root.ChildAt(i))
+	}
+	require.Zero(t, opaque.ChildCount())
 }
