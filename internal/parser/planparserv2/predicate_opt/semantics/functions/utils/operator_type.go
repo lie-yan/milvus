@@ -1,4 +1,4 @@
-package functions
+package utils
 
 // Identifies a scalar operator for analysis and function lookup.
 // Zero is invalid. Classification alone does not establish rewrite safety.

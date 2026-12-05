@@ -1,0 +1,51 @@
+package functions
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+)
+
+// Verify descriptors are shared exactly while input and output slices cannot mutate the signature.
+func TestFunctionSignatureOwnership(t *testing.T) {
+	bound := uint64(32)
+	text := semantics.NewVarCharType(&bound, true)
+	array := semantics.NewArrayType(semantics.Int8TypeNullable, false)
+	arguments := []*semantics.Type{text, array}
+	signature := NewFunctionSignature(arguments, semantics.BoolTypeNullable)
+	arguments[0] = semantics.Int64Type
+	view := signature.ArgumentTypes()
+	require.Equal(t, 2, signature.ArgumentCount())
+	require.Same(t, text, view[0])
+	require.Same(t, array, view[1])
+	view[1] = semantics.BoolType
+	require.Same(t, text, signature.ArgumentTypeAt(0))
+	require.Same(t, array, signature.ArgumentTypeAt(1))
+	require.Same(t, semantics.BoolTypeNullable, signature.ResultType())
+}
+
+// Verify both empty argument representations support zero-argument calls.
+func TestFunctionSignatureZeroArity(t *testing.T) {
+	for _, arguments := range [][]*semantics.Type{nil, {}} {
+		signature := NewFunctionSignature(arguments, semantics.BoolType)
+		require.Zero(t, signature.ArgumentCount())
+		require.Empty(t, signature.ArgumentTypes())
+		require.Same(t, semantics.BoolType, signature.ResultType())
+	}
+}
+
+// Verify debug construction rejects missing Types before publishing a signature.
+func TestFunctionSignatureAssertions(t *testing.T) {
+	if !assertions.Enabled {
+		t.Skip("requires debug assertions")
+	}
+	require.PanicsWithValue(t, "predicate_opt: expected a result Type", func() {
+		NewFunctionSignature(nil, nil)
+	})
+	require.PanicsWithValue(t, "predicate_opt: expected an argument Type", func() {
+		NewFunctionSignature([]*semantics.Type{nil}, semantics.BoolType)
+	})
+}

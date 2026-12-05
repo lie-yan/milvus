@@ -1,4 +1,4 @@
-package functions
+package utils
 
 // Describes how a function handles a NULL argument at one position.
 // Its zero value establishes no null-handling guarantee.

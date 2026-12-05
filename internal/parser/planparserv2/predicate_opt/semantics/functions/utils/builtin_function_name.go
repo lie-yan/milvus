@@ -1,5 +1,5 @@
-// Package functions defines function identities and contracts for predicate optimization.
-package functions
+// Package utils defines function identities, operator classifications and NULL policies.
+package utils
 
 // Identifies a built-in semantic operation independently of namespace or display spelling.
 // Names alone establish neither signature support nor rewrite safety.
