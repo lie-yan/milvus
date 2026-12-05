@@ -8,6 +8,7 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	functioncontext "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
@@ -90,4 +91,85 @@ func TestOpaqueFallbackPreservesCatalogFailure(t *testing.T) {
 	require.ErrorAs(t, err, &lookup)
 	require.Equal(t, functioncontext.AmbiguousLookup, lookup.Category())
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+}
+
+// Preserve JSON paths and array/JSON containment without decoding operands or resolving scalar references.
+func TestOpaqueJSONPredicates(t *testing.T) {
+	translator := referenceTranslator(t)
+	path := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_JSON, NestedPath: []string{"a"}}
+	integer := semantics.NewInteger(semantics.Int64Type, 1).ToGenericValue()
+	text := &planpb.GenericValue{Val: &planpb.GenericValue_StringVal{StringVal: "x"}}
+	for _, test := range []struct {
+		name   string
+		source *planpb.Expr
+	}{
+		{"exists", &planpb.Expr{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: path}}}},
+		{"array_contains", &planpb.Expr{Expr: &planpb.Expr_JsonContainsExpr{JsonContainsExpr: &planpb.JSONContainsExpr{
+			ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64},
+			Op:         planpb.JSONContainsExpr_Contains, Elements: []*planpb.GenericValue{integer}, ElementsSameType: true,
+		}}}},
+		{"json_contains_all", &planpb.Expr{Expr: &planpb.Expr_JsonContainsExpr{JsonContainsExpr: &planpb.JSONContainsExpr{
+			ColumnInfo: path, Op: planpb.JSONContainsExpr_ContainsAll, Elements: []*planpb.GenericValue{text, integer, text},
+		}}}},
+		{"json_contains_any", &planpb.Expr{Expr: &planpb.Expr_JsonContainsExpr{JsonContainsExpr: &planpb.JSONContainsExpr{
+			ColumnInfo: path, Op: planpb.JSONContainsExpr_ContainsAny,
+			Elements: []*planpb.GenericValue{{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{Array: []*planpb.GenericValue{integer}}}}},
+		}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := proto.Clone(test.source).(*planpb.Expr)
+			// Nested metadata belongs to the preserved carrier, not a transparent semantic projection.
+			if node := source.GetJsonContainsExpr(); node != nil {
+				node.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+			} else {
+				source.GetExistsExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+			}
+			original := proto.Clone(source)
+			result, err := translator.FromExpr(source, semantics.BoolTypeNullable)
+			require.NoError(t, err)
+			require.Equal(t, expressions.OpaqueKind, result.Kind())
+			require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
+			require.Zero(t, result.ChildCount())
+			require.Empty(t, result.Children())
+			require.True(t, proto.Equal(original, source))
+			parent := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: source}}}
+			logical, err := translator.FromExpr(parent, nil)
+			require.NoError(t, err)
+			require.True(t, logical.Type().Equal(semantics.BoolTypeNullable))
+			require.Equal(t, expressions.OpaqueKind, logical.ChildAt(0).Kind())
+			if assertions.Enabled {
+				require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.BoolType) })
+				if node := source.GetJsonContainsExpr(); node != nil {
+					node.TemplateVariableName = "pending"
+					require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
+					node.TemplateVariableName = ""
+				}
+			}
+			source.IsTemplate = true
+			failed, err := translator.FromExpr(source, nil)
+			require.Nil(t, failed)
+			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+			source.IsTemplate = false
+			source.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+			failed, err = translator.FromExpr(source, nil)
+			require.Nil(t, failed)
+			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+			if node := source.GetJsonContainsExpr(); node != nil {
+				node.ColumnInfo.Reset()
+				if len(node.Elements) != 0 {
+					node.Elements[0].Reset()
+				}
+			} else {
+				source.GetExistsExpr().Info.Reset()
+			}
+			source.Reset()
+			exported, err := result.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, exported))
+			exported.Reset()
+			exported, err = result.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, exported))
+		})
+	}
 }

@@ -46,6 +46,13 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 	case *planpb.Expr_NullExpr:
 		assertions.True(node != nil, "expected a null-test variant")
 		return t.translateNull(node.NullExpr, expectedType)
+	case *planpb.Expr_ExistsExpr:
+		assertions.True(node != nil && node.ExistsExpr != nil && node.ExistsExpr.Info != nil, "expected an existence predicate payload")
+		return preserveOpaquePredicate(source, expectedType, "exists"), nil
+	case *planpb.Expr_JsonContainsExpr:
+		assertions.True(node != nil && node.JsonContainsExpr != nil && node.JsonContainsExpr.ColumnInfo != nil, "expected a containment predicate payload")
+		assertions.True(node.JsonContainsExpr.TemplateVariableName == "", "expected bound containment values")
+		return preserveOpaquePredicate(source, expectedType, "contains"), nil
 	case *planpb.Expr_ColumnExpr:
 		assertions.True(node != nil && node.ColumnExpr != nil, "expected a column payload")
 		if len(node.ColumnExpr.ProtoReflect().GetUnknown()) != 0 {
