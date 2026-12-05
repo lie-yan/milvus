@@ -15,7 +15,7 @@ import (
 // Owns canonical declarations and immutable lookup routes; construct before use.
 type FunctionCatalog struct {
 	// Registration-ordered entries with independently owned policies.
-	entries []functions.FunctionDeclaration
+	entries []declarations.FunctionDeclaration
 	// Qualified-name candidate IDs.
 	byName map[functionutils.FunctionName][]int
 	// Built-in identity candidate IDs.
@@ -25,7 +25,7 @@ type FunctionCatalog struct {
 }
 
 // Copies registrations, canonicalizes equivalent declarations and builds immutable routes.
-func NewFunctionCatalog(definitions []functions.FunctionDeclaration) *FunctionCatalog {
+func NewFunctionCatalog(definitions []declarations.FunctionDeclaration) *FunctionCatalog {
 	c := &FunctionCatalog{
 		byName:     make(map[functionutils.FunctionName][]int),
 		byBuiltIn:  make(map[functionutils.BuiltInFunctionName][]int),

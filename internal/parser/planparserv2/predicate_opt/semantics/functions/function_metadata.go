@@ -3,6 +3,7 @@ package functions
 import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
@@ -116,4 +117,9 @@ func (m *FunctionMetadata) BindFunctionSignature(arguments []*semantics.Type) (*
 		}
 	}
 	return NewFunctionSignature(arguments, result), nil
+}
+
+// Wraps constructed implementation metadata as a fixed declaration with independently owned policies.
+func DeclarationFromMetadata(name functionutils.FunctionName, metadata *FunctionMetadata) declarations.FunctionDeclaration {
+	return declarations.NewFunctionDeclaration(name, DeclarationFromSignature(metadata.Signature()), metadata.DisplayName(), metadata.BuiltInName(), metadata.Operator(), metadata.NullPolicies())
 }

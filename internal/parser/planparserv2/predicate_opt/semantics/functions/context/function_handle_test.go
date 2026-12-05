@@ -1,6 +1,7 @@
 package context
 
 import (
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,8 +17,8 @@ func TestFunctionHandle(t *testing.T) {
 	definition := catalogDeclaration("n")
 	other := catalogDeclaration("m")
 	other.Name.Name = "other"
-	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{definition, other})
-	foreign := NewFunctionCatalog([]functions.FunctionDeclaration{definition})
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{definition, other})
+	foreign := NewFunctionCatalog([]declarations.FunctionDeclaration{definition})
 	metadata := func(arguments []*semantics.Type, result *semantics.Type, display string) *functions.FunctionMetadata {
 		policies := make([]functionutils.NullPolicy, len(arguments))
 		return functions.NewFunctionMetadata(functions.NewFunctionSignature(arguments, result), display, utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, policies)

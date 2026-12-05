@@ -1,8 +1,7 @@
-package functions
+package declarations
 
 import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 )
@@ -13,7 +12,7 @@ type FunctionDeclaration struct {
 	// Qualified declaration identity.
 	Name functionutils.FunctionName
 	// Immutable argument/result syntax in one variable scope.
-	Signature *declarations.DeclarationSignature
+	Signature *DeclarationSignature
 	// Diagnostic label, excluded from identity.
 	DisplayName string
 	// Optional built-in semantic classification.
@@ -27,7 +26,7 @@ type FunctionDeclaration struct {
 // Copies policies and asserts declaration contracts without instantiating literal variables.
 func NewFunctionDeclaration(
 	name functionutils.FunctionName,
-	signature *declarations.DeclarationSignature,
+	signature *DeclarationSignature,
 	displayName string,
 	builtInName utils.Optional[functionutils.BuiltInFunctionName],
 	operator utils.Optional[functionutils.OperatorType],
@@ -56,9 +55,4 @@ func NewFunctionDeclaration(
 		}
 	}
 	return d
-}
-
-// Wraps constructed implementation metadata as a fixed declaration with independently owned policies.
-func DeclarationFromMetadata(name functionutils.FunctionName, metadata *FunctionMetadata) FunctionDeclaration {
-	return NewFunctionDeclaration(name, DeclarationFromSignature(metadata.Signature()), metadata.DisplayName(), metadata.BuiltInName(), metadata.Operator(), metadata.NullPolicies())
 }

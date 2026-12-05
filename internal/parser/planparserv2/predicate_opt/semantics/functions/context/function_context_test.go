@@ -18,7 +18,7 @@ import (
 func TestFunctionContext(t *testing.T) {
 	definition := catalogDeclaration("n")
 	unary := functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "negate"), functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.Int64Type}, semantics.Int64Type), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(functionutils.Negate), []functionutils.NullPolicy{functionutils.PropagateNull}))
-	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{definition, unary})
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{definition, unary})
 	registrations := []ImplementationRegistration{{definition.Name, catalogDeclaration("m").Signature, func(args []*semantics.Value) (*semantics.Value, error) {
 		return semantics.NewBool(semantics.BoolType, args[0].VarChar() == args[1].VarChar()), nil
 	}}}
@@ -43,7 +43,7 @@ func TestFunctionContext(t *testing.T) {
 		require.True(t, result.Bool())
 		_, err = unavailable.Evaluate(handle, args)
 		requireEvaluationCategory(t, err, EvaluationUnavailable)
-		foreign := NewFunctionContext(NewFunctionCatalog([]functions.FunctionDeclaration{definition}), nil)
+		foreign := NewFunctionContext(NewFunctionCatalog([]declarations.FunctionDeclaration{definition}), nil)
 		_, err = foreign.Evaluate(handle, args)
 		var ownership *CatalogError
 		require.ErrorAs(t, err, &ownership)
@@ -61,7 +61,7 @@ func TestFunctionContextAssertions(t *testing.T) {
 		t.Skip("requires debug assertions")
 	}
 	d := catalogDeclaration("n")
-	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{d})
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{d})
 	callback := func([]*semantics.Value) (*semantics.Value, error) { return nil, nil }
 	valid := ImplementationRegistration{d.Name, d.Signature, callback}
 	for _, registrations := range [][]ImplementationRegistration{
@@ -82,14 +82,14 @@ func requireEvaluationCategory(t *testing.T, err error, category EvaluationError
 	require.Equal(t, category, failure.Category())
 }
 
-func evaluationDefinition(arguments []*semantics.Type, result *semantics.Type, policies []functionutils.NullPolicy) functions.FunctionDeclaration {
+func evaluationDefinition(arguments []*semantics.Type, result *semantics.Type, policies []functionutils.NullPolicy) declarations.FunctionDeclaration {
 	return functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "evaluate"), functions.NewFunctionMetadata(functions.NewFunctionSignature(arguments, result), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, policies))
 }
 
 // Verify full validation precedes propagation, which in turn precedes availability and dispatch.
 func TestEvaluationNullOrder(t *testing.T) {
 	d := evaluationDefinition([]*semantics.Type{semantics.Int64Type, semantics.Int64Type}, semantics.BoolType, []functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull})
-	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{d})
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{d})
 	handle, err := catalog.LookupFunction(d.Name, []*semantics.Type{semantics.Int64TypeNullable, semantics.Int64Type})
 	require.NoError(t, err)
 	calls := 0
@@ -125,7 +125,7 @@ func TestEvaluationNullOrder(t *testing.T) {
 // Verify PassNull, generic result construction, zero arity and exact nested-domain checking.
 func TestEvaluationDomains(t *testing.T) {
 	pass := evaluationDefinition([]*semantics.Type{semantics.Int64TypeNullable}, semantics.BoolType, []functionutils.NullPolicy{functionutils.PassNull})
-	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{pass})
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{pass})
 	context := NewFunctionContext(catalog, []ImplementationRegistration{{pass.Name, pass.Signature, func(args []*semantics.Value) (*semantics.Value, error) {
 		require.True(t, args[0].IsNull())
 		return semantics.NewBool(semantics.BoolType, true), nil
@@ -136,8 +136,8 @@ func TestEvaluationDomains(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.Type().Nullable())
 	text := declarations.NewParameterizedTypeSignature(semantics.NewVarCharType(nil, false), []declarations.TypeSignatureParameter{declarations.VariableParameter("n")}, false)
-	generic := functions.NewFunctionDeclaration(functionutils.NewFunctionName("test", "identity"), declarations.NewDeclarationSignature([]*declarations.TypeSignature{text}, text), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, []functionutils.NullPolicy{functionutils.PropagateNull})
-	catalog = NewFunctionCatalog([]functions.FunctionDeclaration{generic})
+	generic := declarations.NewFunctionDeclaration(functionutils.NewFunctionName("test", "identity"), declarations.NewDeclarationSignature([]*declarations.TypeSignature{text}, text), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, []functionutils.NullPolicy{functionutils.PropagateNull})
+	catalog = NewFunctionCatalog([]declarations.FunctionDeclaration{generic})
 	context = NewFunctionContext(catalog, []ImplementationRegistration{{generic.Name, generic.Signature, func(args []*semantics.Value) (*semantics.Value, error) { return args[0], nil }}})
 	for _, bound := range []uint64{32, 64} {
 		typ := semantics.NewVarCharType(&bound, true)
@@ -149,7 +149,7 @@ func TestEvaluationDomains(t *testing.T) {
 		require.True(t, result.Equal(value))
 	}
 	zero := evaluationDefinition(nil, semantics.BoolTypeNullable, nil)
-	catalog = NewFunctionCatalog([]functions.FunctionDeclaration{zero})
+	catalog = NewFunctionCatalog([]declarations.FunctionDeclaration{zero})
 	context = NewFunctionContext(catalog, []ImplementationRegistration{{zero.Name, zero.Signature, func([]*semantics.Value) (*semantics.Value, error) {
 		return semantics.NewNull(semantics.BoolTypeNullable), nil
 	}}})
@@ -161,7 +161,7 @@ func TestEvaluationDomains(t *testing.T) {
 	for _, policy := range []functionutils.NullPolicy{functionutils.NullPolicyUnspecified, functionutils.PropagateNull} {
 		array := semantics.NewArrayType(semantics.Int64Type, false)
 		d := evaluationDefinition([]*semantics.Type{array}, semantics.BoolType, []functionutils.NullPolicy{policy})
-		catalog = NewFunctionCatalog([]functions.FunctionDeclaration{d})
+		catalog = NewFunctionCatalog([]declarations.FunctionDeclaration{d})
 		context = NewFunctionContext(catalog, nil)
 		handle, err = catalog.LookupFunction(d.Name, []*semantics.Type{array})
 		require.NoError(t, err)
@@ -177,7 +177,7 @@ func TestEvaluationDomains(t *testing.T) {
 // Verify callback failure categories and causes survive, and invalid results never become synthetic NULLs.
 func TestEvaluationFailures(t *testing.T) {
 	d := evaluationDefinition(nil, semantics.BoolType, nil)
-	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{d})
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{d})
 	handle, err := catalog.LookupFunction(d.Name, nil)
 	require.NoError(t, err)
 	cause := merr.WrapErrServiceInternalMsg("callback failed")
