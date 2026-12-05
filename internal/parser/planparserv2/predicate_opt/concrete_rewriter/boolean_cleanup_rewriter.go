@@ -45,7 +45,7 @@ func (r *BooleanCleanupRewriter) RewriteLogical(node *expressions.LogicalExpress
 // Removes neutral literals and folds literal or safely absorbable groups without narrowing their Type.
 func (r *BooleanCleanupRewriter) cleanupLogical(node *expressions.LogicalExpression) (expressions.Expression, error) {
 	constant := func(value bool) (expressions.Expression, error) {
-		return expressions.NewLiteralExpression(semantics.NewBool(node.Type(), value))
+		return expressions.NewLiteralExpression(semantics.NewBool(node.Type(), value)), nil
 	}
 	left, leftLiteral := booleanLiteral(node.ChildAt(0))
 	if node.Operator() == expressions.Not {
@@ -84,11 +84,7 @@ func (r *BooleanCleanupRewriter) cleanupLogical(node *expressions.LogicalExpress
 	if len(retained) == 1 {
 		candidate = retained[0]
 	} else {
-		var err error
-		candidate, err = expressions.NewLogicalExpression(node.Operator(), retained)
-		if err != nil {
-			return nil, err
-		}
+		candidate = expressions.NewLogicalExpression(node.Operator(), retained)
 	}
 	if candidate.Type().Equal(node.Type()) {
 		return candidate, nil

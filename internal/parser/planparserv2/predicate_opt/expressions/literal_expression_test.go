@@ -8,14 +8,12 @@ import (
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
-	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Verify exact typing, leaf rebuilding, structural identity and independently mutable exports.
 func TestLiteralExpression(t *testing.T) {
 	value := semantics.NewInteger(semantics.Int64TypeNullable, 18)
-	literal, err := NewLiteralExpression(value)
-	require.NoError(t, err)
+	literal := NewLiteralExpression(value)
 	require.Same(t, value, literal.Value())
 	require.Same(t, value.Type(), literal.Type())
 	require.Equal(t, LiteralKind, literal.Kind())
@@ -28,16 +26,13 @@ func TestLiteralExpression(t *testing.T) {
 	var failure *ExpressionError
 	require.ErrorAs(t, err, &failure)
 	require.Equal(t, IncompatibleChildren, failure.Category())
-	same, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 18))
-	require.NoError(t, err)
+	same := NewLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 18))
 	// Encoding-only metadata must not affect typed value identity.
 	same.native.carrier.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
 	require.True(t, literal.Equal(same))
-	differentType, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 18))
-	require.NoError(t, err)
+	differentType := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 18))
 	require.False(t, literal.Equal(differentType))
-	differentValue, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 21))
-	require.NoError(t, err)
+	differentValue := NewLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 21))
 	require.False(t, literal.Equal(differentValue))
 	first, err := literal.ToExpr()
 	require.NoError(t, err)
@@ -51,7 +46,7 @@ func TestLiteralExpression(t *testing.T) {
 	require.NoError(t, err)
 	if assertions.Enabled {
 		require.Panics(t, func() { literal.ChildAt(0) })
-		require.Panics(t, func() { _, _ = NewLiteralExpression(nil) })
+		require.Panics(t, func() { NewLiteralExpression(nil) })
 	}
 }
 
@@ -59,8 +54,7 @@ func TestLiteralExpression(t *testing.T) {
 func TestLiteralEncoding(t *testing.T) {
 	arrayType := semantics.NewArrayType(semantics.Int64TypeNullable, false)
 	array := semantics.NewArray(arrayType, []*semantics.Value{semantics.NewInteger(semantics.Int64TypeNullable, 1)})
-	literal, err := NewLiteralExpression(array)
-	require.NoError(t, err)
+	literal := NewLiteralExpression(array)
 	require.Zero(t, literal.ChildCount())
 	native, err := literal.ToExpr()
 	require.NoError(t, err)
@@ -71,11 +65,9 @@ func TestLiteralEncoding(t *testing.T) {
 		semantics.NewArray(arrayType, []*semantics.Value{semantics.NewNull(semantics.Int64TypeNullable)}),
 		semantics.NewVarChar(semantics.NewVarCharType(nil, false), string([]byte{0xff})),
 	} {
-		expression, err := NewLiteralExpression(value)
-		require.Nil(t, expression)
-		var failure *ExpressionError
-		require.ErrorAs(t, err, &failure)
-		require.Equal(t, UnsupportedExpression, failure.Category())
-		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+		require.False(t, LiteralEncodable(value))
+		if assertions.Enabled {
+			require.Panics(t, func() { NewLiteralExpression(value) })
+		}
 	}
 }

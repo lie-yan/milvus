@@ -91,8 +91,7 @@ func TestFoldingKnownAndResidual(t *testing.T) {
 	require.False(t, result.(*expressions.LiteralExpression).Value().Bool())
 	require.True(t, result.Type().Equal(yes.Type()))
 	// Dynamic IN admission belongs to the interpreter; default descent must not fold its candidate first.
-	in, err := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{one, inner})
-	require.NoError(t, err)
+	in := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{one, inner})
 	result, err = tree.Rewrite(in, missingFoldingInput)
 	require.NoError(t, err)
 	require.Same(t, in, result)

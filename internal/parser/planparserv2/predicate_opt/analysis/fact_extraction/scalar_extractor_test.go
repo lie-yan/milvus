@@ -40,8 +40,7 @@ func testRef(typ *semantics.Type, id int64) *expressions.ReferenceExpression {
 }
 func testLiteral(t *testing.T, v *semantics.Value) *expressions.LiteralExpression {
 	t.Helper()
-	x, err := expressions.NewLiteralExpression(v)
-	require.NoError(t, err)
+	x := expressions.NewLiteralExpression(v)
 	return x
 }
 func testCall(t *testing.T, c *fc.FunctionContext, op fu.OperatorType, a, b expressions.Expression) *expressions.CallExpression {
@@ -54,8 +53,7 @@ func testCall(t *testing.T, c *fc.FunctionContext, op fu.OperatorType, a, b expr
 }
 func testLogical(t *testing.T, op expressions.LogicalOperator, children ...expressions.Expression) *expressions.LogicalExpression {
 	t.Helper()
-	x, err := expressions.NewLogicalExpression(op, children)
-	require.NoError(t, err)
+	x := expressions.NewLogicalExpression(op, children)
 	return x
 }
 func summaryTruth(s *facts.PredicateSummary, v *semantics.Value) semantics.TruthValue {
@@ -271,8 +269,7 @@ func TestMembershipAndLogicalAdmission(t *testing.T) {
 	lit := func(v float64) *expressions.LiteralExpression { return testLiteral(t, semantics.NewFloat(typ, v)) }
 	in := func(target expressions.Expression, candidates ...expressions.Expression) *expressions.SpecialFormExpression {
 		children := append([]expressions.Expression{target}, candidates...)
-		node, err := expressions.NewSpecialFormExpression(expressions.In, children)
-		require.NoError(t, err)
+		node := expressions.NewSpecialFormExpression(expressions.In, children)
 		return node
 	}
 	member := in(x, lit(0), lit(math.Copysign(0, -1)), lit(math.NaN()))

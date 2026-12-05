@@ -45,8 +45,7 @@ func TestOutcomeRegions(t *testing.T) {
 			limit = 7
 		}
 		for _, resultType := range []*semantics.Type{semantics.BoolType, semantics.BoolTypeNullable} {
-			source, err := expressions.NewLiteralExpression(semantics.NewBool(resultType, true))
-			require.NoError(t, err)
+			source := expressions.NewLiteralExpression(semantics.NewBool(resultType, true))
 			// The source is a carrier fixture: these tests validate representation, not producer exactness.
 			for trueMask := 0; trueMask <= limit; trueMask++ {
 				for nullMask := 0; nullMask <= limit; nullMask++ {

@@ -51,21 +51,17 @@ type LogicalExpression struct {
 var _ Expression = (*LogicalExpression)(nil)
 
 // Copies Boolean operands, requiring at least two for AND/OR or one for NOT.
-// The operator and operands must be constructed; incompatible arity and Types return typed errors.
-func NewLogicalExpression(operator LogicalOperator, children []Expression) (*LogicalExpression, error) {
+// Defined operators, constructed Boolean operands and matching arity are asserted preconditions.
+func NewLogicalExpression(operator LogicalOperator, children []Expression) *LogicalExpression {
 	assertions.True(operator == And || operator == Or || operator == Not, "expected a defined logical operator")
-	if (operator == Not && len(children) != 1) || (operator != Not && len(children) < 2) {
-		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: logical operand count does not match operator")}
-	}
+	assertions.True((operator == Not && len(children) == 1) || (operator != Not && len(children) >= 2), "logical operand count must match operator")
 	nullable := false
 	for _, child := range children {
 		assertions.True(child != nil, "expected a constructed logical operand")
-		if child.Type().Kind() != schemapb.DataType_Bool {
-			return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: logical operands must be Boolean")}
-		}
+		assertions.True(child.Type().Kind() == schemapb.DataType_Bool, "logical operands must be Boolean")
 		nullable = nullable || child.Type().Nullable()
 	}
-	return &LogicalExpression{typ: semantics.BoolType.WithNullability(nullable), operator: operator, children: append([]Expression(nil), children...)}, nil
+	return &LogicalExpression{typ: semantics.BoolType.WithNullability(nullable), operator: operator, children: append([]Expression(nil), children...)}
 }
 
 // Returns the Boolean operation.
@@ -90,10 +86,16 @@ func (e *LogicalExpression) ChildAt(index int) Expression {
 
 // Preserves the operator and complete result Type; unchanged operand pointers reuse the receiver.
 func (e *LogicalExpression) WithChildren(children []Expression) (Expression, error) {
-	replacement, err := NewLogicalExpression(e.operator, children)
-	if err != nil {
-		return nil, err
+	if (e.operator == Not && len(children) != 1) || (e.operator != Not && len(children) < 2) {
+		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: logical operand count does not match operator")}
 	}
+	for _, child := range children {
+		assertions.True(child != nil, "expected a constructed logical operand")
+		if child.Type().Kind() != schemapb.DataType_Bool {
+			return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: logical operands must be Boolean")}
+		}
+	}
+	replacement := NewLogicalExpression(e.operator, children)
 	if !e.typ.Equal(replacement.typ) {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: replacement changes logical result Type")}
 	}
