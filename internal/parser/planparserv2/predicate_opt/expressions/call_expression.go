@@ -3,8 +3,6 @@ package expressions
 import (
 	"strings"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
@@ -15,8 +13,6 @@ import (
 // Represents an immutable bound scalar call; construction does not require an evaluator or native encoding.
 // The effective result Type is retained independently of the handle's resolved signature.
 type CallExpression struct {
-	// Optional frozen native carrier, populated only by an audited native interpreter.
-	expr *planpb.Expr
 	// Complete effective result Type.
 	typ *semantics.Type
 	// Function identity and evaluation services for this occurrence.
@@ -74,7 +70,6 @@ func (e *CallExpression) ChildAt(index int) Expression {
 }
 
 // Rebinds the existing handle and preserves the complete result Type, reusing unchanged arguments.
-// Changed native-backed calls require an audited carrier-specific reconstruction mapping.
 func (e *CallExpression) WithChildren(children []Expression) (Expression, error) {
 	if len(children) != len(e.arguments) {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: call argument count must remain unchanged")}
@@ -93,9 +88,6 @@ func (e *CallExpression) WithChildren(children []Expression) (Expression, error)
 	}
 	if !replacement.typ.Equal(e.typ) {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: replacement changes call result Type")}
-	}
-	if e.expr != nil {
-		return nil, &ExpressionError{category: UnsupportedExpression, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: native call reconstruction is not implemented")}
 	}
 	return replacement, nil
 }
@@ -123,12 +115,9 @@ func (e *CallExpression) String() string {
 	return e.handle.Namespace() + "." + e.handle.Name() + "(" + strings.Join(arguments, ", ") + "): " + e.typ.String()
 }
 
-// Copies a retained native carrier; calls without one are refused until audited lowering is available.
+// Refuses native export until an audited lowering mapping is available.
 func (e *CallExpression) ToExpr() (*planpb.Expr, error) {
-	if e.expr == nil {
-		return nil, &ExpressionError{category: UnsupportedExpression, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: native call lowering is not implemented")}
-	}
-	return proto.Clone(e.expr).(*planpb.Expr), nil
+	return nil, &ExpressionError{category: UnsupportedExpression, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: native call lowering is not implemented")}
 }
 
 // Marks a package-owned expression variant.

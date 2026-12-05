@@ -11,7 +11,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
-	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
 // Builds a comparison with strict NULL propagation and no evaluator, independent of native lowering.
@@ -52,8 +51,6 @@ func TestCallExpression(t *testing.T) {
 	require.Same(t, call, unchanged)
 	same, err := NewCallExpression(ctx, handle, call.Children())
 	require.NoError(t, err)
-	// Native storage does not participate in semantic call identity.
-	same.expr = &planpb.Expr{}
 	require.True(t, call.Equal(same))
 	otherContext, err := NewCallExpression(context.NewFunctionContext(catalog, nil), handle, call.Children())
 	require.NoError(t, err)

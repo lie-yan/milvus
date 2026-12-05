@@ -1,0 +1,118 @@
+package expressions
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
+	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+)
+
+// Verify fixed arities, conservative typing, slice ownership and native operator/operand order.
+func TestLogicalExpression(t *testing.T) {
+	left, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	right, err := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))
+	require.NoError(t, err)
+	for _, operator := range []LogicalOperator{And, Or, Not} {
+		t.Run(operator.String(), func(t *testing.T) {
+			args := []Expression{left, right}
+			if operator == Not {
+				args = []Expression{right}
+			}
+			expression, err := NewLogicalExpression(operator, args)
+			require.NoError(t, err)
+			require.Equal(t, operator, expression.Operator())
+			require.Equal(t, LogicalKind, expression.Kind())
+			require.True(t, expression.Type().Equal(semantics.BoolTypeNullable))
+			require.Equal(t, len(args), expression.ChildCount())
+			firstChild := expression.ChildAt(0)
+			args[0] = right
+			expression.Children()[0] = left
+			require.Same(t, firstChild, expression.ChildAt(0))
+			same, err := expression.WithChildren(expression.Children())
+			require.NoError(t, err)
+			require.Same(t, expression, same)
+			native, err := expression.ToExpr()
+			require.NoError(t, err)
+			if operator == Not {
+				require.Equal(t, planpb.UnaryExpr_Not, native.GetUnaryExpr().Op)
+				require.False(t, native.GetUnaryExpr().Child.GetValueExpr().Value.GetBoolVal())
+			} else {
+				expected := planpb.BinaryExpr_LogicalAnd
+				if operator == Or {
+					expected = planpb.BinaryExpr_LogicalOr
+				}
+				require.Equal(t, expected, native.GetBinaryExpr().Op)
+				require.True(t, native.GetBinaryExpr().Left.GetValueExpr().Value.GetBoolVal())
+				require.False(t, native.GetBinaryExpr().Right.GetValueExpr().Value.GetBoolVal())
+			}
+			original := proto.Clone(native)
+			native.Reset()
+			again, err := expression.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, again))
+			require.Contains(t, expression.String(), operator.String())
+		})
+	}
+}
+
+// Verify semantic identity, exact result-Type preservation and refusal of invalid rewrite operands.
+func TestLogicalRebuilding(t *testing.T) {
+	a, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	b, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
+	require.NoError(t, err)
+	nullable, err := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, true))
+	require.NoError(t, err)
+	integer, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	require.NoError(t, err)
+	expression, err := NewLogicalExpression(And, []Expression{a, b})
+	require.NoError(t, err)
+	same, err := NewLogicalExpression(And, []Expression{a, b})
+	require.NoError(t, err)
+	require.True(t, expression.Equal(same))
+	swapped, err := expression.WithChildren([]Expression{b, a})
+	require.NoError(t, err)
+	require.False(t, expression.Equal(swapped))
+	otherOperator, err := NewLogicalExpression(Or, []Expression{a, b})
+	require.NoError(t, err)
+	require.False(t, expression.Equal(otherOperator))
+	for _, children := range [][]Expression{{a}, {a, b, a}, {a, integer}, {a, nullable}} {
+		_, err := expression.WithChildren(children)
+		var failure *ExpressionError
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, IncompatibleChildren, failure.Category())
+	}
+	// Exporting a rebuilt expression reflects its children without changing the original.
+	changed, err := same.WithChildren([]Expression{b, a})
+	require.NoError(t, err)
+	exported, err := changed.ToExpr()
+	require.NoError(t, err)
+	require.False(t, exported.GetBinaryExpr().Left.GetValueExpr().Value.GetBoolVal())
+	original, err := same.ToExpr()
+	require.NoError(t, err)
+	require.True(t, original.GetBinaryExpr().Left.GetValueExpr().Value.GetBoolVal())
+}
+
+// Verify unsupported child lowering remains a typed refusal rather than a partial native tree.
+func TestLogicalExportRefusal(t *testing.T) {
+	ctx := context.NewFunctionContext(callTestCatalog(), nil)
+	handle, err := ctx.ComparisonFunction(functionutils.Equal, semantics.Int64Type, semantics.Int64Type)
+	require.NoError(t, err)
+	literal, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	require.NoError(t, err)
+	call, err := NewCallExpression(ctx, handle, []Expression{literal, literal})
+	require.NoError(t, err)
+	expression, err := NewLogicalExpression(Not, []Expression{call})
+	require.NoError(t, err)
+	native, err := expression.ToExpr()
+	require.Nil(t, native)
+	var failure *ExpressionError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, UnsupportedExpression, failure.Category())
+}
