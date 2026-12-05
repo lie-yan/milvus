@@ -1,19 +1,21 @@
-package functions
+package context
 
 import (
 	"errors"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
-	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"slices"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Owns canonical declarations and immutable lookup routes; construct before use.
 type FunctionCatalog struct {
 	// Registration-ordered entries with independently owned policies.
-	entries []FunctionDeclaration
+	entries []functions.FunctionDeclaration
 	// Qualified-name candidate IDs.
 	byName map[functionutils.FunctionName][]int
 	// Built-in identity candidate IDs.
@@ -23,7 +25,7 @@ type FunctionCatalog struct {
 }
 
 // Copies registrations, canonicalizes equivalent declarations and builds immutable routes.
-func NewFunctionCatalog(definitions []FunctionDeclaration) *FunctionCatalog {
+func NewFunctionCatalog(definitions []functions.FunctionDeclaration) *FunctionCatalog {
 	c := &FunctionCatalog{
 		byName:     make(map[functionutils.FunctionName][]int),
 		byBuiltIn:  make(map[functionutils.BuiltInFunctionName][]int),
@@ -133,17 +135,17 @@ func (c *FunctionCatalog) lookup(candidates []int, arguments []*semantics.Type) 
 	matches := 0
 	for _, index := range candidates {
 		d := c.entries[index]
-		signature, err := BindDeclarationSignature(d.Signature, arguments)
+		signature, err := functions.BindDeclarationSignature(d.Signature, arguments)
 		if err != nil {
-			var binding *DeclarationBindingError
+			var binding *functions.DeclarationBindingError
 			if errors.As(err, &binding) && binding.Unsupported() {
 				continue
 			}
 			return nil, &CatalogError{category: ContractViolation, cause: merr.Wrap(err, "predicate_opt: catalog declaration binding")}
 		}
-		metadata := NewFunctionMetadata(signature, d.DisplayName, d.BuiltInName, d.Operator, d.NullPolicies)
+		metadata := functions.NewFunctionMetadata(signature, d.DisplayName, d.BuiltInName, d.Operator, d.NullPolicies)
 		if _, err := metadata.BindFunctionSignature(arguments); err != nil {
-			var binding *FunctionBindingError
+			var binding *functions.FunctionBindingError
 			if errors.As(err, &binding) && binding.Unsupported() {
 				continue
 			}
@@ -162,7 +164,7 @@ func (c *FunctionCatalog) lookup(candidates []int, arguments []*semantics.Type) 
 }
 
 // Returns the instantiated metadata after checking catalog ownership.
-func (c *FunctionCatalog) Metadata(handle *FunctionHandle) (*FunctionMetadata, error) {
+func (c *FunctionCatalog) Metadata(handle *FunctionHandle) (*functions.FunctionMetadata, error) {
 	assertions.True(c != nil && c.byName != nil, "expected a constructed FunctionCatalog")
 	assertions.True(handle != nil && handle.catalog != nil && handle.metadata != nil, "expected a constructed FunctionHandle")
 	if handle.catalog != c {
@@ -197,4 +199,23 @@ func (c *FunctionCatalog) IsComparisonFunction(handle *FunctionHandle) bool {
 	}
 	op, ok := handle.metadata.Operator().Get()
 	return ok && op.IsComparisonOperator()
+}
+
+// Identifies one canonical declaration across its resolved instantiations; the zero value is invalid.
+type DeclarationID struct {
+	// Owning immutable catalog snapshot.
+	catalog *FunctionCatalog
+	// Canonical entry position, never exposed or serialized.
+	index int
+}
+
+// Finds canonical declared identity without requiring concrete argument Types.
+func (c *FunctionCatalog) DeclarationID(name functionutils.FunctionName, signature *declarations.DeclarationSignature) (DeclarationID, bool) {
+	assertions.True(c != nil && c.byName != nil, "expected a constructed FunctionCatalog")
+	for _, index := range c.byName[name] {
+		if c.entries[index].Signature.Equal(signature) {
+			return DeclarationID{catalog: c, index: index}, true
+		}
+	}
+	return DeclarationID{}, false
 }

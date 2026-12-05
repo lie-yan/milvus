@@ -1,4 +1,4 @@
-package functions
+package context
 
 import (
 	"testing"
@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 )
@@ -15,11 +16,11 @@ func TestFunctionHandle(t *testing.T) {
 	definition := catalogDeclaration("n")
 	other := catalogDeclaration("m")
 	other.Name.Name = "other"
-	catalog := NewFunctionCatalog([]FunctionDeclaration{definition, other})
-	foreign := NewFunctionCatalog([]FunctionDeclaration{definition})
-	metadata := func(arguments []*semantics.Type, result *semantics.Type, display string) *FunctionMetadata {
+	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{definition, other})
+	foreign := NewFunctionCatalog([]functions.FunctionDeclaration{definition})
+	metadata := func(arguments []*semantics.Type, result *semantics.Type, display string) *functions.FunctionMetadata {
 		policies := make([]functionutils.NullPolicy, len(arguments))
-		return NewFunctionMetadata(NewFunctionSignature(arguments, result), display, utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, policies)
+		return functions.NewFunctionMetadata(functions.NewFunctionSignature(arguments, result), display, utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, policies)
 	}
 	bound := uint64(32)
 	text := semantics.NewVarCharType(&bound, false)

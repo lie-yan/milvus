@@ -1,4 +1,6 @@
-package functions
+package context
+
+import "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 
 // Identifies one instantiated implementation within an immutable catalog snapshot.
 type FunctionHandle struct {
@@ -7,7 +9,7 @@ type FunctionHandle struct {
 	// Canonical declaration position.
 	index int
 	// Concrete implementation semantics after substitution.
-	metadata *FunctionMetadata
+	metadata *functions.FunctionMetadata
 }
 
 // Returns the declaration's exact namespace.
@@ -17,7 +19,7 @@ func (h *FunctionHandle) Namespace() string { return h.catalog.entries[h.index].
 func (h *FunctionHandle) Name() string { return h.catalog.entries[h.index].Name.Name }
 
 // Returns the concrete implementation signature, before call-site nullability adaptation.
-func (h *FunctionHandle) Signature() *FunctionSignature { return h.metadata.Signature() }
+func (h *FunctionHandle) Signature() *functions.FunctionSignature { return h.metadata.Signature() }
 
 // Compares catalog identity, canonical entry and complete concrete signature.
 func (h *FunctionHandle) Equal(other *FunctionHandle) bool {
@@ -28,10 +30,15 @@ func (h *FunctionHandle) Equal(other *FunctionHandle) bool {
 	if left.ArgumentCount() != right.ArgumentCount() || !left.ResultType().Equal(right.ResultType()) {
 		return false
 	}
-	for i, argument := range left.argumentTypes {
+	for i, argument := range left.ArgumentTypes() {
 		if !argument.Equal(right.ArgumentTypeAt(i)) {
 			return false
 		}
 	}
 	return true
+}
+
+// Returns declaration identity independently of resolved type parameters.
+func (h *FunctionHandle) DeclarationID() DeclarationID {
+	return DeclarationID{catalog: h.catalog, index: h.index}
 }

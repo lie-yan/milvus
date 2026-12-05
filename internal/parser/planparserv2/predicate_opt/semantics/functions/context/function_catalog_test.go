@@ -1,4 +1,4 @@
-package functions
+package context
 
 import (
 	"testing"
@@ -7,15 +7,16 @@ import (
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-func catalogDeclaration(variable string) FunctionDeclaration {
+func catalogDeclaration(variable string) functions.FunctionDeclaration {
 	text := declarations.NewParameterizedTypeSignature(semantics.NewVarCharType(nil, false), []declarations.TypeSignatureParameter{declarations.VariableParameter(variable)}, false)
-	return NewFunctionDeclaration(
+	return functions.NewFunctionDeclaration(
 		functionutils.NewFunctionName("test", "equal"),
 		declarations.NewDeclarationSignature([]*declarations.TypeSignature{text, text}, declarations.NewConcreteTypeSignature(semantics.BoolType)),
 		"first",
@@ -32,8 +33,8 @@ func TestFunctionCatalogConstruction(t *testing.T) {
 	duplicate.DisplayName = "duplicate"
 	other := catalogDeclaration("p")
 	other.Name = functionutils.NewFunctionName("test", "other")
-	plain := DeclarationFromMetadata(functionutils.NewFunctionName("test", "constant"), NewFunctionMetadata(NewFunctionSignature(nil, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, nil))
-	definitions := []FunctionDeclaration{first, duplicate, other, plain}
+	plain := functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "constant"), functions.NewFunctionMetadata(functions.NewFunctionSignature(nil, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, nil))
+	definitions := []functions.FunctionDeclaration{first, duplicate, other, plain}
 	catalog := NewFunctionCatalog(definitions)
 	require.Len(t, catalog.entries, 3)
 	require.Equal(t, []int{0}, catalog.byName[first.Name])
@@ -61,14 +62,16 @@ func TestFunctionCatalogAssertions(t *testing.T) {
 	if !assertions.Enabled {
 		t.Skip("requires debug assertions")
 	}
-	for _, mutate := range []func(*FunctionDeclaration){
-		func(d *FunctionDeclaration) { d.NullPolicies[0] = functionutils.NullPolicyUnspecified },
-		func(d *FunctionDeclaration) { d.BuiltInName = utils.Some(functionutils.BuiltInFunctionName("other")) },
-		func(d *FunctionDeclaration) { d.Operator = utils.Some(functionutils.NotEqual) },
+	for _, mutate := range []func(*functions.FunctionDeclaration){
+		func(d *functions.FunctionDeclaration) { d.NullPolicies[0] = functionutils.NullPolicyUnspecified },
+		func(d *functions.FunctionDeclaration) {
+			d.BuiltInName = utils.Some(functionutils.BuiltInFunctionName("other"))
+		},
+		func(d *functions.FunctionDeclaration) { d.Operator = utils.Some(functionutils.NotEqual) },
 	} {
 		first, conflict := catalogDeclaration("n"), catalogDeclaration("m")
 		mutate(&conflict)
-		require.Panics(t, func() { NewFunctionCatalog([]FunctionDeclaration{first, conflict}) })
+		require.Panics(t, func() { NewFunctionCatalog([]functions.FunctionDeclaration{first, conflict}) })
 	}
 }
 
@@ -83,9 +86,9 @@ func requireLookupError(t *testing.T, err error, category CatalogErrorCategory) 
 // Verify all routes return the same resolved identity while preserving effective-call nullability separately.
 func TestCatalogLookupRoutes(t *testing.T) {
 	definition := catalogDeclaration("n")
-	unary := DeclarationFromMetadata(functionutils.NewFunctionName("test", "negate"), NewFunctionMetadata(NewFunctionSignature([]*semantics.Type{semantics.Int64Type}, semantics.Int64Type), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(functionutils.Negate), []functionutils.NullPolicy{functionutils.PropagateNull}))
-	zero := DeclarationFromMetadata(functionutils.NewFunctionName("test", "constant"), NewFunctionMetadata(NewFunctionSignature(nil, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, nil))
-	catalog := NewFunctionCatalog([]FunctionDeclaration{definition, unary, zero})
+	unary := functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "negate"), functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.Int64Type}, semantics.Int64Type), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(functionutils.Negate), []functionutils.NullPolicy{functionutils.PropagateNull}))
+	zero := functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "constant"), functions.NewFunctionMetadata(functions.NewFunctionSignature(nil, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, nil))
+	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{definition, unary, zero})
 	bound := uint64(32)
 	text := semantics.NewVarCharType(&bound, false)
 	arguments := []*semantics.Type{text.WithNullability(true), text}
@@ -134,12 +137,12 @@ func TestCatalogLookupAmbiguity(t *testing.T) {
 	text := semantics.NewVarCharType(&bound, false)
 	arguments := []*semantics.Type{text, text}
 	fixed := generic
-	fixed.Signature = DeclarationFromSignature(NewFunctionSignature(arguments, semantics.BoolType))
-	for _, definitions := range [][]FunctionDeclaration{{generic, fixed}, {fixed, generic}} {
+	fixed.Signature = functions.DeclarationFromSignature(functions.NewFunctionSignature(arguments, semantics.BoolType))
+	for _, definitions := range [][]functions.FunctionDeclaration{{generic, fixed}, {fixed, generic}} {
 		_, err := NewFunctionCatalog(definitions).LookupFunction(generic.Name, arguments)
 		requireLookupError(t, err, AmbiguousLookup)
 	}
-	catalog := NewFunctionCatalog([]FunctionDeclaration{generic, catalogDeclaration("m")})
+	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{generic, catalogDeclaration("m")})
 	first, err := catalog.LookupFunction(generic.Name, arguments)
 	require.NoError(t, err)
 	bound = 64
@@ -150,14 +153,14 @@ func TestCatalogLookupAmbiguity(t *testing.T) {
 	_, err = catalog.LookupFunction(generic.Name, []*semantics.Type{text, other})
 	requireLookupError(t, err, UnsupportedLookup)
 	generic.NullPolicies = []functionutils.NullPolicy{functionutils.NullPolicyUnspecified, functionutils.PropagateNull}
-	_, err = NewFunctionCatalog([]FunctionDeclaration{generic}).LookupFunction(generic.Name, []*semantics.Type{text.WithNullability(true), text})
+	_, err = NewFunctionCatalog([]functions.FunctionDeclaration{generic}).LookupFunction(generic.Name, []*semantics.Type{text.WithNullability(true), text})
 	requireLookupError(t, err, UnsupportedLookup)
 }
 
 // Verify policy adaptation retains intrinsic nullability and never relaxes nested domains.
 func TestCallBindingPolicies(t *testing.T) {
 	for _, policy := range []functionutils.NullPolicy{functionutils.NullPolicyUnspecified, functionutils.PropagateNull, functionutils.PassNull} {
-		metadata := NewFunctionMetadata(NewFunctionSignature([]*semantics.Type{semantics.Int64TypeNullable}, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, []functionutils.NullPolicy{policy})
+		metadata := functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.Int64TypeNullable}, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, []functionutils.NullPolicy{policy})
 		effective, err := metadata.BindFunctionSignature([]*semantics.Type{semantics.Int64TypeNullable})
 		if policy == functionutils.NullPolicyUnspecified {
 			require.Error(t, err)
@@ -171,7 +174,7 @@ func TestCallBindingPolicies(t *testing.T) {
 		require.Error(t, err)
 	}
 	array := semantics.NewArrayType(semantics.Int64Type, false)
-	metadata := NewFunctionMetadata(NewFunctionSignature([]*semantics.Type{array}, semantics.BoolTypeNullable), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, []functionutils.NullPolicy{functionutils.PropagateNull})
+	metadata := functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{array}, semantics.BoolTypeNullable), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, []functionutils.NullPolicy{functionutils.PropagateNull})
 	effective, err := metadata.BindFunctionSignature([]*semantics.Type{array})
 	require.NoError(t, err)
 	require.True(t, effective.ResultType().Nullable())
@@ -190,11 +193,11 @@ func TestCatalogLookupContractFailure(t *testing.T) {
 	broken := first
 	missing := declarations.NewParameterizedTypeSignature(semantics.NewVarCharType(nil, false), []declarations.TypeSignatureParameter{declarations.VariableParameter("missing")}, false)
 	broken.Signature = declarations.NewDeclarationSignature(first.Signature.Arguments(), missing)
-	catalog := NewFunctionCatalog([]FunctionDeclaration{first, second, broken})
+	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{first, second, broken})
 	text := semantics.NewVarCharType(nil, false)
 	_, err := catalog.LookupBuiltInFunction("text_equal", []*semantics.Type{text, text})
 	requireLookupError(t, err, ContractViolation)
-	var cause *DeclarationBindingError
+	var cause *functions.DeclarationBindingError
 	require.ErrorAs(t, err, &cause)
 	require.False(t, cause.Unsupported())
 	require.ErrorIs(t, err, merr.ErrServiceInternal)
@@ -203,12 +206,12 @@ func TestCatalogLookupContractFailure(t *testing.T) {
 // Verify queries share resolved metadata, distinguish operator families and enforce handle ownership.
 func TestCatalogInspection(t *testing.T) {
 	comparison := catalogDeclaration("n")
-	arithmetic := DeclarationFromMetadata(functionutils.NewFunctionName("test", "negate"), NewFunctionMetadata(NewFunctionSignature([]*semantics.Type{semantics.Int64Type}, semantics.Int64Type), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(functionutils.Negate), []functionutils.NullPolicy{functionutils.PropagateNull}))
-	plain := DeclarationFromMetadata(functionutils.NewFunctionName("test", "constant"), NewFunctionMetadata(NewFunctionSignature(nil, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, nil))
-	catalog := NewFunctionCatalog([]FunctionDeclaration{comparison, arithmetic, plain})
+	arithmetic := functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "negate"), functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.Int64Type}, semantics.Int64Type), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(functionutils.Negate), []functionutils.NullPolicy{functionutils.PropagateNull}))
+	plain := functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "constant"), functions.NewFunctionMetadata(functions.NewFunctionSignature(nil, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, nil))
+	catalog := NewFunctionCatalog([]functions.FunctionDeclaration{comparison, arithmetic, plain})
 	text := semantics.NewVarCharType(nil, false)
 	for _, tc := range []struct {
-		definition             FunctionDeclaration
+		definition             functions.FunctionDeclaration
 		arguments              []*semantics.Type
 		arithmetic, comparison bool
 	}{
@@ -224,7 +227,7 @@ func TestCatalogInspection(t *testing.T) {
 		require.Same(t, handle.Signature(), metadata.Signature())
 		require.Equal(t, tc.arithmetic, catalog.IsArithmeticFunction(handle))
 		require.Equal(t, tc.comparison, catalog.IsComparisonFunction(handle))
-		foreign := NewFunctionCatalog([]FunctionDeclaration{tc.definition})
+		foreign := NewFunctionCatalog([]functions.FunctionDeclaration{tc.definition})
 		value, err := foreign.Metadata(handle)
 		require.Nil(t, value)
 		var failure *CatalogError

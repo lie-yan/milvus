@@ -44,7 +44,7 @@ func TestFunctionDeclarationAssertions(t *testing.T) {
 		func(d *FunctionDeclaration) { d.Operator = utils.Some(functionutils.OperatorType(0)) },
 		func(d *FunctionDeclaration) { d.Operator = utils.Some(functionutils.Negate) },
 	} {
-		invalid := catalogDeclaration("n")
+		invalid := NewFunctionDeclaration(functionutils.NewFunctionName("test", "equal"), DeclarationFromSignature(NewFunctionSignature([]*semantics.Type{semantics.Int64Type, semantics.Int64Type}, semantics.BoolType)), "", utils.Some(functionutils.BuiltInInt64Equal), utils.Some(functionutils.Equal), []functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull})
 		mutate(&invalid)
 		require.Panics(t, func() {
 			NewFunctionDeclaration(invalid.Name, invalid.Signature, invalid.DisplayName, invalid.BuiltInName, invalid.Operator, invalid.NullPolicies)
