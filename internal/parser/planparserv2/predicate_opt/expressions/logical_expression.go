@@ -89,7 +89,6 @@ func (e *LogicalExpression) ChildCount() int { return len(e.children) }
 
 // Returns an existing operand; the index must be in range.
 func (e *LogicalExpression) ChildAt(index int) Expression {
-	assertions.True(index >= 0 && index < len(e.children), "logical operand index out of bounds")
 	return e.children[index]
 }
 

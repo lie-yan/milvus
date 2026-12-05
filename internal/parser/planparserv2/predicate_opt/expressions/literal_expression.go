@@ -24,7 +24,7 @@ var _ Expression = (*LiteralExpression)(nil)
 // Shares a constructed Value and creates an owned native literal, refusing unsupported encodings.
 // NULL, structs, composites containing either, and invalid UTF-8 strings have no supported encoding here.
 func NewLiteralExpression(value *semantics.Value) (*LiteralExpression, error) {
-	assertions.True(value != nil && value.Type() != nil, "expected a constructed Value")
+	assertions.True(value != nil, "expected a constructed Value")
 	if !literalEncodable(value) {
 		return nil, &ExpressionError{category: UnsupportedExpression, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: Value has no supported native literal encoding")}
 	}

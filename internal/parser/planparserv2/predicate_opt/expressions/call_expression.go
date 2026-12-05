@@ -65,7 +65,6 @@ func (e *CallExpression) ChildCount() int { return len(e.arguments) }
 
 // Returns an existing argument; the index must be in range.
 func (e *CallExpression) ChildAt(index int) Expression {
-	assertions.True(index >= 0 && index < len(e.arguments), "call argument index out of bounds")
 	return e.arguments[index]
 }
 
@@ -76,7 +75,6 @@ func (e *CallExpression) WithChildren(children []Expression) (Expression, error)
 	}
 	unchanged := true
 	for i, child := range children {
-		assertions.True(child != nil, "expected an expression argument")
 		unchanged = unchanged && child == e.arguments[i]
 	}
 	if unchanged {

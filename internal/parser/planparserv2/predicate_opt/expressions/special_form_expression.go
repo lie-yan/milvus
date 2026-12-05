@@ -53,8 +53,10 @@ func NewSpecialFormExpression(form SpecialForm, arguments []Expression) (*Specia
 	if len(arguments) == 0 || (form == IsNull && len(arguments) != 1) {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: special form operand count is invalid")}
 	}
-	for _, argument := range arguments {
-		assertions.True(argument != nil, "expected a constructed special form operand")
+	if assertions.Enabled {
+		for _, argument := range arguments {
+			assertions.True(argument != nil, "expected a constructed special form operand")
+		}
 	}
 	typ := semantics.BoolType
 	if form == In {
@@ -90,7 +92,6 @@ func (e *SpecialFormExpression) ChildCount() int { return len(e.arguments) }
 
 // Returns an existing operand; the index must be in range.
 func (e *SpecialFormExpression) ChildAt(index int) Expression {
-	assertions.True(index >= 0 && index < len(e.arguments), "special form operand index out of bounds")
 	return e.arguments[index]
 }
 
