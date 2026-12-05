@@ -43,7 +43,7 @@ func TestTranslateReference(t *testing.T) {
 			translator := referenceTranslator(t, field)
 			column := &planpb.ColumnInfo{FieldId: 100, DataType: kind, Nullable: true}
 			source := &planpb.Expr{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: column}}}
-			for _, context := range []*semantics.Type{nil, expected} {
+			for _, context := range []*semantics.Type{nil, expected, expected.WithNullability(false)} {
 				result, err := translator.FromExpr(source, context)
 				require.NoError(t, err)
 				require.True(t, result.Type().Equal(expected))
@@ -54,7 +54,14 @@ func TestTranslateReference(t *testing.T) {
 				require.True(t, proto.Equal(source, exported))
 			}
 			if assertions.Enabled {
-				require.Panics(t, func() { _, _ = translator.FromExpr(source, expected.WithNullability(false)) })
+				incompatible := semantics.Int64Type
+				if kind == schemapb.DataType_Int64 {
+					incompatible = semantics.Int32Type
+				} else if kind == schemapb.DataType_VarChar {
+					bound := uint64(64)
+					incompatible = semantics.NewVarCharType(&bound, true)
+				}
+				require.Panics(t, func() { _, _ = translator.FromExpr(source, incompatible) })
 			}
 			result, err := translator.FromExpr(source, nil)
 			require.NoError(t, err)

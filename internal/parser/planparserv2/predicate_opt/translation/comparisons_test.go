@@ -71,7 +71,7 @@ func TestTranslateUnaryRange(t *testing.T) {
 			require.True(t, handle.Equal(call.Handle()))
 			require.False(t, call.Handle().Signature().ResultType().Nullable())
 			if assertions.Enabled {
-				require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.BoolType) })
+				require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.Int64Type) })
 			}
 			node.ColumnInfo.FieldId = 999
 			node.Value.Reset()

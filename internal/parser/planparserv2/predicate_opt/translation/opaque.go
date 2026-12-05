@@ -32,7 +32,7 @@ func (t *Translator) preserveArrayLengthComparison(source *planpb.Expr, expected
 	assertions.True(node.Value != nil, "expected an array length comparison value")
 	typ := semantics.BoolType.WithNullability(field.Nullable)
 	if assertions.Enabled {
-		assertions.True(expectedType == nil || typ.Equal(expectedType), "expected array length comparison result Type")
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected array length comparison result Type")
 	}
 	return expressions.NewOpaqueExpression(source, typ, "array length comparison"), nil
 }
@@ -40,7 +40,7 @@ func (t *Translator) preserveArrayLengthComparison(source *planpb.Expr, expected
 // Preserves a native predicate with conservative nullability without interpreting its operands.
 func preserveOpaquePredicate(source *planpb.Expr, expectedType *semantics.Type, label string) *expressions.OpaqueExpression {
 	if assertions.Enabled {
-		assertions.True(expectedType == nil || expectedType.Equal(semantics.BoolTypeNullable), "expected a conservative nullable Bool predicate Type")
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected a conservative nullable Bool predicate Type")
 	}
 	return expressions.NewOpaqueExpression(source, semantics.BoolTypeNullable, label)
 }

@@ -108,13 +108,13 @@ func TestLiteralMetadata(t *testing.T) {
 func TestTranslateAlwaysTrue(t *testing.T) {
 	translator := referenceTranslator(t)
 	source := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
-	for _, typ := range []*semantics.Type{nil, semantics.BoolType} {
+	for _, typ := range []*semantics.Type{nil, semantics.BoolType, semantics.BoolTypeNullable} {
 		result, err := translator.FromExpr(source, typ)
 		require.NoError(t, err)
 		require.True(t, result.Type().Equal(semantics.BoolType))
 		require.True(t, result.(*expressions.LiteralExpression).Value().Bool())
 	}
-	result, err := translator.FromExpr(source, semantics.BoolTypeNullable)
+	result, err := translator.FromExpr(source, semantics.Int64Type)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceInternal)
 	source.GetAlwaysTrueExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})

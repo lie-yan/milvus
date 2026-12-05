@@ -20,7 +20,7 @@ func TestFromExprFailureBoundary(t *testing.T) {
 	translator := NewTranslator(schema, functions)
 	require.Same(t, schema, translator.schema)
 	require.Same(t, functions, translator.functions)
-	source := &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "deferred"}}}
+	source := &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}}
 	result, err := translator.FromExpr(source, semantics.BoolType)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)

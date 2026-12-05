@@ -111,7 +111,7 @@ func (t *Translator) translateArithmeticComparison(source *planpb.Expr, expected
 	arithmeticType := arithmeticResultType(operator, reference.Type(), operand.Type())
 	predicateType := semantics.BoolType.WithNullability(arithmeticType.Nullable())
 	if assertions.Enabled {
-		assertions.True(expectedType == nil || expectedType.Equal(predicateType), "expected arithmetic comparison result Type")
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected arithmetic comparison result Type")
 	}
 	if operator == 0 {
 		return expressions.NewOpaqueExpression(source, predicateType, "bitwise comparison"), nil

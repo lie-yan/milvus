@@ -59,6 +59,6 @@ func numericLiteralType(source *planpb.GenericValue) (*semantics.Type, error) {
 	case *planpb.GenericValue_FloatVal:
 		return semantics.Float64Type, nil
 	default:
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: literal requires contextual typing")
+		return nil, unavailableType("literal requires contextual typing")
 	}
 }

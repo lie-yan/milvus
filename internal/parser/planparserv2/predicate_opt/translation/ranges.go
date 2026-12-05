@@ -30,7 +30,7 @@ func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *sem
 	}
 	typ := semantics.BoolType.WithNullability(reference.Type().Nullable())
 	if assertions.Enabled {
-		assertions.True(expectedType == nil || typ.Equal(expectedType), "expected range result Type consistent with its field")
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected range result Type consistent with its field")
 	}
 	if len(node.LowerValue.ProtoReflect().GetUnknown()) != 0 || len(node.UpperValue.ProtoReflect().GetUnknown()) != 0 {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unknown range bound metadata")

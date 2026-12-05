@@ -23,7 +23,7 @@ func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semant
 		return nil, err
 	}
 	if assertions.Enabled {
-		assertions.True(expectedType == nil || expectedType.Equal(semantics.BoolType.WithNullability(reference.Type().Nullable())), "expected membership result Type consistent with target")
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected membership result Type consistent with target")
 	}
 	arguments := make([]expressions.Expression, 1, len(source.Values)+1)
 	arguments[0] = reference
@@ -46,7 +46,7 @@ func (t *Translator) translateNull(source *planpb.NullExpr, expectedType *semant
 	assertions.True(source != nil, "expected a null-test payload")
 	if assertions.Enabled {
 		assertions.True(len(source.ProtoReflect().GetUnknown()) == 0, "expected known null-test metadata")
-		assertions.True(expectedType == nil || expectedType.Equal(semantics.BoolType), "expected a nonnullable Bool null-test result")
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected a nonnullable Bool null-test result")
 	}
 	if source.Op != planpb.NullExpr_IsNull && source.Op != planpb.NullExpr_IsNotNull {
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported null operator %s", source.Op)

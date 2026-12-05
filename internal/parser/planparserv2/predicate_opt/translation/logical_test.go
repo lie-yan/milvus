@@ -43,7 +43,7 @@ func TestTranslateLogical(t *testing.T) {
 	require.Equal(t, expressions.CallKind, negation.ChildAt(0).Kind())
 	require.True(t, and.ChildAt(1).(*expressions.LiteralExpression).Value().Bool())
 	if assertions.Enabled {
-		require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.BoolType) })
+		require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.Int64Type) })
 	}
 	// A failed left subtree propagates its error before visiting an absent right child.
 	comparison.GetUnaryRangeExpr().Op = planpb.OpType(999)
@@ -59,7 +59,7 @@ func TestLogicalFailures(t *testing.T) {
 	for _, source := range []*planpb.Expr{
 		{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_UnaryOp(99)}}},
 		{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_BinaryOp(99)}}},
-		{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "deferred"}}}}}},
+		{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}}}}},
 	} {
 		result, err := translator.FromExpr(source, nil)
 		require.Nil(t, result)
@@ -67,13 +67,32 @@ func TestLogicalFailures(t *testing.T) {
 	}
 	column := &planpb.Expr{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}}}}
 	source := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: column}}}
-	result, err := translator.FromExpr(source, nil)
-	require.Nil(t, result)
-	var operandError *expressions.ExpressionError
-	require.ErrorAs(t, err, &operandError)
-	require.Equal(t, expressions.IncompatibleChildren, operandError.Category())
+	if assertions.Enabled {
+		require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
+	} else {
+		result, err := translator.FromExpr(source, nil)
+		require.Nil(t, result)
+		var operandError *expressions.ExpressionError
+		require.ErrorAs(t, err, &operandError)
+		require.Equal(t, expressions.IncompatibleChildren, operandError.Category())
+	}
 	if assertions.Enabled {
 		source.GetUnaryExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
 		require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
+	}
+}
+
+// Boolean use contexts accept both nullabilities without changing a reference or logical result Type.
+func TestLogicalBooleanCompatibility(t *testing.T) {
+	for _, nullable := range []bool{false, true} {
+		translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "flag", DataType: schemapb.DataType_Bool, Nullable: nullable})
+		column := &planpb.Expr{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Bool, Nullable: nullable}}}}
+		source := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: column}}}
+		for _, expected := range []*semantics.Type{semantics.BoolType, semantics.BoolTypeNullable} {
+			result, err := translator.FromExpr(source, expected)
+			require.NoError(t, err)
+			require.Equal(t, nullable, result.Type().Nullable())
+			require.Equal(t, nullable, result.ChildAt(0).Type().Nullable())
+		}
 	}
 }

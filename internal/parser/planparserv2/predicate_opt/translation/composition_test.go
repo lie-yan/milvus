@@ -74,7 +74,7 @@ func TestForwardComposition(t *testing.T) {
 	require.True(t, preserved.Type().Equal(semantics.BoolTypeNullable))
 	opaqueSnapshot := proto.Clone(opaque)
 	if assertions.Enabled {
-		require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.BoolType) })
+		require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.Int64Type) })
 	}
 	// A genuine lookup failure in a nested branch must not become an opaque root.
 	entries = append(entries, arithmeticDeclaration("other_gt", functionutils.GreaterThan, semantics.Int64Type, semantics.Int64Type, semantics.BoolType))

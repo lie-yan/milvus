@@ -42,18 +42,14 @@ func (t *Translator) translateBinary(source *planpb.BinaryExpr, expectedType *se
 func (t *Translator) translateLogical(operator expressions.LogicalOperator, sources []*planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
 	children := make([]expressions.Expression, len(sources))
 	for i, source := range sources {
-		child, err := t.FromExpr(source, nil)
+		child, err := t.FromExpr(source, semantics.BoolType)
 		if err != nil {
 			return nil, err
 		}
 		children[i] = child
 	}
-	if assertions.Enabled && expectedType != nil {
-		nullable := false
-		for _, child := range children {
-			nullable = nullable || child.Type().Nullable()
-		}
-		assertions.True(expectedType.Equal(semantics.BoolType.WithNullability(nullable)), "expected logical result Type consistent with operands")
+	if assertions.Enabled {
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected a Boolean logical result Type")
 	}
 	logical, err := expressions.NewLogicalExpression(operator, children)
 	if err != nil {

@@ -74,8 +74,7 @@ func (t *Translator) bindComparisonCall(operator functionutils.OperatorType, lef
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: ordered Bool/VarChar comparison is unsupported")
 	}
 	if assertions.Enabled {
-		nullable := left.Type().Nullable() || right.Type().Nullable()
-		assertions.True(expectedType == nil || expectedType.Equal(semantics.BoolType.WithNullability(nullable)), "expected comparison result Type consistent with operands")
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected comparison result Type consistent with operands")
 	}
 	handle, err := t.functions.ComparisonFunction(operator, left.Type(), right.Type())
 	if err != nil {

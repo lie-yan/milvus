@@ -35,7 +35,7 @@ func TestTranslateTerm(t *testing.T) {
 			require.Equal(t, expected, literal.Value().Integer())
 		}
 		if assertions.Enabled {
-			require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.BoolType.WithNullability(!nullable)) })
+			require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.Int64Type) })
 		}
 		node.Values[0].Reset()
 		require.Equal(t, int64(21), membership.ChildAt(1).(*expressions.LiteralExpression).Value().Integer())

@@ -58,12 +58,12 @@ func TestOpaqueFallback(t *testing.T) {
 	}
 }
 
-// A supplied Type alone cannot admit an unknown function, scoped reference or unknown typing metadata.
+// A supplied Type alone cannot admit deferred sampling, scoped references or unknown typing metadata.
 func TestOpaqueFallbackRefusals(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
 	rangeExpr := &planpb.BinaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, NestedPath: []string{"x"}}, LowerValue: semantics.NewInteger(semantics.Int64Type, 1).ToGenericValue(), UpperValue: semantics.NewInteger(semantics.Int64Type, 2).ToGenericValue()}
 	for _, source := range []*planpb.Expr{
-		{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "unknown"}}},
+		{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}},
 		{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: rangeExpr}},
 	} {
 		result, err := translator.FromExpr(source, semantics.BoolType)
@@ -140,7 +140,7 @@ func TestOpaqueJSONPredicates(t *testing.T) {
 			require.True(t, logical.Type().Equal(semantics.BoolTypeNullable))
 			require.Equal(t, expressions.OpaqueKind, logical.ChildAt(0).Kind())
 			if assertions.Enabled {
-				require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.BoolType) })
+				require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.Int64Type) })
 				if node := source.GetJsonContainsExpr(); node != nil {
 					node.TemplateVariableName = "pending"
 					require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })

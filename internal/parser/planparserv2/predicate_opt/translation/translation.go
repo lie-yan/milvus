@@ -65,6 +65,9 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 	case *planpb.Expr_RoaringFilterExpr:
 		assertions.True(node != nil && node.RoaringFilterExpr != nil && node.RoaringFilterExpr.ColumnInfo != nil, "expected a materialized Roaring filter payload")
 		return preserveOpaquePredicate(source, expectedType, "Roaring filter"), nil
+	case *planpb.Expr_CallExpr:
+		assertions.True(node != nil && node.CallExpr != nil, "expected a function call payload")
+		return t.translateCall(source, expectedType)
 	case *planpb.Expr_ColumnExpr:
 		assertions.True(node != nil && node.ColumnExpr != nil, "expected a column payload")
 		if len(node.ColumnExpr.ProtoReflect().GetUnknown()) != 0 {
@@ -104,8 +107,8 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 		if len(node.AlwaysTrueExpr.ProtoReflect().GetUnknown()) != 0 {
 			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported true predicate metadata")
 		}
-		if expectedType != nil && !semantics.BoolType.Equal(expectedType) {
-			return nil, merr.WrapErrServiceInternalMsg("predicate translation: true predicate requires nonnullable Bool")
+		if expectedType != nil && !semantics.BoolType.EqualIgnoringOuterNullability(expectedType) {
+			return nil, merr.WrapErrServiceInternalMsg("predicate translation: true predicate requires Bool")
 		}
 		return translateLiteral(&planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}, semantics.BoolType)
 	default:
