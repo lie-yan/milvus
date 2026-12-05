@@ -20,7 +20,7 @@ func flattenLogical(t *testing.T, op expressions.LogicalOperator, children ...ex
 	return node
 }
 
-// Preserve ordered occurrences, complete Types and opaque boundaries while balancing both operators.
+// Preserve ordered occurrences, complete Types and opaque boundaries while flattening both operators.
 func TestLogicalFlattening(t *testing.T) {
 	a, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	require.NoError(t, err)
@@ -35,10 +35,7 @@ func TestLogicalFlattening(t *testing.T) {
 			result, err := tree.Rewrite(root, struct{}{})
 			require.NoError(t, err)
 			require.True(t, result.Type().Equal(root.Type()))
-			require.Same(t, a, result.ChildAt(0).ChildAt(0))
-			require.Same(t, b, result.ChildAt(0).ChildAt(1))
-			require.Same(t, a, result.ChildAt(1).ChildAt(0))
-			require.Same(t, opaque, result.ChildAt(1).ChildAt(1))
+			require.Equal(t, []expressions.Expression{a, b, a, opaque}, result.Children())
 			require.Same(t, pair, root.ChildAt(0).ChildAt(0))
 			again, err := tree.Rewrite(result, struct{}{})
 			require.NoError(t, err)
@@ -77,7 +74,8 @@ func TestLogicalFlatteningBoundaries(t *testing.T) {
 	result, err := tree.Rewrite(root, struct{}{})
 	require.NoError(t, err)
 	require.Equal(t, []expressions.Expression{a, a, b, a, b}, rule.visited)
-	require.Same(t, not, result.ChildAt(1).ChildAt(0))
+	require.Equal(t, expressions.Not, result.ChildAt(1).(*expressions.LogicalExpression).Operator())
+	require.Equal(t, []expressions.Expression{a, b, a}, result.ChildAt(1).ChildAt(0).Children())
 	rule.visited = nil
 	rule.fail, rule.err = b, merr.WrapErrServiceInternalMsg("boundary failure")
 	result, err = tree.Rewrite(root, struct{}{})
@@ -87,7 +85,7 @@ func TestLogicalFlatteningBoundaries(t *testing.T) {
 	require.Same(t, not, root.ChildAt(0).ChildAt(1))
 }
 
-// A long matching chain is collected iteratively and rebuilt with logarithmic depth.
+// A long matching chain is collected iteratively and rebuilt as one flat group.
 func TestLogicalFlatteningDeepRegion(t *testing.T) {
 	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	require.NoError(t, err)
@@ -99,14 +97,10 @@ func TestLogicalFlatteningDeepRegion(t *testing.T) {
 	tree := rewriter.NewExpressionTreeRewriter[struct{}](NewLogicalFlatteningRewriter())
 	result, err := tree.Rewrite(root, struct{}{})
 	require.NoError(t, err)
-	var depth func(expressions.Expression) int
-	depth = func(node expressions.Expression) int {
-		if node == leaf {
-			return 0
-		}
-		return 1 + max(depth(node.ChildAt(0)), depth(node.ChildAt(1)))
+	require.Equal(t, count, result.ChildCount())
+	for _, child := range result.Children() {
+		require.Same(t, leaf, child)
 	}
-	require.Equal(t, 12, depth(result))
 	again, err := tree.Rewrite(result, struct{}{})
 	require.NoError(t, err)
 	require.Same(t, result, again)

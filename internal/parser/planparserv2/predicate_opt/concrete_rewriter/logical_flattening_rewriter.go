@@ -7,7 +7,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 )
 
-// Reassociates AND/OR regions into balanced binary trees, preserving operand order, duplicates and Types.
+// Flattens maximal same-operator AND/OR regions, preserving operand order, duplicates and Types.
 // NOT and other region boundaries receive ordinary traversal.
 type LogicalFlatteningRewriter struct {
 	rewriter.BaseExpressionRewriter[struct{}]
@@ -20,7 +20,7 @@ func NewLogicalFlatteningRewriter() *LogicalFlatteningRewriter {
 	return &LogicalFlatteningRewriter{}
 }
 
-// Rewrites each region boundary once before rebuilding the ordered binary group.
+// Rewrites each region boundary once before rebuilding the flat logical group.
 func (r *LogicalFlatteningRewriter) RewriteLogical(node *expressions.LogicalExpression, context struct{}, tree *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
 	assertions.True(r != nil && node != nil && tree != nil, "expected a rule, expression and tree service")
 	absent := utils.Optional[expressions.Expression]{}
@@ -58,35 +58,9 @@ func (r *LogicalFlatteningRewriter) RewriteLogical(node *expressions.LogicalExpr
 	if !changed {
 		return utils.Some[expressions.Expression](node), nil
 	}
-	rebuilt, err := buildLogicalRegion(operator, operands, node)
+	rebuilt, err := node.WithChildren(operands)
 	if err != nil {
 		return absent, err
 	}
 	return utils.Some(rebuilt), nil
-}
-
-// Builds a midpoint-split binary region from nonempty operands, reusing unchanged nodes at their original positions.
-func buildLogicalRegion(operator expressions.LogicalOperator, operands []expressions.Expression, original expressions.Expression) (expressions.Expression, error) {
-	if len(operands) == 1 {
-		return operands[0], nil
-	}
-	var oldLeft, oldRight expressions.Expression
-	group, matching := original.(*expressions.LogicalExpression)
-	matching = matching && group.Operator() == operator
-	if matching {
-		oldLeft, oldRight = group.ChildAt(0), group.ChildAt(1)
-	}
-	midpoint := len(operands) / 2
-	left, err := buildLogicalRegion(operator, operands[:midpoint], oldLeft)
-	if err != nil {
-		return nil, err
-	}
-	right, err := buildLogicalRegion(operator, operands[midpoint:], oldRight)
-	if err != nil {
-		return nil, err
-	}
-	if matching && left == oldLeft && right == oldRight {
-		return original, nil
-	}
-	return expressions.NewLogicalExpression(operator, []expressions.Expression{left, right})
 }

@@ -60,6 +60,9 @@ func TestBooleanCleanupIdentities(t *testing.T) {
 		{"opaque neutral", and(opaque, yes), opaque},
 		{"opaque absorption refused", blocked, blocked},
 		{"postorder", not(and(yes, no)), yes},
+		{"flat neutral removal", flattenLogical(t, expressions.And, yes, ref, yes, ref), and(ref, ref)},
+		{"flat absorption refusal", flattenLogical(t, expressions.And, yes, opaque, no), blocked},
+		{"flat absorption", flattenLogical(t, expressions.Or, no, ref, yes, ref), yes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := tc.source.String()

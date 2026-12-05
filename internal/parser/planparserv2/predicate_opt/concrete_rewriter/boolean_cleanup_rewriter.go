@@ -54,15 +54,21 @@ func (r *BooleanCleanupRewriter) cleanupLogical(node *expressions.LogicalExpress
 		}
 		return node, nil
 	}
-	right, rightLiteral := booleanLiteral(node.ChildAt(1))
 	neutral := node.Operator() == expressions.And
-	if leftLiteral && rightLiteral {
-		if neutral {
-			return constant(left && right)
+	retained := make([]expressions.Expression, 0, node.ChildCount())
+	allLiteral, decisive := true, false
+	for _, child := range node.Children() {
+		truth, literal := booleanLiteral(child)
+		allLiteral = allLiteral && literal
+		decisive = decisive || (literal && truth != neutral)
+		if !literal || truth != neutral {
+			retained = append(retained, child)
 		}
-		return constant(left || right)
 	}
-	if (leftLiteral && left != neutral) || (rightLiteral && right != neutral) {
+	if allLiteral {
+		return constant(neutral != decisive)
+	}
+	if decisive {
 		eligible, err := r.canOmitChildren(node)
 		if err != nil {
 			return nil, err
@@ -71,14 +77,21 @@ func (r *BooleanCleanupRewriter) cleanupLogical(node *expressions.LogicalExpress
 			return constant(!neutral)
 		}
 	}
-	var survivor expressions.Expression
-	if leftLiteral && left == neutral {
-		survivor = node.ChildAt(1)
-	} else if rightLiteral && right == neutral {
-		survivor = node.ChildAt(0)
+	if len(retained) == node.ChildCount() {
+		return node, nil
 	}
-	if survivor != nil && survivor.Type().Equal(node.Type()) {
-		return survivor, nil
+	var candidate expressions.Expression
+	if len(retained) == 1 {
+		candidate = retained[0]
+	} else {
+		var err error
+		candidate, err = expressions.NewLogicalExpression(node.Operator(), retained)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if candidate.Type().Equal(node.Type()) {
+		return candidate, nil
 	}
 	return node, nil
 }
