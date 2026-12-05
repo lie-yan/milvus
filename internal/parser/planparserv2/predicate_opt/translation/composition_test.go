@@ -170,10 +170,10 @@ func TestOpaqueMigrationComposition(t *testing.T) {
 			exported, err = preserved.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(originalRegion, exported))
-			// The transparent comparison still lacks native lowering, so the full tree must refuse export.
+			// The transparent comparison and preserved regions now export together.
 			exported, err = result.ToExpr()
-			require.Nil(t, exported)
-			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(snapshot, exported))
 		})
 	}
 }

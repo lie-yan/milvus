@@ -113,9 +113,25 @@ func (e *CallExpression) String() string {
 	return e.handle.Namespace() + "." + e.handle.Name() + "(" + strings.Join(arguments, ", ") + "): " + e.typ.String()
 }
 
-// Refuses native export until an audited lowering mapping is available.
+// Selects a native encoding from context metadata and the current operands.
 func (e *CallExpression) ToExpr() (*planpb.Expr, error) {
-	return nil, &ExpressionError{category: UnsupportedExpression, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: native call lowering is not implemented")}
+	metadata, err := e.context.Metadata(e.handle)
+	if err != nil {
+		return nil, err
+	}
+	operator, present := metadata.Operator().Get()
+	if !present {
+		name, _ := metadata.BuiltInName().Get()
+		mapping := comparisonBuiltIns[name]
+		operator = mapping.operator
+		if len(e.arguments) != 2 || e.arguments[0].Type().Kind() != mapping.kind || e.arguments[1].Type().Kind() != mapping.kind {
+			return nil, unsupportedCall("built-in has no supported comparison signature")
+		}
+	}
+	if !operator.IsComparisonOperator() {
+		return nil, unsupportedCall("function has no supported native mapping")
+	}
+	return e.exportComparison(operator)
 }
 
 // Marks a package-owned expression variant.
