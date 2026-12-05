@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
@@ -28,4 +29,27 @@ func TestDeclarationFromMetadata(t *testing.T) {
 	require.Same(t, signature.ResultType(), declaration.Signature.Result().Type())
 	declaration.NullPolicies[0] = functionutils.NullPolicyUnspecified
 	require.Equal(t, functionutils.PropagateNull, metadata.NullPolicyAt(0))
+}
+
+// Verify invalid declaration semantics assert at construction in debug builds.
+func TestFunctionDeclarationAssertions(t *testing.T) {
+	if !assertions.Enabled {
+		t.Skip("requires debug assertions")
+	}
+	for _, mutate := range []func(*FunctionDeclaration){
+		func(d *FunctionDeclaration) { d.Name.Namespace = "" },
+		func(d *FunctionDeclaration) { d.Name.Name = "" },
+		func(d *FunctionDeclaration) { d.Signature = nil },
+		func(d *FunctionDeclaration) { d.NullPolicies = nil },
+		func(d *FunctionDeclaration) { d.NullPolicies[0] = functionutils.PassNull },
+		func(d *FunctionDeclaration) { d.BuiltInName = utils.Some(functionutils.BuiltInFunctionName("")) },
+		func(d *FunctionDeclaration) { d.Operator = utils.Some(functionutils.OperatorType(0)) },
+		func(d *FunctionDeclaration) { d.Operator = utils.Some(functionutils.Negate) },
+	} {
+		invalid := catalogDeclaration("n")
+		mutate(&invalid)
+		require.Panics(t, func() {
+			NewFunctionDeclaration(invalid.Name, invalid.Signature, invalid.DisplayName, invalid.BuiltInName, invalid.Operator, invalid.NullPolicies)
+		})
+	}
 }
