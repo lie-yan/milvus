@@ -160,13 +160,12 @@ func (t *Type) Element() (*Type, bool) {
 	return &Type{schema: t.schema.GetArrayElement(), fields: t.fields}, true
 }
 
-// Returns a copy of a Struct's layout, including a non-nil slice for an empty Struct.
+// Returns a read-only view of a Struct's layout, including a non-nil slice for an empty Struct.
+// Callers must not modify the returned slice or its elements.
 // Requires a Struct receiver; debug builds assert this precondition.
 func (t *Type) Fields() []StructField {
 	assertions.True(t.Kind() == schemapb.DataType_Struct, "Fields requires a Struct Type")
-	fields := make([]StructField, len(t.fields))
-	copy(fields, t.fields)
-	return fields
+	return t.fields
 }
 
 // Looks up a case-sensitive local name and returns false if absent.

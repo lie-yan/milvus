@@ -69,7 +69,7 @@ func TestCompositeTypeOwnershipAndEquality(t *testing.T) {
 	fields := []StructField{{Name: "age", Type: Int64TypeNullable}, {Name: "score", Type: Float32Type}}
 	record := NewStructType(fields, false)
 	fields[0].Name = "changed"
-	record.Fields()[0].Name = "also changed"
+	require.Same(t, &record.fields[0], &record.Fields()[0])
 	field, ok := record.Field("age")
 	require.True(t, ok)
 	require.True(t, field.Type.Equal(Int64TypeNullable))
