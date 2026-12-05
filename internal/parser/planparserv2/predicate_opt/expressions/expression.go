@@ -40,7 +40,7 @@ type Expression interface {
 	// Rebuilds with compatible operands while preserving the complete result Type and semantic kind.
 	// Checks local validity, not equivalence; unchanged child pointers may reuse the receiver.
 	WithChildren(children []Expression) (Expression, error)
-	// Compares typed structural identity, including binding scope and native metadata where applicable.
+	// Compares typed semantic structure independently of native representation; this is not algebraic equivalence.
 	Equal(other Expression) bool
 	// Returns diagnostic text, not serialization or an identity key.
 	String() string

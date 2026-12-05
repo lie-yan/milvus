@@ -65,5 +65,8 @@ func TestReferenceOwnership(t *testing.T) {
 	require.False(t, reference.Equal(NewReferenceExpression(differentPath, typ, "name")))
 	differentFlags := proto.Clone(expected).(*planpb.ColumnInfo)
 	differentFlags.IsPartitionKey = false
+	differentFlags.ProtoReflect().SetUnknown(nil)
+	require.True(t, reference.Equal(NewReferenceExpression(differentFlags, typ, "name")))
+	differentFlags.IsElementLevel = true
 	require.False(t, reference.Equal(NewReferenceExpression(differentFlags, typ, "name")))
 }

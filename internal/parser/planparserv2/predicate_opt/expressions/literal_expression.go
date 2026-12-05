@@ -3,8 +3,6 @@ package expressions
 import (
 	"unicode/utf8"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -83,10 +81,10 @@ func (e *LiteralExpression) WithChildren(children []Expression) (Expression, err
 	return e, nil
 }
 
-// Compares complete typed values and retained native metadata.
+// Compares complete typed values independently of native representation.
 func (e *LiteralExpression) Equal(other Expression) bool {
 	literal, ok := other.(*LiteralExpression)
-	return ok && e.value.Equal(literal.value) && proto.Equal(e.native.carrier, literal.native.carrier)
+	return ok && e.value.Equal(literal.value)
 }
 
 // Returns typed diagnostic content, not serialization.

@@ -2,6 +2,7 @@ package expressions
 
 import (
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -78,10 +79,14 @@ func (e *ReferenceExpression) WithChildren(children []Expression) (Expression, e
 	return e, nil
 }
 
-// Compares complete Type and native field/path metadata; diagnostic labels do not affect identity.
+// Compares complete Type, field, path and element-level identity; other native metadata and labels are ignored.
 func (e *ReferenceExpression) Equal(other Expression) bool {
 	reference, ok := other.(*ReferenceExpression)
-	return ok && e.Type().Equal(reference.Type()) && proto.Equal(e.native.carrier, reference.native.carrier)
+	if !ok || !e.Type().Equal(reference.Type()) {
+		return false
+	}
+	left, right := e.native.carrier.GetColumnExpr().Info, reference.native.carrier.GetColumnExpr().Info
+	return left.FieldId == right.FieldId && left.IsElementLevel == right.IsElementLevel && slices.Equal(left.NestedPath, right.NestedPath)
 }
 
 // Returns diagnostic text, not serialization or an identity key.
