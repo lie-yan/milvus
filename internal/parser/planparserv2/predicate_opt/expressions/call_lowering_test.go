@@ -43,7 +43,7 @@ func loweringCall(t *testing.T, operator functionutils.OperatorType, builtin fun
 	return call
 }
 
-// Verify operator and built-in arithmetic preserve direction, specialization and rewritten inline values.
+// Verify operator arithmetic with optional built-in names preserve direction, specialization and rewritten inline values.
 func TestArithmeticCallExport(t *testing.T) {
 	field := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, semantics.Int64TypeNullable, "field")
 	value, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
@@ -59,8 +59,8 @@ func TestArithmeticCallExport(t *testing.T) {
 		{functionutils.Divide, functionutils.BuiltInInt64Divide, planpb.ArithOpType_Div},
 		{functionutils.Modulus, functionutils.BuiltInInt64Modulus, planpb.ArithOpType_Mod},
 	} {
-		for _, operator := range []functionutils.OperatorType{test.operator, 0} {
-			arithmetic := loweringCall(t, operator, test.builtin, semantics.Int64Type, field, value)
+		for _, builtin := range []functionutils.BuiltInFunctionName{"", test.builtin} {
+			arithmetic := loweringCall(t, test.operator, builtin, semantics.Int64Type, field, value)
 			native, err := arithmetic.ToExpr()
 			require.NoError(t, err)
 			require.Equal(t, test.native, native.GetBinaryArithExpr().Op)
@@ -113,6 +113,7 @@ func TestArithmeticExportRefusals(t *testing.T) {
 	require.NotNil(t, native.GetBinaryArithExpr().Left.GetValueExpr())
 	nested := loweringCall(t, functionutils.Add, "", semantics.Int64Type, reversed, value)
 	for _, call := range []*CallExpression{
+		loweringCall(t, 0, functionutils.BuiltInInt64Add, semantics.Int64Type, field, value),
 		loweringCall(t, functionutils.Divide, "", semantics.Int64Type, field, zero),
 		loweringCall(t, functionutils.Negate, "", semantics.Int64Type, field),
 		loweringCall(t, functionutils.Equal, "", semantics.BoolType, reversed, value),

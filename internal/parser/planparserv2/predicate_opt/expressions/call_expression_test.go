@@ -107,7 +107,7 @@ func TestCallBindingFailures(t *testing.T) {
 	require.Equal(t, context.IncompatibleHandle, ownership.Category())
 }
 
-// Exercise every comparison direction and both metadata routes without an evaluator.
+// Exercise every comparison direction with and without an accompanying built-in name without an evaluator.
 func TestComparisonCallExport(t *testing.T) {
 	for _, test := range []struct {
 		operator         functionutils.OperatorType
@@ -122,23 +122,24 @@ func TestComparisonCallExport(t *testing.T) {
 		{functionutils.GreaterThanOrEqual, functionutils.BuiltInInt64GreaterThanOrEqual, planpb.OpType_GreaterEqual, planpb.OpType_LessEqual},
 	} {
 		t.Run(test.native.String(), func(t *testing.T) {
-			for _, builtInOnly := range []bool{false, true} {
+			for _, hasBuiltIn := range []bool{false, true} {
 				operator := utils.Some(test.operator)
-				if builtInOnly {
-					operator = utils.Optional[functionutils.OperatorType]{}
+				builtin := utils.Optional[functionutils.BuiltInFunctionName]{}
+				if hasBuiltIn {
+					builtin = utils.Some(test.builtin)
 				}
 				left := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, semantics.Int64TypeNullable, "age")
 				right := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64}, semantics.Int64Type, "limit")
 				literal, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 18))
 				require.NoError(t, err)
-				call := exportTestCall(t, operator, utils.Some(test.builtin), left, literal)
+				call := exportTestCall(t, operator, builtin, left, literal)
 				native, err := call.ToExpr()
 				require.NoError(t, err)
 				require.Equal(t, test.native, native.GetUnaryRangeExpr().Op)
 				require.Equal(t, int64(18), native.GetUnaryRangeExpr().Value.GetInt64Val())
 				require.True(t, native.GetUnaryRangeExpr().ColumnInfo.Nullable)
 				require.Same(t, left, call.ChildAt(0))
-				reversed := exportTestCall(t, operator, utils.Some(test.builtin), literal, left)
+				reversed := exportTestCall(t, operator, builtin, literal, left)
 				native, err = reversed.ToExpr()
 				require.NoError(t, err)
 				require.Equal(t, test.reversed, native.GetUnaryRangeExpr().Op)
@@ -180,7 +181,7 @@ func exportTestCall(t *testing.T, operator utils.Optional[functionutils.Operator
 	return call
 }
 
-// Cover non-integer aliases and reject unmapped identities, incompatible domains and unsupported operands.
+// Cover non-integer comparisons and reject unmapped identities, incompatible domains and unsupported operands.
 func TestComparisonExportDomains(t *testing.T) {
 	limit := uint64(32)
 	textType := semantics.NewVarCharType(&limit, false)
@@ -197,7 +198,7 @@ func TestComparisonExportDomains(t *testing.T) {
 		reference := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: test.typ.Kind()}, test.typ, "field")
 		literal, err := NewLiteralExpression(test.value)
 		require.NoError(t, err)
-		call := exportTestCall(t, utils.Optional[functionutils.OperatorType]{}, utils.Some(test.builtin), reference, literal)
+		call := exportTestCall(t, utils.Some(functionutils.Equal), utils.Some(test.builtin), reference, literal)
 		native, err := call.ToExpr()
 		require.NoError(t, err)
 		require.True(t, proto.Equal(test.value.ToGenericValue(), native.GetUnaryRangeExpr().Value))
@@ -210,7 +211,7 @@ func TestComparisonExportDomains(t *testing.T) {
 	path := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_JSON, NestedPath: []string{"key"}}, semantics.Float64Type, "path")
 	for _, call := range []*CallExpression{
 		exportTestCall(t, utils.Optional[functionutils.OperatorType]{}, utils.Optional[functionutils.BuiltInFunctionName]{}, reference, literal),
-		exportTestCall(t, utils.Optional[functionutils.OperatorType]{}, utils.Some(functionutils.BuiltInInt64Equal), reference, literal),
+		exportTestCall(t, utils.Optional[functionutils.OperatorType]{}, utils.Some(functionutils.BuiltInFloat64Equal), reference, literal),
 		exportTestCall(t, utils.Some(functionutils.Equal), utils.Optional[functionutils.BuiltInFunctionName]{}, literal, literal),
 		exportTestCall(t, utils.Some(functionutils.Equal), utils.Optional[functionutils.BuiltInFunctionName]{}, reference, nan),
 		exportTestCall(t, utils.Some(functionutils.Equal), utils.Optional[functionutils.BuiltInFunctionName]{}, reference, path),

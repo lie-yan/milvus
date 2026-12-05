@@ -12,39 +12,6 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Maps typed semantic identities independently of registered and display names.
-var operatorBuiltIns = map[functionutils.BuiltInFunctionName]struct {
-	operator functionutils.OperatorType
-	kind     schemapb.DataType
-}{
-	functionutils.BuiltInInt64Modulus:              {functionutils.Modulus, schemapb.DataType_Int64},
-	functionutils.BuiltInInt64Divide:               {functionutils.Divide, schemapb.DataType_Int64},
-	functionutils.BuiltInInt64Multiply:             {functionutils.Multiply, schemapb.DataType_Int64},
-	functionutils.BuiltInInt64Subtract:             {functionutils.Subtract, schemapb.DataType_Int64},
-	functionutils.BuiltInInt64Add:                  {functionutils.Add, schemapb.DataType_Int64},
-	functionutils.BuiltInBoolEqual:                 {functionutils.Equal, schemapb.DataType_Bool},
-	functionutils.BuiltInInt64Equal:                {functionutils.Equal, schemapb.DataType_Int64},
-	functionutils.BuiltInInt64NotEqual:             {functionutils.NotEqual, schemapb.DataType_Int64},
-	functionutils.BuiltInInt64LessThan:             {functionutils.LessThan, schemapb.DataType_Int64},
-	functionutils.BuiltInInt64LessThanOrEqual:      {functionutils.LessThanOrEqual, schemapb.DataType_Int64},
-	functionutils.BuiltInInt64GreaterThan:          {functionutils.GreaterThan, schemapb.DataType_Int64},
-	functionutils.BuiltInInt64GreaterThanOrEqual:   {functionutils.GreaterThanOrEqual, schemapb.DataType_Int64},
-	functionutils.BuiltInFloat32Equal:              {functionutils.Equal, schemapb.DataType_Float},
-	functionutils.BuiltInFloat32NotEqual:           {functionutils.NotEqual, schemapb.DataType_Float},
-	functionutils.BuiltInFloat32LessThan:           {functionutils.LessThan, schemapb.DataType_Float},
-	functionutils.BuiltInFloat32LessThanOrEqual:    {functionutils.LessThanOrEqual, schemapb.DataType_Float},
-	functionutils.BuiltInFloat32GreaterThan:        {functionutils.GreaterThan, schemapb.DataType_Float},
-	functionutils.BuiltInFloat32GreaterThanOrEqual: {functionutils.GreaterThanOrEqual, schemapb.DataType_Float},
-	functionutils.BuiltInFloat64Equal:              {functionutils.Equal, schemapb.DataType_Double},
-	functionutils.BuiltInFloat64NotEqual:           {functionutils.NotEqual, schemapb.DataType_Double},
-	functionutils.BuiltInFloat64LessThan:           {functionutils.LessThan, schemapb.DataType_Double},
-	functionutils.BuiltInFloat64LessThanOrEqual:    {functionutils.LessThanOrEqual, schemapb.DataType_Double},
-	functionutils.BuiltInFloat64GreaterThan:        {functionutils.GreaterThan, schemapb.DataType_Double},
-	functionutils.BuiltInFloat64GreaterThanOrEqual: {functionutils.GreaterThanOrEqual, schemapb.DataType_Double},
-	functionutils.BuiltInVarCharEqual:              {functionutils.Equal, schemapb.DataType_VarChar},
-	functionutils.BuiltInVarCharNotEqual:           {functionutils.NotEqual, schemapb.DataType_VarChar},
-}
-
 // Chooses inline comparison carriers without changing semantic operand order.
 func (e *CallExpression) exportComparison(operator functionutils.OperatorType) (*planpb.Expr, error) {
 	assertions.True(len(e.arguments) == 2, "expected two comparison operands")
@@ -188,16 +155,11 @@ func (e *CallExpression) exportArithmeticComparison(comparison planpb.OpType, li
 		return nil, err
 	}
 	operator, hasOperator := metadata.Operator().Get()
-	name, _ := metadata.BuiltInName().Get()
 	if !hasOperator {
-		if mapping, present := operatorBuiltIns[name]; present {
-			if len(e.arguments) != 2 || e.arguments[0].Type().Kind() != mapping.kind || e.arguments[1].Type().Kind() != mapping.kind {
-				return nil, unsupportedCall("built-in has no supported operator signature")
-			}
-			operator = mapping.operator
+		name, _ := metadata.BuiltInName().Get()
+		if name != functionutils.BuiltInArrayLength {
+			return nil, unsupportedCall("computed comparison has no supported built-in mapping")
 		}
-	}
-	if operator == 0 && name == functionutils.BuiltInArrayLength {
 		column, err := e.arrayLengthColumn()
 		if err != nil {
 			return nil, err

@@ -120,22 +120,18 @@ func (e *CallExpression) ToExpr() (*planpb.Expr, error) {
 		return nil, err
 	}
 	operator, hasOperator := metadata.Operator().Get()
-	name, _ := metadata.BuiltInName().Get()
-	if !hasOperator {
-		if mapping, present := operatorBuiltIns[name]; present {
-			if len(e.arguments) != 2 || e.arguments[0].Type().Kind() != mapping.kind || e.arguments[1].Type().Kind() != mapping.kind {
-				return nil, unsupportedCall("built-in has no supported operator signature")
-			}
-			operator = mapping.operator
+	if hasOperator {
+		if operator.IsComparisonOperator() {
+			return e.exportComparison(operator)
 		}
-	}
-	if operator.IsComparisonOperator() {
-		return e.exportComparison(operator)
-	}
-	if operator.IsArithmeticOperator() {
 		return e.exportArithmetic(operator)
+	} else {
+		name, hasBuiltIn := metadata.BuiltInName().Get()
+		if !hasBuiltIn {
+			return nil, unsupportedCall("function has neither an operator nor a built-in name")
+		}
+		return e.exportBuiltIn(name)
 	}
-	return e.exportBuiltIn(name)
 }
 
 // Marks a package-owned expression variant.

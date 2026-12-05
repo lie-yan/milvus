@@ -17,8 +17,8 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Combine transparent and opaque regions without losing grouping, effective Types or ownership.
-func TestForwardComposition(t *testing.T) {
+// Round-trip and rebuild transparent predicates beside an opaque scoped region without losing Types or ownership.
+func TestTranslationComposition(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64, Nullable: true})
 	entries := []declarations.FunctionDeclaration{
 		arithmeticDeclaration("add", functionutils.Add, semantics.Int64Type, semantics.Int64Type, semantics.Int64Type),
@@ -37,8 +37,14 @@ func TestForwardComposition(t *testing.T) {
 	arithmetic := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: column, ArithOp: planpb.ArithOpType_Add, RightOperand: value(1), Op: planpb.OpType_GreaterThan, Value: value(18)}}}
 	membership := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: []*planpb.GenericValue{value(21), value(18), value(21)}}}}
 	notNull := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNotNull}}}
-	// Equality is deliberately absent from the catalog, so this whole comparison stays opaque.
-	opaque := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_Equal, Value: value(25)}}}
+	// The complete quantified element scope stays opaque even though its child uses a familiar comparison.
+	opaque := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{
+		StructName: "items", MatchType: planpb.MatchType_MatchExact, Count: 2,
+		Predicate: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
+			ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true},
+			Op:         planpb.OpType_Equal, Value: value(25),
+		}}},
+	}}}
 	source := binary(planpb.BinaryExpr_LogicalAnd, interval,
 		binary(planpb.BinaryExpr_LogicalOr, arithmetic,
 			binary(planpb.BinaryExpr_LogicalAnd, membership, binary(planpb.BinaryExpr_LogicalOr, notNull, opaque))))
@@ -73,6 +79,90 @@ func TestForwardComposition(t *testing.T) {
 	require.Equal(t, expressions.OpaqueKind, preserved.Kind())
 	require.True(t, preserved.Type().Equal(semantics.BoolTypeNullable))
 	opaqueSnapshot := proto.Clone(opaque)
+	// Range expansion and membership sorting normalize the native shape without changing typed structure.
+	exportedRoot, err := result.ToExpr()
+	require.NoError(t, err)
+	require.NotNil(t, exportedRoot.GetBinaryExpr().Left.GetBinaryExpr())
+	exportedForms := exportedRoot.GetBinaryExpr().Right.GetBinaryExpr().Right.GetBinaryExpr()
+	for i, expected := range []int64{18, 21, 21} {
+		require.Equal(t, expected, exportedForms.Left.GetTermExpr().Values[i].GetInt64Val())
+	}
+	require.True(t, proto.Equal(opaqueSnapshot, exportedForms.Right.GetBinaryExpr().Right))
+	reimported, err := translator.FromExpr(exportedRoot, result.Type())
+	require.NoError(t, err)
+	var compareTypes func(expressions.Expression, expressions.Expression)
+	compareTypes = func(left, right expressions.Expression) {
+		require.Equal(t, left.Kind(), right.Kind())
+		require.True(t, left.Type().Equal(right.Type()))
+		require.Equal(t, left.ChildCount(), right.ChildCount())
+		for i := 0; i < left.ChildCount(); i++ {
+			compareTypes(left.ChildAt(i), right.ChildAt(i))
+		}
+	}
+	compareTypes(result, reimported)
+	againRoot, err := reimported.ToExpr()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(exportedRoot, againRoot))
+
+	// Rebuild only the changed arithmetic branch and keep the rest of the typed tree intact.
+	rebuild := func(arithmetic expressions.Expression) expressions.Expression {
+		changedComparison, err := comparison.WithChildren([]expressions.Expression{arithmetic, comparison.ChildAt(1)})
+		require.NoError(t, err)
+		changedDisjunction, err := disjunction.WithChildren([]expressions.Expression{changedComparison, forms})
+		require.NoError(t, err)
+		changedRoot, err := result.WithChildren([]expressions.Expression{expanded, changedDisjunction})
+		require.NoError(t, err)
+		return changedRoot
+	}
+	newOperand, err := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
+	require.NoError(t, err)
+	changedAdd, err := add.WithChildren([]expressions.Expression{add.ChildAt(0), newOperand})
+	require.NoError(t, err)
+	changedRoot := rebuild(changedAdd)
+	changedNative, err := changedRoot.ToExpr()
+	require.NoError(t, err)
+	require.Equal(t, int64(2), changedNative.GetBinaryExpr().Right.GetBinaryExpr().Left.GetBinaryArithOpEvalRangeExpr().RightOperand.GetInt64Val())
+	reimported, err = translator.FromExpr(changedNative, changedRoot.Type())
+	require.NoError(t, err)
+	compareTypes(changedRoot, reimported)
+	require.Equal(t, int64(2), reimported.ChildAt(1).ChildAt(0).ChildAt(0).ChildAt(1).(*expressions.LiteralExpression).Value().Integer())
+	require.Equal(t, int64(1), add.ChildAt(1).(*expressions.LiteralExpression).Value().Integer())
+	require.True(t, proto.Equal(snapshot, source))
+
+	// A rewrite may be semantically valid but have no specialized native arithmetic comparison.
+	unsupportedAdd, err := add.WithChildren([]expressions.Expression{add.ChildAt(0), add.ChildAt(0)})
+	require.NoError(t, err)
+	failedNative, err := rebuild(unsupportedAdd).ToExpr()
+	require.Nil(t, failedNative)
+	var encoding *expressions.ExpressionError
+	require.ErrorAs(t, err, &encoding)
+	require.Equal(t, expressions.UnsupportedExpression, encoding.Category())
+	require.True(t, proto.Equal(snapshot, source))
+	againRoot, err = result.ToExpr()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(exportedRoot, againRoot))
+
+	// A rewrite-created false constant remains executable beside the composed nullable predicate.
+	boolean, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
+	require.NoError(t, err)
+	withConstant, err := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{changedRoot, boolean})
+	require.NoError(t, err)
+	constantNative, err := withConstant.ToExpr()
+	require.NoError(t, err)
+	require.Equal(t, planpb.UnaryExpr_Not, constantNative.GetBinaryExpr().Right.GetUnaryExpr().Op)
+	require.NotNil(t, constantNative.GetBinaryExpr().Right.GetUnaryExpr().Child.GetAlwaysTrueExpr())
+	reimported, err = translator.FromExpr(constantNative, withConstant.Type())
+	require.NoError(t, err)
+	require.True(t, withConstant.Type().Equal(reimported.Type()))
+	againRoot, err = reimported.ToExpr()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(constantNative, againRoot))
+	ownedSnapshot := proto.Clone(changedNative)
+	changedNative.GetBinaryExpr().Right.GetBinaryExpr().Left.GetBinaryArithOpEvalRangeExpr().RightOperand.Reset()
+	changedNative.GetBinaryExpr().Right.GetBinaryExpr().Right.GetBinaryExpr().Right.GetBinaryExpr().Right.GetMatchExpr().Predicate.Reset()
+	changedNative, err = changedRoot.ToExpr()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(ownedSnapshot, changedNative))
 	if assertions.Enabled {
 		require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.Int64Type) })
 	}
