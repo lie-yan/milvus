@@ -40,6 +40,9 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported column metadata")
 		}
 		return t.translateReference(node.ColumnExpr.Info, expectedType)
+	case *planpb.Expr_UnaryRangeExpr:
+		assertions.True(node != nil, "expected a unary range variant")
+		return t.translateUnaryRange(node.UnaryRangeExpr, expectedType)
 	case *planpb.Expr_ValueExpr:
 		assertions.True(node != nil && node.ValueExpr != nil, "expected a literal payload")
 		if node.ValueExpr.TemplateVariableName != "" || len(node.ValueExpr.ProtoReflect().GetUnknown()) != 0 {
