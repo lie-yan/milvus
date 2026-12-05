@@ -63,7 +63,7 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 		return t.translateArithmetic(source, expectedType)
 	case *planpb.Expr_BinaryRangeExpr:
 		assertions.True(node != nil, "expected a binary range variant")
-		return t.preserveBinaryRange(source, expectedType)
+		return t.translateBinaryRange(source, expectedType)
 	case *planpb.Expr_CompareExpr:
 		assertions.True(node != nil, "expected a column comparison variant")
 		return t.translateCompare(node.CompareExpr, expectedType)
