@@ -81,16 +81,13 @@ func TestTranslateUnaryRange(t *testing.T) {
 	}
 }
 
-// Preserve capability errors and assert trusted comparison metadata in debug builds.
+// Preserve missing-overload comparisons while retaining capability errors and trusted metadata assertions.
 func TestUnaryRangeRefusals(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
 	node := &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue()}
 	result, err := translator.translateUnaryRange(node, nil)
-	require.Nil(t, result)
-	var lookup *functioncontext.CatalogError
-	require.ErrorAs(t, err, &lookup)
-	require.Equal(t, functioncontext.UnsupportedLookup, lookup.Category())
-	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	require.NoError(t, err)
+	require.Equal(t, expressions.OpaqueKind, result.Kind())
 	translator.functions = comparisonContext(functionutils.GreaterThan, semantics.Int64Type)
 	unsupported := proto.Clone(node).(*planpb.UnaryRangeExpr)
 	unsupported.Op = planpb.OpType(999)

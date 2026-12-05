@@ -30,7 +30,7 @@ func (t *Translator) translateUnaryRange(source *planpb.UnaryRangeExpr, expected
 	if err != nil {
 		return nil, err
 	}
-	return t.bindComparison(operator, reference, literal, expectedType)
+	return t.bindComparison(operator, reference, literal, expectedType, &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: source}})
 }
 
 // Resolves two columns in native order without casts or implicit widening.
@@ -51,11 +51,11 @@ func (t *Translator) translateCompare(source *planpb.CompareExpr, expectedType *
 	if err != nil {
 		return nil, err
 	}
-	return t.bindComparison(operator, left, right, expectedType)
+	return t.bindComparison(operator, left, right, expectedType, &planpb.Expr{Expr: &planpb.Expr_CompareExpr{CompareExpr: source}})
 }
 
 // Binds admitted scalar domains and constructs a call with the catalog's effective result Type.
-func (t *Translator) bindComparison(operator functionutils.OperatorType, left, right expressions.Expression, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) bindComparison(operator functionutils.OperatorType, left, right expressions.Expression, expectedType *semantics.Type, source *planpb.Expr) (expressions.Expression, error) {
 	if !left.Type().EqualIgnoringOuterNullability(right.Type()) {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: comparison requires matching operand domains")
 	}
@@ -69,6 +69,10 @@ func (t *Translator) bindComparison(operator functionutils.OperatorType, left, r
 	}
 	handle, err := t.functions.ComparisonFunction(operator, left.Type(), right.Type())
 	if err != nil {
+		if missingComparisonOverload(err) {
+			typ := semantics.BoolType.WithNullability(left.Type().Nullable() || right.Type().Nullable())
+			return expressions.NewOpaqueExpression(source, typ, "comparison without overload"), nil
+		}
 		return nil, err
 	}
 	call, err := expressions.NewCallExpression(t.functions, handle, []expressions.Expression{left, right})

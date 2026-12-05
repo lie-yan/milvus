@@ -9,7 +9,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
-	functioncontext "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
@@ -46,14 +45,12 @@ func TestTranslateLogical(t *testing.T) {
 	if assertions.Enabled {
 		require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.BoolType) })
 	}
-	// A failed left subtree propagates its catalog error before visiting an absent right child.
-	translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog(nil), nil)
+	// A failed left subtree propagates its error before visiting an absent right child.
+	comparison.GetUnaryRangeExpr().Op = planpb.OpType(999)
 	source.GetBinaryExpr().Right = nil
 	result, err = translator.FromExpr(source, nil)
 	require.Nil(t, result)
-	var lookup *functioncontext.CatalogError
-	require.ErrorAs(t, err, &lookup)
-	require.Equal(t, functioncontext.UnsupportedLookup, lookup.Category())
+	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 }
 
 // Refuse unsupported operations and preserve constructor errors without returning a typed-nil root.
