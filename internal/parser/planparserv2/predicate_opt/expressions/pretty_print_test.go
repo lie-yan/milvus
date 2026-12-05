@@ -119,3 +119,52 @@ func TestPrettySingleLine(t *testing.T) {
 	writePrettySingleLine(&out, "Struct{\"field\": Int64!}!\n\t\\中\xff")
 	require.Equal(t, `Struct{"field": Int64!}!\n\t\\u4e2d\xff`, out.String())
 }
+
+// Pin child roles, stored order, branch continuations and repeated shared occurrences across all variants.
+func TestPrettyPrintGolden(t *testing.T) {
+	one, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	require.NoError(t, err)
+	two, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
+	require.NoError(t, err)
+	yes, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	reference := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, Nullable: true}, semantics.Int64TypeNullable, "x")
+	ctx := functioncontext.NewFunctionContext(callTestCatalog(), nil)
+	handle, err := ctx.ComparisonFunction(functionutils.Equal, reference.Type(), one.Type())
+	require.NoError(t, err)
+	call, err := NewCallExpression(ctx, handle, []Expression{reference, one})
+	require.NoError(t, err)
+	membership, err := NewSpecialFormExpression(In, []Expression{reference, two, one})
+	require.NoError(t, err)
+	isNull, err := NewSpecialFormExpression(IsNull, []Expression{reference})
+	require.NoError(t, err)
+	opaque := NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}, semantics.BoolType, "native")
+	disjunction, err := NewLogicalExpression(Or, []Expression{call, membership, opaque})
+	require.NoError(t, err)
+	not, err := NewLogicalExpression(Not, []Expression{disjunction})
+	require.NoError(t, err)
+	tail, err := NewLogicalExpression(Not, []Expression{call})
+	require.NoError(t, err)
+	root, err := NewLogicalExpression(And, []Expression{not, isNull, yes, tail})
+	require.NoError(t, err)
+	const want = `LogicalExpression AND : Bool?
+├ operand[0]: LogicalExpression NOT : Bool?
+│ └ operand[0]: LogicalExpression OR : Bool?
+│   ├ operand[0]: CallExpression function="test"."equal" : Bool?
+│   │ ├ arg[0]: ReferenceExpression name="x" field_id=101 nested_path=[] element_level=false : Int64?
+│   │ └ arg[1]: LiteralExpression value=1 : Int64!
+│   ├ operand[1]: SpecialFormExpression IN : Bool?
+│   │ ├ target: ReferenceExpression name="x" field_id=101 nested_path=[] element_level=false : Int64?
+│   │ ├ candidate[0]: LiteralExpression value=2 : Int64!
+│   │ └ candidate[1]: LiteralExpression value=1 : Int64!
+│   └ operand[2]: OpaqueExpression name="native" : Bool!
+├ operand[1]: SpecialFormExpression IS_NULL : Bool!
+│ └ arg[0]: ReferenceExpression name="x" field_id=101 nested_path=[] element_level=false : Int64?
+├ operand[2]: LiteralExpression value=true : Bool!
+└ operand[3]: LogicalExpression NOT : Bool?
+  └ operand[0]: CallExpression function="test"."equal" : Bool?
+    ├ arg[0]: ReferenceExpression name="x" field_id=101 nested_path=[] element_level=false : Int64?
+    └ arg[1]: LiteralExpression value=1 : Int64!`
+	require.Equal(t, want, PrettyPrint(root))
+	require.Equal(t, `LiteralExpression value=1 : Int64!`, PrettyPrint(one))
+}

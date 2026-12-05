@@ -11,6 +11,72 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
+// Returns an ordered Unicode diagnostic tree without a trailing newline, expanding shared subtrees at every occurrence.
+// Requires a valid, immutable, non-nil acyclic graph; the output is neither serialization nor an identity key.
+func PrettyPrint(root Expression) string {
+	assertions.True(root != nil, "expected a constructed Expression")
+	var out strings.Builder
+	writePrettyLabel(&out, root)
+	stack := []prettyPrintFrame{{node: root, children: root.Children()}}
+	for len(stack) > 0 {
+		parent := &stack[len(stack)-1]
+		if parent.next == len(parent.children) {
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		index := parent.next
+		child := parent.children[index]
+		parent.next++
+		out.WriteByte('\n')
+		// Ancestors retain whether their currently expanded child has later siblings.
+		for _, ancestor := range stack[:len(stack)-1] {
+			if ancestor.next < len(ancestor.children) {
+				out.WriteString("│ ")
+			} else {
+				out.WriteString("  ")
+			}
+		}
+		if parent.next < len(parent.children) {
+			out.WriteString("├ ")
+		} else {
+			out.WriteString("└ ")
+		}
+		out.WriteString(prettyChildRole(parent.node, index))
+		out.WriteString(": ")
+		writePrettyLabel(&out, child)
+		stack = append(stack, prettyPrintFrame{node: child, children: child.Children()})
+	}
+	return out.String()
+}
+
+// A frame retains one occurrence's children, read once, and its next child index.
+type prettyPrintFrame struct {
+	node     Expression
+	children []Expression
+	next     int
+}
+
+func prettyChildRole(parent Expression, index int) string {
+	role := "child"
+	switch node := parent.(type) {
+	case *CallExpression:
+		role = "arg"
+	case *LogicalExpression:
+		role = "operand"
+	case *SpecialFormExpression:
+		if node.Form() == In {
+			if index == 0 {
+				return "target"
+			}
+			role = "candidate"
+			index--
+		} else {
+			role = "arg"
+		}
+	}
+	return role + "[" + strconv.Itoa(index) + "]"
+}
+
 // Labels use local getters only; Expression.String may recursively render children.
 func writePrettyLabel(out *strings.Builder, expression Expression) {
 	switch node := expression.(type) {
