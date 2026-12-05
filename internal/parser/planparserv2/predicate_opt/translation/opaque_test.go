@@ -173,3 +173,51 @@ func TestOpaqueJSONPredicates(t *testing.T) {
 		})
 	}
 }
+
+// Preserve spatial payload shapes and calendar arithmetic without interpreting their operands.
+func TestOpaqueSpatialAndTimestampPredicates(t *testing.T) {
+	translator := referenceTranslator(t)
+	geometry := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Geometry}
+	for _, test := range []struct {
+		name   string
+		source *planpb.Expr
+	}{
+		{"is_valid", &planpb.Expr{Expr: &planpb.Expr_GisfunctionFilterExpr{GisfunctionFilterExpr: &planpb.GISFunctionFilterExpr{
+			ColumnInfo: geometry, Op: planpb.GISFunctionFilterExpr_STIsValid,
+		}}}},
+		{"within_distance", &planpb.Expr{Expr: &planpb.Expr_GisfunctionFilterExpr{GisfunctionFilterExpr: &planpb.GISFunctionFilterExpr{
+			ColumnInfo: geometry, Op: planpb.GISFunctionFilterExpr_DWithin, WktString: "POINT (1 2)", Distance: 12.5,
+		}}}},
+		{"calendar_comparison", &planpb.Expr{Expr: &planpb.Expr_TimestamptzArithCompareExpr{TimestamptzArithCompareExpr: &planpb.TimestamptzArithCompareExpr{
+			TimestamptzColumn: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Timestamptz, Nullable: true},
+			ArithOp:           planpb.ArithOpType_Sub, Interval: &planpb.Interval{Years: 1, Months: 2, Days: 3, Hours: 4, Minutes: 5, Seconds: 6},
+			CompareOp: planpb.OpType_GreaterEqual, CompareValue: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 1735689600000000}},
+		}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := proto.Clone(test.source).(*planpb.Expr)
+			original := proto.Clone(source)
+			result, err := translator.FromExpr(source, nil)
+			require.NoError(t, err)
+			require.Equal(t, expressions.OpaqueKind, result.Kind())
+			require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
+			require.Zero(t, result.ChildCount())
+			require.True(t, proto.Equal(original, source))
+			if node := source.GetGisfunctionFilterExpr(); node != nil {
+				node.ColumnInfo.Reset()
+				node.WktString = "changed"
+				node.Distance = 0
+			} else {
+				source.GetTimestamptzArithCompareExpr().Interval.Reset()
+				source.GetTimestamptzArithCompareExpr().CompareValue.Reset()
+			}
+			exported, err := result.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, exported))
+			exported.Reset()
+			exported, err = result.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, exported))
+		})
+	}
+}

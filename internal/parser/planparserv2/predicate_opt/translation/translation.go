@@ -53,6 +53,12 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 		assertions.True(node != nil && node.JsonContainsExpr != nil && node.JsonContainsExpr.ColumnInfo != nil, "expected a containment predicate payload")
 		assertions.True(node.JsonContainsExpr.TemplateVariableName == "", "expected bound containment values")
 		return preserveOpaquePredicate(source, expectedType, "contains"), nil
+	case *planpb.Expr_GisfunctionFilterExpr:
+		assertions.True(node != nil && node.GisfunctionFilterExpr != nil && node.GisfunctionFilterExpr.ColumnInfo != nil, "expected a spatial predicate payload")
+		return preserveOpaquePredicate(source, expectedType, "spatial predicate"), nil
+	case *planpb.Expr_TimestamptzArithCompareExpr:
+		assertions.True(node != nil && node.TimestamptzArithCompareExpr != nil, "expected a timestamp arithmetic predicate payload")
+		return preserveOpaquePredicate(source, expectedType, "timestamp arithmetic comparison"), nil
 	case *planpb.Expr_ColumnExpr:
 		assertions.True(node != nil && node.ColumnExpr != nil, "expected a column payload")
 		if len(node.ColumnExpr.ProtoReflect().GetUnknown()) != 0 {
