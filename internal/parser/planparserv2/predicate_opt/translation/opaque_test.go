@@ -271,3 +271,45 @@ func TestOpaqueMembershipFilters(t *testing.T) {
 		})
 	}
 }
+
+// Keep every quantifier and its element scope intact through Boolean composition and independent exports.
+func TestOpaqueMatchPredicate(t *testing.T) {
+	translator := referenceTranslator(t)
+	for _, mode := range []planpb.MatchType{planpb.MatchType_MatchAll, planpb.MatchType_MatchAny, planpb.MatchType_MatchLeast, planpb.MatchType_MatchMost, planpb.MatchType_MatchExact} {
+		t.Run(mode.String(), func(t *testing.T) {
+			count := int64(0)
+			if mode == planpb.MatchType_MatchLeast || mode == planpb.MatchType_MatchMost || mode == planpb.MatchType_MatchExact {
+				count = 2
+			}
+			source := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{
+				StructName: "items", MatchType: mode, Count: count,
+				Predicate: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
+					ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true},
+					Op:         planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 10).ToGenericValue(),
+				}}},
+			}}}
+			original := proto.Clone(source)
+			for _, expected := range []*semantics.Type{nil, semantics.BoolType, semantics.BoolTypeNullable} {
+				result, err := translator.FromExpr(source, expected)
+				require.NoError(t, err)
+				require.Equal(t, expressions.OpaqueKind, result.Kind())
+				require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
+				require.Empty(t, result.Children())
+			}
+			parent := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: source}}}
+			result, err := translator.FromExpr(parent, nil)
+			require.NoError(t, err)
+			require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
+			source.GetMatchExpr().Predicate.GetUnaryRangeExpr().ColumnInfo.Reset()
+			source.GetMatchExpr().Count = 99
+			source.GetMatchExpr().StructName = "changed"
+			exported, err := result.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, exported.GetUnaryExpr().Child))
+			exported.GetUnaryExpr().Child.GetMatchExpr().Predicate.Reset()
+			exported, err = result.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, exported.GetUnaryExpr().Child))
+		})
+	}
+}

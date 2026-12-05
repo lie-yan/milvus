@@ -122,3 +122,58 @@ func TestForwardScalarComposition(t *testing.T) {
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 }
+
+// Compose transparent comparison calls with opaque predicates and named calls without changing their order or ownership.
+func TestOpaqueMigrationComposition(t *testing.T) {
+	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
+	named := arithmeticDeclaration("named", functionutils.Equal, semantics.Int64Type, semantics.Int64Type, semantics.BoolType)
+	named.Name = functionutils.NewFunctionName(NativeFunctionNamespace, "named")
+	translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{
+		arithmeticDeclaration("gt", functionutils.GreaterThan, semantics.Int64Type, semantics.Int64Type, semantics.BoolType), named,
+	}), nil)
+	for _, name := range []string{"named", "unregistered"} {
+		t.Run(name, func(t *testing.T) {
+			comparison := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
+				ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64},
+				Op:         planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue(),
+			}}}
+			exists := &planpb.Expr{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: &planpb.ColumnInfo{
+				FieldId: 101, DataType: schemapb.DataType_JSON, NestedPath: []string{"key"},
+			}}}}
+			call := nativeCall(name, arithmeticLiteral(semantics.NewInteger(semantics.Int64Type, 1)), arithmeticLiteral(semantics.NewInteger(semantics.Int64Type, 2)))
+			disjunction := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalOr, Left: exists, Right: call}}}
+			source := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: comparison, Right: disjunction}}}
+			snapshot := proto.Clone(source)
+			result, err := translator.FromExpr(source, semantics.BoolType)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(snapshot, source))
+			require.Equal(t, expressions.And, result.(*expressions.LogicalExpression).Operator())
+			require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
+			require.Equal(t, expressions.CallKind, result.ChildAt(0).Kind())
+			require.True(t, result.ChildAt(0).Type().Equal(semantics.BoolType))
+			preserved := result.ChildAt(1).(*expressions.LogicalExpression)
+			require.Equal(t, expressions.Or, preserved.Operator())
+			require.True(t, preserved.Type().Equal(semantics.BoolTypeNullable))
+			for _, child := range preserved.Children() {
+				require.Equal(t, expressions.OpaqueKind, child.Kind())
+				require.Zero(t, child.ChildCount())
+			}
+			require.True(t, preserved.ChildAt(0).Type().Equal(semantics.BoolTypeNullable))
+			require.Equal(t, name == "unregistered", preserved.ChildAt(1).Type().Nullable())
+			originalRegion := proto.Clone(disjunction)
+			exists.GetExistsExpr().Info.NestedPath[0] = "changed"
+			call.GetCallExpr().FunctionParameters[0].Reset()
+			exported, err := preserved.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(originalRegion, exported))
+			exported.GetBinaryExpr().Right.GetCallExpr().FunctionParameters[1].Reset()
+			exported, err = preserved.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(originalRegion, exported))
+			// The transparent comparison still lacks native lowering, so the full tree must refuse export.
+			exported, err = result.ToExpr()
+			require.Nil(t, exported)
+			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+		})
+	}
+}
