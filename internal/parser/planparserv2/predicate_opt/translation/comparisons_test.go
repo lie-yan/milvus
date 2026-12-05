@@ -1,6 +1,7 @@
 package translation
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -114,4 +115,52 @@ func TestUnaryRangeRefusals(t *testing.T) {
 	result, err = translator.translateUnaryRange(node, nil)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+}
+
+// Preserve column order and derive result nullability from either operand without evaluation.
+func TestTranslateCompare(t *testing.T) {
+	for _, nullable := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+		left := &schemapb.FieldSchema{FieldID: 100, Name: "left", DataType: schemapb.DataType_Int64, Nullable: nullable[0]}
+		right := &schemapb.FieldSchema{FieldID: 101, Name: "right", DataType: schemapb.DataType_Int64, Nullable: nullable[1]}
+		translator := referenceTranslator(t, left, right)
+		translator.functions = comparisonContext(functionutils.LessThan, semantics.Int64Type)
+		node := &planpb.CompareExpr{
+			LeftColumnInfo:  &planpb.ColumnInfo{FieldId: 100, DataType: left.DataType, Nullable: left.Nullable},
+			RightColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: right.DataType, Nullable: right.Nullable},
+			Op:              planpb.OpType_LessThan,
+		}
+		expected := semantics.BoolType.WithNullability(nullable[0] || nullable[1])
+		result, err := translator.FromExpr(&planpb.Expr{Expr: &planpb.Expr_CompareExpr{CompareExpr: node}}, expected)
+		require.NoError(t, err)
+		call := result.(*expressions.CallExpression)
+		require.True(t, call.Type().Equal(expected))
+		require.Equal(t, int64(100), call.ChildAt(0).(*expressions.ReferenceExpression).FieldID())
+		require.Equal(t, int64(101), call.ChildAt(1).(*expressions.ReferenceExpression).FieldID())
+		require.Equal(t, nullable[0], call.ChildAt(0).Type().Nullable())
+		require.Equal(t, nullable[1], call.ChildAt(1).Type().Nullable())
+		handle, err := translator.functions.ComparisonFunction(functionutils.LessThan, call.ChildAt(0).Type(), call.ChildAt(1).Type())
+		require.NoError(t, err)
+		require.True(t, handle.Equal(call.Handle()))
+	}
+}
+
+// Refuse incompatible domains, including varchar bounds, before lookup can choose an overload.
+func TestCompareDomains(t *testing.T) {
+	for _, fields := range [][2]*schemapb.FieldSchema{
+		{{FieldID: 100, Name: "left", DataType: schemapb.DataType_Int32}, {FieldID: 101, Name: "right", DataType: schemapb.DataType_Int64}},
+		{{FieldID: 100, Name: "left", DataType: schemapb.DataType_VarChar, TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "8"}}},
+			{FieldID: 101, Name: "right", DataType: schemapb.DataType_VarChar, TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "16"}}}},
+	} {
+		translator := referenceTranslator(t, fields[:]...)
+		node := &planpb.CompareExpr{
+			LeftColumnInfo:  &planpb.ColumnInfo{FieldId: 100, DataType: fields[0].DataType},
+			RightColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: fields[1].DataType},
+			Op:              planpb.OpType_Equal,
+		}
+		result, err := translator.FromExpr(&planpb.Expr{Expr: &planpb.Expr_CompareExpr{CompareExpr: node}}, nil)
+		require.Nil(t, result)
+		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+		var lookup *functioncontext.CatalogError
+		require.False(t, errors.As(err, &lookup))
+	}
 }

@@ -26,22 +26,52 @@ func (t *Translator) translateUnaryRange(source *planpb.UnaryRangeExpr, expected
 	if err != nil {
 		return nil, err
 	}
-	if (reference.Type().Kind() == schemapb.DataType_Bool || reference.Type().Kind() == schemapb.DataType_VarChar) &&
-		operator != functionutils.Equal && operator != functionutils.NotEqual {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: ordered Bool/VarChar comparison is unsupported")
-	}
-	if assertions.Enabled {
-		assertions.True(expectedType == nil || expectedType.Equal(semantics.BoolType.WithNullability(reference.Type().Nullable())), "expected comparison result Type consistent with operands")
-	}
 	literal, err := translateInlineLiteral(source.Value, reference.Type())
 	if err != nil {
 		return nil, err
 	}
-	handle, err := t.functions.ComparisonFunction(operator, reference.Type(), literal.Type())
+	return t.bindComparison(operator, reference, literal, expectedType)
+}
+
+// Resolves two columns in native order without casts or implicit widening.
+func (t *Translator) translateCompare(source *planpb.CompareExpr, expectedType *semantics.Type) (expressions.Expression, error) {
+	assertions.True(source != nil, "expected a column comparison payload")
+	if assertions.Enabled {
+		assertions.True(len(source.ProtoReflect().GetUnknown()) == 0, "expected known comparison metadata")
+	}
+	operator, err := comparisonOperator(source.Op)
 	if err != nil {
 		return nil, err
 	}
-	call, err := expressions.NewCallExpression(t.functions, handle, []expressions.Expression{reference, literal})
+	left, err := t.translateReference(source.LeftColumnInfo, nil)
+	if err != nil {
+		return nil, err
+	}
+	right, err := t.translateReference(source.RightColumnInfo, nil)
+	if err != nil {
+		return nil, err
+	}
+	return t.bindComparison(operator, left, right, expectedType)
+}
+
+// Binds admitted scalar domains and constructs a call with the catalog's effective result Type.
+func (t *Translator) bindComparison(operator functionutils.OperatorType, left, right expressions.Expression, expectedType *semantics.Type) (expressions.Expression, error) {
+	if !left.Type().EqualIgnoringOuterNullability(right.Type()) {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: comparison requires matching operand domains")
+	}
+	if (left.Type().Kind() == schemapb.DataType_Bool || left.Type().Kind() == schemapb.DataType_VarChar) &&
+		operator != functionutils.Equal && operator != functionutils.NotEqual {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: ordered Bool/VarChar comparison is unsupported")
+	}
+	if assertions.Enabled {
+		nullable := left.Type().Nullable() || right.Type().Nullable()
+		assertions.True(expectedType == nil || expectedType.Equal(semantics.BoolType.WithNullability(nullable)), "expected comparison result Type consistent with operands")
+	}
+	handle, err := t.functions.ComparisonFunction(operator, left.Type(), right.Type())
+	if err != nil {
+		return nil, err
+	}
+	call, err := expressions.NewCallExpression(t.functions, handle, []expressions.Expression{left, right})
 	if err != nil {
 		return nil, err
 	}
