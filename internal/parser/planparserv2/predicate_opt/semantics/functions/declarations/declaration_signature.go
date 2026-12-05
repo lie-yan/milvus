@@ -16,26 +16,13 @@ func NewDeclarationSignature(arguments []*TypeSignature, result *TypeSignature) 
 	if assertions.Enabled {
 		parameters := make(map[string]bool)
 		for _, argument := range arguments {
-			visitVariables(argument, func(name string) { parameters[name] = true })
+			argument.visitVariables(func(name string) { parameters[name] = true })
 		}
-		visitVariables(result, func(name string) {
+		result.visitVariables(func(name string) {
 			assertions.True(parameters[name], "result variable must occur in declaration arguments")
 		})
 	}
 	return &DeclarationSignature{arguments: append([]*TypeSignature(nil), arguments...), result: result}
-}
-
-// Visits variables through nested and named signatures, trusting constructed parameter invariants.
-func visitVariables(signature *TypeSignature, visit func(string)) {
-	assertions.True(signature != nil && signature.kind != 0, "expected a constructed TypeSignature")
-	for _, parameter := range signature.parameters {
-		switch parameter.kind {
-		case VariableParameterKind:
-			visit(parameter.variable)
-		case TypeParameterKind, NamedTypeParameterKind:
-			visitVariables(parameter.typ, visit)
-		}
-	}
 }
 
 // Returns an independent slice sharing immutable signatures.

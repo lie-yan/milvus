@@ -31,19 +31,12 @@ type TypeSignature struct {
 
 // Shares a valid immutable Type without changing its constraints.
 func NewConcreteTypeSignature(typ *semantics.Type) *TypeSignature {
-	assertions.True(typ != nil, "expected a concrete Type")
 	return &TypeSignature{kind: ConcreteSignatureKind, typ: typ}
 }
 
 // Stores declaration syntax without type-specific validation or normalization.
 // The base and parameters must be constructed; resolution determines whether their combination is supported.
 func NewParameterizedTypeSignature(base *semantics.Type, parameters []TypeSignatureParameter, nullable bool) *TypeSignature {
-	assertions.True(base != nil, "expected a base Type")
-	if assertions.Enabled {
-		for _, parameter := range parameters {
-			assertions.True(parameter.kind != 0, "expected a constructed TypeSignatureParameter")
-		}
-	}
 	return &TypeSignature{
 		kind: ParameterizedSignatureKind, base: base,
 		parameters: append([]TypeSignatureParameter(nil), parameters...), nullable: nullable,
@@ -52,25 +45,24 @@ func NewParameterizedTypeSignature(base *semantics.Type, parameters []TypeSignat
 
 // Returns the active signature representation.
 func (s *TypeSignature) Kind() SignatureKind {
-	assertions.True(s != nil && s.kind != 0, "expected a constructed TypeSignature")
 	return s.kind
 }
 
 // Returns the shared fixed domain; requires a concrete signature.
 func (s *TypeSignature) Type() *semantics.Type {
-	assertions.True(s != nil && s.kind == ConcreteSignatureKind, "expected a concrete type signature")
+	assertions.True(s.kind == ConcreteSignatureKind, "expected a concrete type signature")
 	return s.typ
 }
 
 // Returns the shared base Type; requires a parameterized signature.
 func (s *TypeSignature) Base() *semantics.Type {
-	assertions.True(s != nil && s.kind == ParameterizedSignatureKind, "expected a parameterized type signature")
+	assertions.True(s.kind == ParameterizedSignatureKind, "expected a parameterized type signature")
 	return s.base
 }
 
 // Returns an independent parameter slice; requires a parameterized signature.
 func (s *TypeSignature) Parameters() []TypeSignatureParameter {
-	assertions.True(s != nil && s.kind == ParameterizedSignatureKind, "expected a parameterized type signature")
+	assertions.True(s.kind == ParameterizedSignatureKind, "expected a parameterized type signature")
 	return append([]TypeSignatureParameter(nil), s.parameters...)
 }
 
@@ -80,4 +72,16 @@ func (s *TypeSignature) Nullability() bool {
 		return s.typ.Nullable()
 	}
 	return s.nullable
+}
+
+// Visits variables through nested and named signatures, trusting constructed parameter invariants.
+func (signature *TypeSignature) visitVariables(visit func(string)) {
+	for _, parameter := range signature.parameters {
+		switch parameter.kind {
+		case VariableParameterKind:
+			visit(parameter.variable)
+		case TypeParameterKind, NamedTypeParameterKind:
+			parameter.typ.visitVariables(visit)
+		}
+	}
 }

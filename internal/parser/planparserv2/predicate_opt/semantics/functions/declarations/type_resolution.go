@@ -2,7 +2,6 @@ package declarations
 
 import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
@@ -41,8 +40,6 @@ func supportedParameters(signature *TypeSignature) bool {
 // Substitutes variables and reconstructs a Type using declaration-owned nullability.
 // Unsupported grammars and missing substitutions return errors without publishing partial results.
 func (b *SignatureBindings) Resolve(signature *TypeSignature) (*semantics.Type, error) {
-	assertions.True(b != nil && b.literals != nil, "expected constructed SignatureBindings")
-	assertions.True(signature != nil && signature.kind != 0, "expected a constructed TypeSignature")
 	if signature.kind == ConcreteSignatureKind {
 		return signature.typ, nil
 	}

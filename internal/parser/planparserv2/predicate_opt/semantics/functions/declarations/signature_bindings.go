@@ -2,7 +2,6 @@ package declarations
 
 import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
@@ -37,8 +36,6 @@ func BindTypeSignatures(signatures []*TypeSignature, actual []*semantics.Type) (
 // Records literal substitutions while matching a signature; failure may leave partial bindings.
 // Nested domains require exact nullability.
 func (b *SignatureBindings) bindSignature(signature *TypeSignature, actual *semantics.Type, outer bool) bool {
-	assertions.True(signature != nil && signature.kind != 0, "expected a constructed TypeSignature")
-	assertions.True(actual != nil, "expected an actual Type")
 	if !outer && signature.Nullability() != actual.Nullable() {
 		return false
 	}

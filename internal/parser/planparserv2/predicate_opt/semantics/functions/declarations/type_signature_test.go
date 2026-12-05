@@ -64,18 +64,13 @@ func TestNestedTypeParameters(t *testing.T) {
 	require.Equal(t, "n", field.Type().Parameters()[0].Type().Parameters()[0].Variable())
 }
 
-// Verify debug assertions enforce object validity and active-alternative access, not type grammar.
+// Verify debug assertions enforce names and active-alternative access, not type grammar.
 func TestTypeSignatureAssertions(t *testing.T) {
 	if !assertions.Enabled {
 		t.Skip("requires debug assertions")
 	}
 	for _, invalid := range []func(){
 		func() { VariableParameter("") },
-		func() { NewConcreteTypeSignature(nil) },
-		func() { NewParameterizedTypeSignature(nil, nil, false) },
-		func() { NewParameterizedTypeSignature(semantics.BoolType, []TypeSignatureParameter{{}}, false) },
-		func() { TypeParameter(nil) },
-		func() { TypeParameter(&TypeSignature{}) },
 		func() { NamedTypeParameter("", NewConcreteTypeSignature(semantics.BoolType)) },
 	} {
 		require.Panics(t, invalid)

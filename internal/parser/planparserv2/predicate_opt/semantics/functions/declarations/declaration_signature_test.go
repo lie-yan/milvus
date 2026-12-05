@@ -72,7 +72,7 @@ func TestDeclarationSignatureNestedEquality(t *testing.T) {
 	require.False(t, NewDeclarationSignature(nil, NewConcreteTypeSignature(semantics.Int8Type)).EqualsTo(NewDeclarationSignature(nil, NewConcreteTypeSignature(semantics.Int64Type))))
 }
 
-// Verify construction catches missing inputs and result-only variables even inside named nested types.
+// Verify construction catches result-only variables even inside named nested types.
 func TestDeclarationSignatureAssertions(t *testing.T) {
 	if !assertions.Enabled {
 		t.Skip("requires debug assertions")
@@ -80,9 +80,6 @@ func TestDeclarationSignatureAssertions(t *testing.T) {
 	fixed := NewConcreteTypeSignature(semantics.BoolType)
 	result := NewParameterizedTypeSignature(semantics.NewStructType(nil, false), []TypeSignatureParameter{NamedTypeParameter("value", textSignature("missing"))}, false)
 	for _, invalid := range []func(){
-		func() { NewDeclarationSignature(nil, nil) },
-		func() { NewDeclarationSignature([]*TypeSignature{nil}, fixed) },
-		func() { NewDeclarationSignature(nil, &TypeSignature{}) },
 		func() { NewDeclarationSignature([]*TypeSignature{fixed}, result) },
 	} {
 		require.Panics(t, invalid)
