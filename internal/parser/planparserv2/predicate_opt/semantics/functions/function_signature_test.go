@@ -84,7 +84,7 @@ func TestBindDeclarationSignature(t *testing.T) {
 	require.Same(t, fixed.ResultType(), signature.ResultType())
 }
 
-// Verify failed argument lookup and post-match result resolution retain different categories even with the same Milvus code.
+// Verify failed argument lookup reports an unsupported declaration binding.
 func TestDeclarationBindingErrors(t *testing.T) {
 	fixed := declarations.NewConcreteTypeSignature(semantics.BoolType)
 	declaration := declarations.NewDeclarationSignature([]*declarations.TypeSignature{fixed}, fixed)
@@ -94,12 +94,5 @@ func TestDeclarationBindingErrors(t *testing.T) {
 	require.ErrorAs(t, err, &bindingError)
 	require.True(t, bindingError.Unsupported())
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-	unsupportedResult := declarations.NewParameterizedTypeSignature(semantics.BoolType, []declarations.TypeSignatureParameter{declarations.LiteralParameter(1)}, false)
-	declaration = declarations.NewDeclarationSignature([]*declarations.TypeSignature{fixed}, unsupportedResult)
-	signature, err = BindDeclarationSignature(declaration, []*semantics.Type{semantics.BoolType})
-	require.Nil(t, signature)
-	require.ErrorAs(t, err, &bindingError)
-	require.False(t, bindingError.Unsupported())
-	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-	require.ErrorContains(t, err, "declaration result")
+
 }

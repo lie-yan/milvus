@@ -3,6 +3,7 @@ package declarations
 import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Holds immutable literal substitutions for one successful argument match.
@@ -42,7 +43,7 @@ func (b *SignatureBindings) bindSignature(signature *TypeSignature, actual *sema
 	if signature.kind == ConcreteSignatureKind {
 		return signature.typ.EqualIgnoringOuterNullability(actual)
 	}
-	if !supportedParameters(signature) || signature.base.Kind() != actual.Kind() {
+	if signature.base.Kind() != actual.Kind() {
 		return false
 	}
 	switch actual.Kind() {
@@ -77,4 +78,46 @@ func (b *SignatureBindings) bindSignature(signature *TypeSignature, actual *sema
 		}
 	}
 	return true
+}
+
+// Substitutes variables and reconstructs a Type using declaration-owned nullability.
+// Missing substitutions return errors without publishing partial results.
+func (b *SignatureBindings) Resolve(signature *TypeSignature) (*semantics.Type, error) {
+	if signature.kind == ConcreteSignatureKind {
+		return signature.typ, nil
+	}
+	switch signature.base.Kind() {
+	case schemapb.DataType_VarChar:
+		parameter := signature.parameters[0]
+		value := literalBinding{number: parameter.number, unbounded: parameter.kind == UnboundedParameterKind}
+		if parameter.kind == VariableParameterKind {
+			var exists bool
+			value, exists = b.literals[parameter.variable]
+			if !exists {
+				return nil, merr.WrapErrServiceInternalMsg("predicate_opt: unbound literal parameter %q", parameter.variable)
+			}
+		}
+		if value.unbounded {
+			return semantics.NewVarCharType(nil, signature.nullable), nil
+		}
+		return semantics.NewVarCharType(&value.number, signature.nullable), nil
+	case schemapb.DataType_Array:
+		element, err := b.Resolve(signature.parameters[0].typ)
+		if err != nil {
+			return nil, merr.Wrap(err, "predicate_opt: array element")
+		}
+		return semantics.NewArrayType(element, signature.nullable), nil
+	case schemapb.DataType_Struct:
+		fields := make([]semantics.StructField, len(signature.parameters))
+		for i, parameter := range signature.parameters {
+			typ, err := b.Resolve(parameter.typ)
+			if err != nil {
+				return nil, merr.Wrapf(err, "predicate_opt: struct field %q", parameter.name)
+			}
+			fields[i] = semantics.StructField{Name: parameter.name, Type: typ}
+		}
+		return semantics.NewStructType(fields, signature.nullable), nil
+	default:
+		return signature.base.WithNullability(signature.nullable), nil
+	}
 }

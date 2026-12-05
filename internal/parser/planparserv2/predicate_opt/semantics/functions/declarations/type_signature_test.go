@@ -9,7 +9,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
-// Verify syntax construction owns slices, shares the base and defers type-specific validation.
+// Verify syntax construction owns slices and shares the base.
 func TestParameterizedTypeSignature(t *testing.T) {
 	base := semantics.NewVarCharType(nil, false)
 	parameters := []TypeSignatureParameter{VariableParameter("n")}
@@ -22,12 +22,10 @@ func TestParameterizedTypeSignature(t *testing.T) {
 	require.Equal(t, "n", view[0].Variable())
 	view[0] = UnboundedParameter()
 	require.Equal(t, "n", signature.Parameters()[0].Variable())
-	// Multiple parameters and non-VarChar bases remain syntax until resolution.
-	generic := NewParameterizedTypeSignature(semantics.Int64Type, []TypeSignatureParameter{LiteralParameter(2), VariableParameter("p")}, false)
-	require.Len(t, generic.Parameters(), 2)
-	require.Same(t, semantics.Int64Type, generic.Base())
-	require.False(t, generic.Nullability())
-	require.Empty(t, NewParameterizedTypeSignature(base, nil, false).Parameters())
+	scalar := NewParameterizedTypeSignature(semantics.Int64Type, nil, false)
+	require.Empty(t, scalar.Parameters())
+	require.Same(t, semantics.Int64Type, scalar.Base())
+	require.False(t, scalar.Nullability())
 }
 
 // Verify finite and unbounded arguments retain their representation without eager normalization.
@@ -64,7 +62,7 @@ func TestNestedTypeParameters(t *testing.T) {
 	require.Equal(t, "n", field.Type().Parameters()[0].Type().Parameters()[0].Variable())
 }
 
-// Verify debug assertions enforce names and active-alternative access, not type grammar.
+// Verify debug assertions enforce names and active-alternative access.
 func TestTypeSignatureAssertions(t *testing.T) {
 	if !assertions.Enabled {
 		t.Skip("requires debug assertions")
@@ -83,5 +81,34 @@ func TestTypeSignatureAssertions(t *testing.T) {
 		func() { LiteralParameter(0).Type() }, func() { TypeParameter(concrete).Name() },
 	} {
 		require.Panics(t, invalid)
+	}
+}
+
+// Verify unsupported parameter grammars fail at construction in debug builds.
+func TestTypeSignatureParameterAssertions(t *testing.T) {
+	if !assertions.Enabled {
+		t.Skip("requires debug assertions")
+	}
+	text := semantics.NewVarCharType(nil, false)
+	fixed := NewConcreteTypeSignature(semantics.BoolType)
+	invalid := []func(){
+		func() { NewParameterizedTypeSignature(text, nil, false) },
+		func() { NewParameterizedTypeSignature(text, []TypeSignatureParameter{TypeParameter(fixed)}, false) },
+		func() {
+			NewParameterizedTypeSignature(semantics.BoolType, []TypeSignatureParameter{LiteralParameter(1)}, false)
+		},
+		func() { NewParameterizedTypeSignature(semantics.NewArrayType(text, false), nil, false) },
+		func() {
+			NewParameterizedTypeSignature(semantics.NewArrayType(text, false), []TypeSignatureParameter{NamedTypeParameter("x", fixed)}, false)
+		},
+		func() {
+			NewParameterizedTypeSignature(semantics.NewStructType(nil, false), []TypeSignatureParameter{TypeParameter(fixed)}, false)
+		},
+		func() {
+			NewParameterizedTypeSignature(semantics.NewStructType(nil, false), []TypeSignatureParameter{NamedTypeParameter("x", fixed), NamedTypeParameter("x", fixed)}, false)
+		},
+	}
+	for _, construct := range invalid {
+		require.Panics(t, construct)
 	}
 }

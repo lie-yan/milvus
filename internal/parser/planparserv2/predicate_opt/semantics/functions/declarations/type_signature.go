@@ -2,6 +2,7 @@
 package declarations
 
 import (
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
@@ -34,9 +35,32 @@ func NewConcreteTypeSignature(typ *semantics.Type) *TypeSignature {
 	return &TypeSignature{kind: ConcreteSignatureKind, typ: typ}
 }
 
-// Stores declaration syntax without type-specific validation or normalization.
-// The base and parameters must be constructed; resolution determines whether their combination is supported.
+// Stores declaration syntax, asserting that parameters match the base type grammar.
+// The base and parameters must be constructed.
 func NewParameterizedTypeSignature(base *semantics.Type, parameters []TypeSignatureParameter, nullable bool) *TypeSignature {
+	if assertions.Enabled {
+		switch base.Kind() {
+		case schemapb.DataType_VarChar:
+			assertions.True(len(parameters) == 1, "expected one VarChar parameter")
+			kind := parameters[0].kind
+			assertions.True(kind == LiteralParameterKind || kind == VariableParameterKind || kind == UnboundedParameterKind, "expected a literal, variable or unbounded VarChar parameter")
+		case schemapb.DataType_Array:
+			assertions.True(len(parameters) == 1 && parameters[0].kind == TypeParameterKind, "expected one array type parameter")
+		case schemapb.DataType_Struct:
+			names := make(map[string]bool)
+			for _, parameter := range parameters {
+				assertions.True(parameter.kind == NamedTypeParameterKind, "expected a named struct type parameter")
+				assertions.True(!names[parameter.name], "expected unique struct field names")
+				names[parameter.name] = true
+			}
+		case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16,
+			schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float,
+			schemapb.DataType_Double, schemapb.DataType_JSON, schemapb.DataType_Timestamptz:
+			assertions.True(len(parameters) == 0, "expected no scalar type parameters")
+		default:
+			assertions.True(false, "unsupported type signature base")
+		}
+	}
 	return &TypeSignature{
 		kind: ParameterizedSignatureKind, base: base,
 		parameters: append([]TypeSignatureParameter(nil), parameters...), nullable: nullable,
