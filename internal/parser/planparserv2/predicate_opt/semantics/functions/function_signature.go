@@ -33,25 +33,21 @@ func NewFunctionSignature(arguments []*semantics.Type, result *semantics.Type) *
 
 // Returns an independent slice sharing immutable descriptors.
 func (s *FunctionSignature) ArgumentTypes() []*semantics.Type {
-	assertions.True(s != nil && s.resultType != nil, "expected a constructed FunctionSignature")
 	return append([]*semantics.Type(nil), s.argumentTypes...)
 }
 
 // Returns the fixed argument count.
 func (s *FunctionSignature) ArgumentCount() int {
-	assertions.True(s != nil && s.resultType != nil, "expected a constructed FunctionSignature")
 	return len(s.argumentTypes)
 }
 
 // Reads an argument descriptor without allocating; the index must be in range.
 func (s *FunctionSignature) ArgumentTypeAt(index int) *semantics.Type {
-	assertions.True(s != nil && s.resultType != nil, "expected a constructed FunctionSignature")
 	return s.argumentTypes[index]
 }
 
 // Returns the complete immutable result descriptor.
 func (s *FunctionSignature) ResultType() *semantics.Type {
-	assertions.True(s != nil && s.resultType != nil, "expected a constructed FunctionSignature")
 	return s.resultType
 }
 

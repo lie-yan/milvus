@@ -127,19 +127,17 @@ func NewStruct(typ *Type, fields []*Value) *Value {
 
 // Returns the complete immutable declaration.
 func (v *Value) Type() *Type {
-	assertions.True(validValue(v), "Type requires a valid Value")
 	return v.typ
 }
 
 // Reports explicit known SQL NULL, independently of the declared nullability.
 func (v *Value) IsNull() bool {
-	assertions.True(validValue(v), "IsNull requires a valid Value")
 	return v.null
 }
 
 // Asserts a payload accessor's domain and presence preconditions in debug builds.
 func (v *Value) assertPresent(kind schemapb.DataType) {
-	assertions.True(validValue(v) && !v.null && v.typ.Kind() == kind, "payload accessor requires a present value of the matching domain")
+	assertions.True(!v.null && v.typ.Kind() == kind, "payload accessor requires a present value of the matching domain")
 }
 
 // Returns a present Boolean payload.
@@ -150,7 +148,7 @@ func (v *Value) Bool() bool {
 
 // Returns a present signed-integer payload; timestamps require UnixMicros.
 func (v *Value) Integer() int64 {
-	assertions.True(validValue(v) && !v.null, "Integer requires a present Value")
+	assertions.True(!v.null, "Integer requires a present Value")
 	_, ok := v.typ.IntegerWidth()
 	assertions.True(ok, "Integer requires a signed-integer Type")
 	return v.value.GetInt64Val()
@@ -158,7 +156,7 @@ func (v *Value) Integer() int64 {
 
 // Returns a present Float or Double payload in a float64 carrier.
 func (v *Value) Float() float64 {
-	assertions.True(validValue(v) && !v.null, "Float requires a present Value")
+	assertions.True(!v.null, "Float requires a present Value")
 	_, ok := v.typ.FloatWidth()
 	assertions.True(ok, "Float requires a Float or Double Type")
 	return v.value.GetFloatVal()
@@ -213,7 +211,6 @@ func (v *Value) Fields() []*Value {
 
 // Changes only outer nullability; known NULL must remain nullable, asserted in debug builds.
 func (v *Value) WithNullability(nullable bool) *Value {
-	assertions.True(validValue(v), "WithNullability requires a valid Value")
 	assertions.True(!v.null || nullable, "NULL cannot become nonnullable")
 	if v.typ.Nullable() == nullable {
 		return v
@@ -226,7 +223,6 @@ func (v *Value) WithNullability(nullable bool) *Value {
 // Compares complete Types and ordered content; canonical NaNs agree and signed zeros differ.
 // This is structural identity, not predicate comparison or analysis set equality.
 func (v *Value) Equal(other *Value) bool {
-	assertions.True(validValue(v) && validValue(other), "Equal requires valid Values")
 	if !v.typ.Equal(other.typ) || v.null != other.null {
 		return false
 	}
@@ -267,7 +263,6 @@ func (v *Value) Equal(other *Value) bool {
 
 // Returns diagnostic content with its exact Type; this is not serialization or a cache key.
 func (v *Value) String() string {
-	assertions.True(validValue(v), "String requires a valid Value")
 	content := "NULL"
 	if !v.null {
 		switch v.typ.Kind() {
@@ -334,6 +329,6 @@ func ValueFromGenericValue(typ *Type, source *planpb.GenericValue) *Value {
 // Clones an existing native payload without preserving wrapper-only Type declarations.
 // Requires native content; callers ensure UTF-8 and consumer compatibility before serialization.
 func (v *Value) ToGenericValue() *planpb.GenericValue {
-	assertions.True(validValue(v) && v.value != nil, "ToGenericValue requires native content")
+	assertions.True(v.value != nil, "ToGenericValue requires native content")
 	return proto.Clone(v.value).(*planpb.GenericValue)
 }

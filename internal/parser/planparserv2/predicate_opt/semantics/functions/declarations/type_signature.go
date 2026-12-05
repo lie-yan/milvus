@@ -32,12 +32,14 @@ type TypeSignature struct {
 
 // Shares a valid immutable Type without changing its constraints.
 func NewConcreteTypeSignature(typ *semantics.Type) *TypeSignature {
+	assertions.True(typ != nil, "expected a concrete Type")
 	return &TypeSignature{kind: ConcreteSignatureKind, typ: typ}
 }
 
 // Stores declaration syntax, asserting that parameters match the base type grammar.
 // The base and parameters must be constructed.
 func NewParameterizedTypeSignature(base *semantics.Type, parameters []TypeSignatureParameter, nullable bool) *TypeSignature {
+	assertions.True(base != nil, "expected a base Type")
 	if assertions.Enabled {
 		switch base.Kind() {
 		case schemapb.DataType_VarChar:

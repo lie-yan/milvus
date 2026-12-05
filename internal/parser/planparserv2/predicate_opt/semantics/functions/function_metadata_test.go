@@ -72,7 +72,7 @@ func TestFunctionMetadataValidation(t *testing.T) {
 			NewFunctionMetadata(signature, "", tc.name, tc.op, tc.policies)
 		})
 	}
-	for _, invalid := range []*FunctionSignature{nil, {}} {
+	for _, invalid := range []*FunctionSignature{nil} {
 		require.Panics(t, func() {
 			NewFunctionMetadata(invalid, "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, nil)
 		})

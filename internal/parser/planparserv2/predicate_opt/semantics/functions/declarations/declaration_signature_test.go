@@ -80,6 +80,8 @@ func TestDeclarationSignatureAssertions(t *testing.T) {
 	fixed := NewConcreteTypeSignature(semantics.BoolType)
 	result := NewParameterizedTypeSignature(semantics.NewStructType(nil, false), []TypeSignatureParameter{NamedTypeParameter("value", textSignature("missing"))}, false)
 	for _, invalid := range []func(){
+		func() { NewDeclarationSignature(nil, nil) },
+		func() { NewDeclarationSignature([]*TypeSignature{nil}, fixed) },
 		func() { NewDeclarationSignature([]*TypeSignature{fixed}, result) },
 	} {
 		require.Panics(t, invalid)

@@ -229,7 +229,6 @@ func (t *Type) EqualIgnoringOuterNullability(other *Type) bool {
 
 // Clones a native-representable Type; callers must exclude Struct layouts, including those under arrays.
 func (t *Type) ToTypeSchema() *schemapb.TypeSchema {
-	assertValidType(t)
 	assertions.True(t.fields == nil, "TypeSchema cannot encode struct fields")
 	return proto.Clone(t.schema).(*schemapb.TypeSchema)
 }

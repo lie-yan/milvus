@@ -13,9 +13,11 @@ type DeclarationSignature struct {
 
 // Copies arguments and asserts that every result variable can be inferred from them.
 func NewDeclarationSignature(arguments []*TypeSignature, result *TypeSignature) *DeclarationSignature {
+	assertions.True(result != nil, "expected a result type signature")
 	if assertions.Enabled {
 		parameters := make(map[string]bool)
 		for _, argument := range arguments {
+			assertions.True(argument != nil, "expected an argument type signature")
 			argument.visitVariables(func(name string) { parameters[name] = true })
 		}
 		result.visitVariables(func(name string) {

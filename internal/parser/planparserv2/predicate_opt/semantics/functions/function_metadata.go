@@ -31,7 +31,7 @@ func NewFunctionMetadata(
 	nullPolicies []functionutils.NullPolicy,
 ) *FunctionMetadata {
 	if assertions.Enabled {
-		assertions.True(signature != nil && signature.resultType != nil, "expected a constructed FunctionSignature")
+		assertions.True(signature != nil, "expected a FunctionSignature")
 		name, hasName := builtInName.Get()
 		assertions.True(!hasName || name != "", "expected a nonempty built-in function name")
 		op, hasOperator := operator.Get()

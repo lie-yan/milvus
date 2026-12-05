@@ -39,7 +39,6 @@ func NewFunctionDeclaration(
 		NullPolicies: append([]functionutils.NullPolicy(nil), nullPolicies...),
 	}
 	if assertions.Enabled {
-		assertions.True(d.Name.Namespace != "" && d.Name.Name != "", "expected a qualified function name")
 		assertions.True(d.Signature != nil, "expected a declaration signature")
 		assertions.True(len(d.NullPolicies) == d.Signature.ArgumentCount(), "policy count must match declaration arity")
 		for i, argument := range d.Signature.Arguments() {

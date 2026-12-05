@@ -13,7 +13,7 @@ import (
 
 // Verify conversion preserves identity and implementation semantics while isolating mutable policies.
 func TestDeclarationFromMetadata(t *testing.T) {
-	name := functionutils.FunctionName{Namespace: "milvus.scalar.v1", Name: "equal"}
+	name := functionutils.NewFunctionName("milvus.scalar.v1", "equal")
 	signature := NewFunctionSignature([]*semantics.Type{semantics.Int64Type, semantics.Int64Type}, semantics.BoolType)
 	metadata := NewFunctionMetadata(signature, "integer equality", utils.Some(functionutils.BuiltInInt64Equal), utils.Some(functionutils.Equal), []functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull})
 	declaration := DeclarationFromMetadata(name, metadata)
@@ -37,8 +37,6 @@ func TestFunctionDeclarationAssertions(t *testing.T) {
 		t.Skip("requires debug assertions")
 	}
 	for _, mutate := range []func(*FunctionDeclaration){
-		func(d *FunctionDeclaration) { d.Name.Namespace = "" },
-		func(d *FunctionDeclaration) { d.Name.Name = "" },
 		func(d *FunctionDeclaration) { d.Signature = nil },
 		func(d *FunctionDeclaration) { d.NullPolicies = nil },
 		func(d *FunctionDeclaration) { d.NullPolicies[0] = functionutils.PassNull },

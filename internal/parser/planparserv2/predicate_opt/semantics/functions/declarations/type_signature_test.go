@@ -68,6 +68,10 @@ func TestTypeSignatureAssertions(t *testing.T) {
 		t.Skip("requires debug assertions")
 	}
 	for _, invalid := range []func(){
+		func() { NewConcreteTypeSignature(nil) },
+		func() { NewParameterizedTypeSignature(nil, nil, false) },
+		func() { TypeParameter(nil) },
+		func() { NamedTypeParameter("field", nil) },
 		func() { VariableParameter("") },
 		func() { NamedTypeParameter("", NewConcreteTypeSignature(semantics.BoolType)) },
 	} {

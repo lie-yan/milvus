@@ -15,7 +15,7 @@ import (
 func catalogDeclaration(variable string) FunctionDeclaration {
 	text := declarations.NewParameterizedTypeSignature(semantics.NewVarCharType(nil, false), []declarations.TypeSignatureParameter{declarations.VariableParameter(variable)}, false)
 	return NewFunctionDeclaration(
-		functionutils.FunctionName{Namespace: "test", Name: "equal"},
+		functionutils.NewFunctionName("test", "equal"),
 		declarations.NewDeclarationSignature([]*declarations.TypeSignature{text, text}, declarations.NewConcreteTypeSignature(semantics.BoolType)),
 		"first",
 		utils.Some(functionutils.BuiltInFunctionName("text_equal")),
@@ -30,8 +30,8 @@ func TestFunctionCatalogConstruction(t *testing.T) {
 	duplicate := catalogDeclaration("m")
 	duplicate.DisplayName = "duplicate"
 	other := catalogDeclaration("p")
-	other.Name.Name = "other"
-	plain := DeclarationFromMetadata(functionutils.FunctionName{Namespace: "test", Name: "constant"}, NewFunctionMetadata(NewFunctionSignature(nil, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, nil))
+	other.Name = functionutils.NewFunctionName("test", "other")
+	plain := DeclarationFromMetadata(functionutils.NewFunctionName("test", "constant"), NewFunctionMetadata(NewFunctionSignature(nil, semantics.BoolType), "", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, nil))
 	definitions := []FunctionDeclaration{first, duplicate, other, plain}
 	catalog := NewFunctionCatalog(definitions)
 	require.Len(t, catalog.entries, 3)

@@ -60,11 +60,13 @@ func (p TypeSignatureParameter) Variable() string {
 
 // Shares a nested signature as a type argument.
 func TypeParameter(typ *TypeSignature) TypeSignatureParameter {
+	assertions.True(typ != nil, "expected a type signature")
 	return TypeSignatureParameter{kind: TypeParameterKind, typ: typ}
 }
 
 // Associates a nonempty field name with a shared nested signature.
 func NamedTypeParameter(name string, typ *TypeSignature) TypeSignatureParameter {
+	assertions.True(typ != nil, "expected a type signature")
 	assertions.True(name != "", "expected a nonempty field name")
 	return TypeSignatureParameter{kind: NamedTypeParameterKind, typ: typ, name: name}
 }
