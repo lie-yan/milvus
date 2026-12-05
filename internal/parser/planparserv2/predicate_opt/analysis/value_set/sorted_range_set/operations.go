@@ -3,7 +3,7 @@ package sorted_range_set
 import "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/ranges"
 
 // Merges ordered streams and adjoining intervals; NaN membership is OR.
-func (s *Set) Union(other *Set) (*Set, error) {
+func (s *SortedRangeSet) union(other *SortedRangeSet) (*SortedRangeSet, error) {
 	result := make([]*ranges.Range, 0)
 	i, j := 0, 0
 	for i < len(s.ranges) || j < len(other.ranges) {
@@ -34,11 +34,11 @@ func (s *Set) Union(other *Set) (*Set, error) {
 			return nil, err
 		}
 	}
-	return &Set{typ: s.typ, ranges: result, includesNaN: s.includesNaN || other.includesNaN}, nil
+	return &SortedRangeSet{typ: s.typ, ranges: result, includesNaN: s.includesNaN || other.includesNaN}, nil
 }
 
 // Intersects ordered streams; NaN membership is AND.
-func (s *Set) Intersect(other *Set) (*Set, error) {
+func (s *SortedRangeSet) intersect(other *SortedRangeSet) (*SortedRangeSet, error) {
 	result := make([]*ranges.Range, 0)
 	for i, j := 0, 0; i < len(s.ranges) && j < len(other.ranges); {
 		left, right := s.ranges[i], other.ranges[j]
@@ -73,14 +73,5 @@ func (s *Set) Intersect(other *Set) (*Set, error) {
 			j++
 		}
 	}
-	return &Set{typ: s.typ, ranges: result, includesNaN: s.includesNaN && other.includesNaN}, nil
-}
-
-// Subtracts by intersecting the complement, preserving NaN independently.
-func (s *Set) Difference(other *Set) (*Set, error) {
-	complement, err := other.Complement()
-	if err != nil {
-		return nil, err
-	}
-	return s.Intersect(complement)
+	return &SortedRangeSet{typ: s.typ, ranges: result, includesNaN: s.includesNaN && other.includesNaN}, nil
 }

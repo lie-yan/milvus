@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/internal/scalar"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/ranges"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
@@ -15,8 +15,9 @@ import (
 )
 
 // Stores immutable sorted, disjoint and nonadjoining intervals plus independent NaN membership.
-// Construction is required; binary operations require matching Types established by the caller.
-type Set struct {
+// Construction is required; binary operations check matching Types.
+type SortedRangeSet struct {
+	value_set.ValueSetMarker
 	// Complete non-null ordered domain.
 	typ *semantics.Type
 	// Owned slice of shared immutable normalized intervals.
@@ -27,7 +28,7 @@ type Set struct {
 
 // Copies, sorts and merges compatible intervals without enumerating their members.
 // NULL is outside the universe; NaN membership is valid only for float domains.
-func New(typ *semantics.Type, input []*ranges.Range, includesNaN bool) (*Set, error) {
+func NewSortedRangeSet(typ *semantics.Type, input []*ranges.Range, includesNaN bool) (*SortedRangeSet, error) {
 	assertions.True(typ != nil, "expected a constructed Type")
 	switch typ.Kind() {
 	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
@@ -57,7 +58,7 @@ func New(typ *semantics.Type, input []*ranges.Range, includesNaN bool) (*Set, er
 	if comparisonErr != nil {
 		return nil, comparisonErr
 	}
-	result := &Set{typ: typ, includesNaN: includesNaN}
+	result := &SortedRangeSet{typ: typ, includesNaN: includesNaN}
 	for _, r := range owned {
 		var err error
 		result.ranges, err = appendNormalized(result.ranges, r)
@@ -69,16 +70,20 @@ func New(typ *semantics.Type, input []*ranges.Range, includesNaN bool) (*Set, er
 }
 
 // Returns the shared non-null domain.
-func (s *Set) Type() *semantics.Type { return s.typ }
+func (s *SortedRangeSet) Type() *semantics.Type { s.assertConstructed(); return s.typ }
 
 // Returns an owned slice sharing immutable intervals.
-func (s *Set) Ranges() []*ranges.Range { return slices.Clone(s.ranges) }
+func (s *SortedRangeSet) Ranges() []*ranges.Range {
+	s.assertConstructed()
+	return slices.Clone(s.ranges)
+}
 
 // Reports the independent float NaN component.
-func (s *Set) IncludesNaN() bool { return s.includesNaN }
+func (s *SortedRangeSet) IncludesNaN() bool { s.assertConstructed(); return s.includesNaN }
 
 // Checks membership after validating the non-null scalar domain; signed zeros share one position.
-func (s *Set) Contains(value *semantics.Value) (bool, error) {
+func (s *SortedRangeSet) Contains(value *semantics.Value) (bool, error) {
+	s.assertConstructed()
 	value, err := scalar.Normalize(s.typ, value)
 	if err != nil {
 		return false, err
@@ -111,20 +116,25 @@ func (s *Set) Contains(value *semantics.Value) (bool, error) {
 }
 
 // Reports whether neither ordered values nor NaN are present.
-func (s *Set) IsEmpty() bool { return len(s.ranges) == 0 && !s.includesNaN }
+func (s *SortedRangeSet) IsEmpty() (bool, error) {
+	s.assertConstructed()
+	return len(s.ranges) == 0 && !s.includesNaN, nil
+}
 
 // Requires the full ordered region and, for floats, NaN membership.
-func (s *Set) IsUniversal() bool {
+func (s *SortedRangeSet) IsUniversal() (bool, error) {
+	s.assertConstructed()
 	if len(s.ranges) != 1 || !s.ranges[0].Lower().IsUnbounded() || !s.ranges[0].Upper().IsUnbounded() {
-		return false
+		return false, nil
 	}
 	_, floating := s.typ.FloatWidth()
-	return !floating || s.includesNaN
+	return !floating || s.includesNaN, nil
 }
 
 // Renders normalized intervals and NaN without the Type; text is not identity or serialization.
-func (s *Set) String() string {
-	if s.IsUniversal() {
+func (s *SortedRangeSet) String() string {
+	s.assertConstructed()
+	if universal, _ := s.IsUniversal(); universal {
 		return "ALL"
 	}
 	if len(s.ranges) == 0 {
@@ -200,4 +210,10 @@ func flipBoundedEndpoint(endpoint ranges.RangeEndpoint) (ranges.RangeEndpoint, e
 	value, present := endpoint.Value().Get()
 	assertions.True(present, "expected a bounded endpoint")
 	return ranges.NewRangeEndpoint(value, !endpoint.IsInclusive())
+}
+
+var _ value_set.ValueSet = (*SortedRangeSet)(nil)
+
+func (s *SortedRangeSet) assertConstructed() {
+	assertions.True(s != nil && s.typ != nil, "expected a constructed value set")
 }

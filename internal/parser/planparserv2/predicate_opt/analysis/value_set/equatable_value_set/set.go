@@ -1,18 +1,21 @@
 package equatable_value_set
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/internal/scalar"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
-	"slices"
-	"strings"
 )
 
 // Stores immutable finite inclusions or exclusions from one non-null scalar universe.
-// Construct through New; binary algorithms require matching Types established by the caller.
-type Set struct {
+// Construct through the inclusion/exclusion constructors; operations check domain compatibility.
+type EquatableValueSet struct {
+	value_set.ValueSetMarker
 	// Complete non-null scalar domain.
 	typ *semantics.Type
 	// Immutable normalized entries.
@@ -23,7 +26,7 @@ type Set struct {
 
 // Copies and normalizes non-null scalar entries, accepting nullable declarations with non-null payloads.
 // Ordered domains sort and deduplicate; Boolean entries retain first-occurrence order.
-func New(typ *semantics.Type, elements []*semantics.Value, inclusion bool) (*Set, error) {
+func newEquatableValueSet(typ *semantics.Type, elements []*semantics.Value, inclusion bool) (*EquatableValueSet, error) {
 	assertions.True(typ != nil, "expected a constructed Type")
 	switch typ.Kind() {
 	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64,
@@ -40,28 +43,42 @@ func New(typ *semantics.Type, elements []*semantics.Value, inclusion bool) (*Set
 }
 
 // Shares normalized immutable storage.
-func newSet(typ *semantics.Type, elements valueArray, inclusion bool) *Set {
-	return &Set{typ: typ, elements: elements, inclusion: inclusion}
+func newSet(typ *semantics.Type, elements valueArray, inclusion bool) *EquatableValueSet {
+	return &EquatableValueSet{typ: typ, elements: elements, inclusion: inclusion}
 }
 
 // Returns the shared non-null domain.
-func (s *Set) Type() *semantics.Type { return s.typ }
+func (s *EquatableValueSet) Type() *semantics.Type { s.assertConstructed(); return s.typ }
 
 // Returns an owned slice sharing immutable entries.
-func (s *Set) Values() []*semantics.Value { return slices.Clone(s.elements.values) }
+func (s *EquatableValueSet) Values() []*semantics.Value {
+	s.assertConstructed()
+	return slices.Clone(s.elements.values)
+}
 
 // Reports whether entries are inclusions rather than exclusions.
-func (s *Set) IsInclusion() bool { return s.inclusion }
+func (s *EquatableValueSet) IsInclusion() bool { s.assertConstructed(); return s.inclusion }
 
-// Checks a normalized, non-null member of the matching domain.
-func (s *Set) Contains(value *semantics.Value) bool { return s.elements.contains(value) == s.inclusion }
+// Checks mathematical membership after validating the non-null scalar domain.
+func (s *EquatableValueSet) Contains(value *semantics.Value) (bool, error) {
+	s.assertConstructed()
+	value, err := scalar.Normalize(s.typ, value)
+	if err != nil {
+		return false, err
+	}
+	return s.elements.contains(value) == s.inclusion, nil
+}
 
 // Flips polarity while sharing immutable entries.
-func (s *Set) Complement() *Set { return newSet(s.typ, s.elements, !s.inclusion) }
+func (s *EquatableValueSet) Complement() (value_set.ValueSet, error) {
+	s.assertConstructed()
+	return newSet(s.typ, s.elements, !s.inclusion), nil
+}
 
 // Renders stored inclusions or exclusions without their Type; diagnostic text is not set identity.
 // Display order is ascending, including Boolean entries, without changing storage.
-func (s *Set) String() string {
+func (s *EquatableValueSet) String() string {
+	s.assertConstructed()
 	entries := s.elements.values
 	if !s.inclusion && len(entries) == 0 {
 		return "ALL"
@@ -86,17 +103,35 @@ func (s *Set) String() string {
 }
 
 // Includes finite-universe coverage when checking exclusions for emptiness.
-func (s *Set) IsEmpty() bool {
+func (s *EquatableValueSet) IsEmpty() (bool, error) {
+	s.assertConstructed()
 	if s.inclusion {
-		return len(s.elements.values) == 0
+		return len(s.elements.values) == 0, nil
 	}
-	return coversUniverse(s.typ, uint64(len(s.elements.values)))
+	return coversUniverse(s.typ, uint64(len(s.elements.values))), nil
 }
 
 // Includes finite-universe coverage when checking inclusions for universality.
-func (s *Set) IsUniversal() bool {
+func (s *EquatableValueSet) IsUniversal() (bool, error) {
+	s.assertConstructed()
 	if !s.inclusion {
-		return len(s.elements.values) == 0
+		return len(s.elements.values) == 0, nil
 	}
-	return coversUniverse(s.typ, uint64(len(s.elements.values)))
+	return coversUniverse(s.typ, uint64(len(s.elements.values))), nil
+}
+
+// Constructs immutable finite inclusions, normalizing non-null Values and outer nullability.
+func NewEquatableValueSet(typ *semantics.Type, elements []*semantics.Value) (*EquatableValueSet, error) {
+	return newEquatableValueSet(typ, elements, true)
+}
+
+// Constructs immutable finite exclusions from the complete non-null domain.
+func NewExcludedEquatableValueSet(typ *semantics.Type, elements []*semantics.Value) (*EquatableValueSet, error) {
+	return newEquatableValueSet(typ, elements, false)
+}
+
+var _ value_set.ValueSet = (*EquatableValueSet)(nil)
+
+func (s *EquatableValueSet) assertConstructed() {
+	assertions.True(s != nil && s.typ != nil, "expected a constructed value set")
 }

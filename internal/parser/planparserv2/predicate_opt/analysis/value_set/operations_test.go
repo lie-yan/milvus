@@ -8,7 +8,9 @@ import (
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis"
 	vs "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
+	equatable "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/ranges"
+	sorted "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/sorted_range_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
@@ -28,26 +30,26 @@ func interval(t *testing.T, typ *semantics.Type, lower, upper ranges.RangeEndpoi
 	return r
 }
 
-func rangeSet(t *testing.T, typ *semantics.Type, rs []*ranges.Range, nan bool) *vs.ValueSet {
+func rangeSet(t *testing.T, typ *semantics.Type, rs []*ranges.Range, nan bool) *sorted.SortedRangeSet {
 	t.Helper()
-	s, err := vs.NewSortedRangeSet(typ, rs, nan)
+	s, err := sorted.NewSortedRangeSet(typ, rs, nan)
 	require.NoError(t, err)
 	return s
 }
 
-func finiteSet(t *testing.T, typ *semantics.Type, values []*semantics.Value, include bool) *vs.ValueSet {
+func finiteSet(t *testing.T, typ *semantics.Type, values []*semantics.Value, include bool) *equatable.EquatableValueSet {
 	t.Helper()
-	s, err := vs.NewEquatableValueSet(typ, values)
+	s, err := equatable.NewEquatableValueSet(typ, values)
 	require.NoError(t, err)
 	if !include {
-		s, err = s.Complement()
+		s, err = equatable.NewExcludedEquatableValueSet(typ, values)
 		require.NoError(t, err)
 	}
 	return s
 }
 
 type region struct {
-	set      *vs.ValueSet
+	set      vs.ValueSet
 	contains func(*semantics.Value) bool
 }
 
@@ -87,7 +89,7 @@ func checkAlgebra(t *testing.T, universe []*semantics.Value, regions []region) {
 			for _, v := range universe {
 				x, y := a.contains(v), b.contains(v)
 				for _, tc := range []struct {
-					s    *vs.ValueSet
+					s    vs.ValueSet
 					want bool
 				}{{union, x || y}, {intersection, x && y}, {difference, x && !y}} {
 					got, err := tc.s.Contains(v)
@@ -134,7 +136,7 @@ func TestIntegerRangeAlgebra(t *testing.T) {
 	require.True(t, all)
 	excluded, err := fullFinite.Complement()
 	require.NoError(t, err)
-	emptyRanges, err := excluded.ToSortedRangeSet()
+	emptyRanges, err := excluded.(*equatable.EquatableValueSet).ToSortedRangeSet()
 	require.NoError(t, err)
 	empty, err := emptyRanges.IsEmpty()
 	require.NoError(t, err)
@@ -188,8 +190,8 @@ func TestFloatRangeMembership(t *testing.T) {
 		nanOnly, err := ordered.Complement()
 		require.NoError(t, err)
 		require.Equal(t, "{NaN}", nanOnly.String())
-		require.True(t, nanOnly.IncludesNaN())
-		require.Empty(t, nanOnly.Ranges())
+		require.True(t, nanOnly.(*sorted.SortedRangeSet).IncludesNaN())
+		require.Empty(t, nanOnly.(*sorted.SortedRangeSet).Ranges())
 		finite := finiteSet(t, typ, []*semantics.Value{value(math.NaN()), value(math.Copysign(0, -1)), value(math.Inf(1))}, true)
 		converted, err := finite.ToSortedRangeSet()
 		require.NoError(t, err)
@@ -197,10 +199,10 @@ func TestFloatRangeMembership(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, same)
 		samples := []float64{math.Inf(-1), -1, math.Copysign(0, -1), 0, 1, math.Inf(1), math.NaN()}
-		for _, left := range []*vs.ValueSet{ordered, nanOnly, finite, converted} {
+		for _, left := range []vs.ValueSet{ordered, nanOnly, finite, converted} {
 			excluded, err := finite.Complement()
 			require.NoError(t, err)
-			for _, right := range []*vs.ValueSet{ordered, nanOnly, finite, excluded} {
+			for _, right := range []vs.ValueSet{ordered, nanOnly, finite, excluded} {
 				union, err := left.Union(right)
 				require.NoError(t, err)
 				intersection, err := left.Intersect(right)
@@ -209,7 +211,7 @@ func TestFloatRangeMembership(t *testing.T) {
 				require.NoError(t, err)
 				for _, n := range samples {
 					v := value(n)
-					oracle := func(s *vs.ValueSet) bool {
+					oracle := func(s vs.ValueSet) bool {
 						switch s {
 						case ordered:
 							return !math.IsNaN(n)
@@ -223,7 +225,7 @@ func TestFloatRangeMembership(t *testing.T) {
 					}
 					a, b := oracle(left), oracle(right)
 					for _, tc := range []struct {
-						s    *vs.ValueSet
+						s    vs.ValueSet
 						want bool
 					}{{union, a || b}, {intersection, a && b}, {difference, a && !b}} {
 						got, err := tc.s.Contains(v)
@@ -262,24 +264,21 @@ func TestRangeOwnershipAndErrors(t *testing.T) {
 	source[0] = nil
 	set.Ranges()[0] = nil
 	require.Same(t, whole, set.Ranges()[0])
-	same, err := set.ToSortedRangeSet()
-	require.NoError(t, err)
-	require.Same(t, set, same)
 	bad := rangeSet(t, semantics.Int32Type, nil, false)
-	for _, op := range []func(*vs.ValueSet) (*vs.ValueSet, error){set.Union, set.Intersect, set.Difference} {
+	for _, op := range []func(vs.ValueSet) (vs.ValueSet, error){set.Union, set.Intersect, set.Difference} {
 		result, err := op(bad)
 		require.Nil(t, result)
 		category(t, err, analysis.IncompatibleTypes)
 	}
-	for _, query := range []func(*vs.ValueSet) (bool, error){set.IsSubsetOf, set.IsDisjointFrom, set.EqualsTo} {
+	for _, query := range []func(vs.ValueSet) (bool, error){set.IsSubsetOf, set.IsDisjointFrom, set.EqualsTo} {
 		_, err := query(bad)
 		category(t, err, analysis.IncompatibleTypes)
 	}
-	_, err = vs.NewSortedRangeSet(typ, nil, true)
+	_, err := sorted.NewSortedRangeSet(typ, nil, true)
 	category(t, err, analysis.InvalidInput)
-	_, err = vs.NewSortedRangeSet(semantics.BoolType, nil, false)
+	_, err = sorted.NewSortedRangeSet(semantics.BoolType, nil, false)
 	category(t, err, analysis.Unsupported)
-	_, err = vs.NewSortedRangeSet(semantics.Int32Type, []*ranges.Range{whole}, false)
+	_, err = sorted.NewSortedRangeSet(semantics.Int32Type, []*ranges.Range{whole}, false)
 	category(t, err, analysis.IncompatibleTypes)
 	_, err = set.Contains(semantics.NewNull(semantics.Int64TypeNullable))
 	category(t, err, analysis.InvalidInput)
@@ -297,4 +296,45 @@ func category(t *testing.T, err error, want analysis.ErrorCategory) {
 	var failure *analysis.Error
 	require.ErrorAs(t, err, &failure)
 	require.Equal(t, want, failure.Category())
+}
+
+// Embedding exposes only the declared domain; dispatch must reject this representation without calling its missing methods.
+type unsupportedSet struct {
+	vs.ValueSet
+	typ *semantics.Type
+}
+
+func (s *unsupportedSet) Type() *semantics.Type { return s.typ }
+
+type failingConversion struct {
+	unsupportedSet
+	cause error
+}
+
+func (s *failingConversion) ToSortedRangeSet() (*sorted.SortedRangeSet, error) { return nil, s.cause }
+
+// Interface dispatch must distinguish an unsupported representation from a failed exact conversion.
+func TestInterfaceDispatchFailures(t *testing.T) {
+	typ := semantics.Int64Type
+	finite := finiteSet(t, typ, nil, true)
+	ordered := rangeSet(t, typ, nil, false)
+	unknown := &unsupportedSet{typ: typ}
+	for _, set := range []vs.ValueSet{finite, ordered} {
+		for _, operation := range []func(vs.ValueSet) (vs.ValueSet, error){set.Union, set.Intersect, set.Difference} {
+			result, err := operation(unknown)
+			require.Nil(t, result)
+			category(t, err, analysis.Unsupported)
+		}
+		for _, query := range []func(vs.ValueSet) (bool, error){set.IsSubsetOf, set.IsDisjointFrom, set.EqualsTo} {
+			_, err := query(unknown)
+			category(t, err, analysis.Unsupported)
+		}
+	}
+	cause := analysis.NewError(analysis.InvalidInput, "conversion failure", nil)
+	broken := &failingConversion{unsupportedSet: unsupportedSet{typ: typ}, cause: cause}
+	for _, operation := range []func(vs.ValueSet) (vs.ValueSet, error){ordered.Union, ordered.Intersect, ordered.Difference} {
+		result, err := operation(broken)
+		require.Nil(t, result)
+		require.ErrorIs(t, err, cause)
+	}
 }

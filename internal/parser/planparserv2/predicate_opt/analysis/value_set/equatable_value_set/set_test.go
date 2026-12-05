@@ -2,6 +2,7 @@ package equatable_value_set_test
 
 import (
 	valueset "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
+	equatable "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
 	"math"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestBooleanAlgebra(t *testing.T) {
 			difference, err := left.Difference(right)
 			require.NoError(t, err)
 			for _, tc := range []struct {
-				set  *valueset.ValueSet
+				set  valueset.ValueSet
 				mask int
 			}{{union, leftMask | rightMask}, {intersection, leftMask & rightMask}, {difference, leftMask &^ rightMask}} {
 				checkMembers(t, tc.set, values, []bool{tc.mask&1 != 0, tc.mask&2 != 0})
@@ -54,7 +55,7 @@ func TestBooleanAlgebra(t *testing.T) {
 	}
 }
 
-func booleanSet(t *testing.T, encoding int, values []*semantics.Value) (*valueset.ValueSet, int) {
+func booleanSet(t *testing.T, encoding int, values []*semantics.Value) (valueset.ValueSet, int) {
 	t.Helper()
 	entries := []*semantics.Value{}
 	for i, v := range values {
@@ -62,18 +63,18 @@ func booleanSet(t *testing.T, encoding int, values []*semantics.Value) (*valuese
 			entries = append(entries, v)
 		}
 	}
-	set, err := valueset.NewEquatableValueSet(semantics.BoolType, entries)
+	set, err := equatable.NewEquatableValueSet(semantics.BoolType, entries)
 	require.NoError(t, err)
 	mask := encoding & 3
 	if encoding&4 != 0 {
-		set, err = set.Complement()
+		set, err = equatable.NewExcludedEquatableValueSet(semantics.BoolType, entries)
 		require.NoError(t, err)
 		mask ^= 3
 	}
 	return set, mask
 }
 
-func checkMembers(t *testing.T, set *valueset.ValueSet, values []*semantics.Value, want []bool) {
+func checkMembers(t *testing.T, set valueset.ValueSet, values []*semantics.Value, want []bool) {
 	t.Helper()
 	for i, v := range values {
 		got, err := set.Contains(v)
@@ -86,15 +87,15 @@ func checkMembers(t *testing.T, set *valueset.ValueSet, values []*semantics.Valu
 func TestOrderedAlgebra(t *testing.T) {
 	for _, leftIncluded := range []bool{false, true} {
 		for _, rightIncluded := range []bool{false, true} {
-			makeSet := func(nums []int64, inclusion bool) *valueset.ValueSet {
+			makeSet := func(nums []int64, inclusion bool) valueset.ValueSet {
 				vals := make([]*semantics.Value, len(nums))
 				for i, n := range nums {
 					vals[i] = semantics.NewInteger(semantics.Int8Type, n)
 				}
-				s, err := valueset.NewEquatableValueSet(semantics.Int8Type, vals)
+				s, err := equatable.NewEquatableValueSet(semantics.Int8Type, vals)
 				require.NoError(t, err)
 				if !inclusion {
-					s, err = s.Complement()
+					s, err = equatable.NewExcludedEquatableValueSet(semantics.Int8Type, vals)
 					require.NoError(t, err)
 				}
 				return s
@@ -136,9 +137,8 @@ func TestNormalizationAndOwnership(t *testing.T) {
 	for _, typ := range []*semantics.Type{semantics.Float32TypeNullable, semantics.Float64TypeNullable} {
 		negativeZero := semantics.NewFloat(typ, math.Copysign(0, -1))
 		input := []*semantics.Value{semantics.NewFloat(typ, math.NaN()), negativeZero, semantics.NewFloat(typ, math.Inf(1)), semantics.NewFloat(typ, 0), semantics.NewFloat(typ, math.NaN()), semantics.NewFloat(typ, math.Inf(-1))}
-		set, err := valueset.NewEquatableValueSet(typ, input)
+		set, err := equatable.NewEquatableValueSet(typ, input)
 		require.NoError(t, err)
-		require.Equal(t, valueset.FiniteRepresentation, set.Representation())
 		require.True(t, set.Type().Equal(typ.WithNullability(false)))
 		require.Len(t, set.Values(), 4)
 		require.Equal(t, "{-Inf, 0, +Inf, NaN}", set.String())
@@ -151,17 +151,17 @@ func TestNormalizationAndOwnership(t *testing.T) {
 		exposed[0] = semantics.NewFloat(typ, 3)
 		complement, err := set.Complement()
 		require.NoError(t, err)
-		complement.Values()[0] = semantics.NewFloat(typ, 4)
+		complement.(*equatable.EquatableValueSet).Values()[0] = semantics.NewFloat(typ, 4)
 		require.Equal(t, "{-Inf, 0, +Inf, NaN}", set.String())
 	}
 	yes, no := semantics.NewBool(semantics.BoolType, true), semantics.NewBool(semantics.BoolType, false)
-	set, err := valueset.NewEquatableValueSet(semantics.BoolType, []*semantics.Value{yes, no, yes})
+	set, err := equatable.NewEquatableValueSet(semantics.BoolType, []*semantics.Value{yes, no, yes})
 	require.NoError(t, err)
 	require.Same(t, yes, set.Values()[0])
 	require.Equal(t, "{false, true}", set.String())
 	require.Same(t, yes, set.Values()[0])
 	for _, typ := range []*semantics.Type{semantics.Int8Type, semantics.Int16Type, semantics.Int32Type, semantics.Int64Type} {
-		set, err := valueset.NewEquatableValueSet(typ, []*semantics.Value{semantics.NewInteger(typ, 2), semantics.NewInteger(typ, -1), semantics.NewInteger(typ, 2)})
+		set, err := equatable.NewEquatableValueSet(typ, []*semantics.Value{semantics.NewInteger(typ, 2), semantics.NewInteger(typ, -1), semantics.NewInteger(typ, 2)})
 		require.NoError(t, err)
 		require.Equal(t, "{-1, 2}", set.String())
 	}
@@ -186,7 +186,7 @@ func TestUniverseCoverage(t *testing.T) {
 		{semantics.Int8Type, integers}, {text, bytes},
 		{semantics.NewVarCharType(&zero, false), []*semantics.Value{semantics.NewVarChar(semantics.NewVarCharType(&zero, false), "")}},
 	} {
-		included, err := valueset.NewEquatableValueSet(tc.typ, tc.entries)
+		included, err := equatable.NewEquatableValueSet(tc.typ, tc.entries)
 		require.NoError(t, err)
 		all, err := included.IsUniversal()
 		require.NoError(t, err)
@@ -196,14 +196,14 @@ func TestUniverseCoverage(t *testing.T) {
 		empty, err := excluded.IsEmpty()
 		require.NoError(t, err)
 		require.True(t, empty)
-		universe, err := valueset.NewExcludedEquatableValueSet(tc.typ, nil)
+		universe, err := equatable.NewExcludedEquatableValueSet(tc.typ, nil)
 		require.NoError(t, err)
 		same, err := included.EqualsTo(universe)
 		require.NoError(t, err)
 		require.True(t, same)
 	}
 	for _, typ := range []*semantics.Type{semantics.NewVarCharType(&huge, false), semantics.NewVarCharType(nil, false)} {
-		set, err := valueset.NewEquatableValueSet(typ, []*semantics.Value{semantics.NewVarChar(typ, "\xff"), semantics.NewVarChar(typ, "")})
+		set, err := equatable.NewEquatableValueSet(typ, []*semantics.Value{semantics.NewVarChar(typ, "\xff"), semantics.NewVarChar(typ, "")})
 		require.NoError(t, err)
 		all, err := set.IsUniversal()
 		require.NoError(t, err)
@@ -220,31 +220,31 @@ func TestInvalidDomains(t *testing.T) {
 		require.ErrorAs(t, err, &failure)
 		require.Equal(t, category, failure.Category())
 	}
-	_, err := valueset.NewEquatableValueSet(semantics.Int64Type, []*semantics.Value{semantics.NewNull(semantics.Int64TypeNullable)})
+	_, err := equatable.NewEquatableValueSet(semantics.Int64Type, []*semantics.Value{semantics.NewNull(semantics.Int64TypeNullable)})
 	checkError(err, analysis.InvalidInput)
-	_, err = valueset.NewEquatableValueSet(semantics.Int64Type, []*semantics.Value{semantics.NewInteger(semantics.Int32Type, 1)})
+	_, err = equatable.NewEquatableValueSet(semantics.Int64Type, []*semantics.Value{semantics.NewInteger(semantics.Int32Type, 1)})
 	checkError(err, analysis.IncompatibleTypes)
 	for _, typ := range []*semantics.Type{semantics.NewArrayType(semantics.Int64Type, false), semantics.NewScalarType(schemapb.DataType_Timestamptz, false)} {
-		_, err = valueset.NewEquatableValueSet(typ, nil)
+		_, err = equatable.NewEquatableValueSet(typ, nil)
 		checkError(err, analysis.Unsupported)
 	}
 	bound := uint64(1)
 	for _, pair := range [][2]*semantics.Type{{semantics.Int32Type, semantics.Int64Type}, {semantics.Float32Type, semantics.Float64Type}, {semantics.NewVarCharType(&bound, false), semantics.NewVarCharType(nil, false)}} {
-		left, err := valueset.NewEquatableValueSet(pair[0], nil)
+		left, err := equatable.NewEquatableValueSet(pair[0], nil)
 		require.NoError(t, err)
-		right, err := valueset.NewEquatableValueSet(pair[1], nil)
+		right, err := equatable.NewEquatableValueSet(pair[1], nil)
 		require.NoError(t, err)
-		for _, operation := range []func(*valueset.ValueSet) (*valueset.ValueSet, error){left.Union, left.Intersect, left.Difference} {
+		for _, operation := range []func(valueset.ValueSet) (valueset.ValueSet, error){left.Union, left.Intersect, left.Difference} {
 			result, err := operation(right)
 			require.Nil(t, result)
 			checkError(err, analysis.IncompatibleTypes)
 		}
-		for _, query := range []func(*valueset.ValueSet) (bool, error){left.IsSubsetOf, left.IsDisjointFrom, left.EqualsTo} {
+		for _, query := range []func(valueset.ValueSet) (bool, error){left.IsSubsetOf, left.IsDisjointFrom, left.EqualsTo} {
 			_, err := query(right)
 			checkError(err, analysis.IncompatibleTypes)
 		}
 	}
-	set, err := valueset.NewEquatableValueSet(semantics.Int64Type, nil)
+	set, err := equatable.NewEquatableValueSet(semantics.Int64Type, nil)
 	require.NoError(t, err)
 	_, err = set.Contains(semantics.NewNull(semantics.Int64TypeNullable))
 	checkError(err, analysis.InvalidInput)

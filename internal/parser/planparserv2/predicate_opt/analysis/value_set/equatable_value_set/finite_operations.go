@@ -3,7 +3,7 @@ package equatable_value_set
 // These algorithms require constructed finite sets with matching non-null domains.
 
 // Combines regions while retaining normalized immutable storage.
-func (s *Set) Union(other *Set) *Set {
+func (s *EquatableValueSet) union(other *EquatableValueSet) *EquatableValueSet {
 	a, b := s, other
 	switch {
 	case a.inclusion && b.inclusion:
@@ -18,7 +18,7 @@ func (s *Set) Union(other *Set) *Set {
 }
 
 // Retains members common to both regions.
-func (s *Set) Intersect(other *Set) *Set {
+func (s *EquatableValueSet) intersect(other *EquatableValueSet) *EquatableValueSet {
 	a, b := s, other
 	switch {
 	case a.inclusion && b.inclusion:
@@ -33,13 +33,13 @@ func (s *Set) Intersect(other *Set) *Set {
 }
 
 // Subtracts through an immutable complement view without re-entering the checked public API.
-func (s *Set) Difference(other *Set) *Set {
+func (s *EquatableValueSet) difference(other *EquatableValueSet) *EquatableValueSet {
 	complement := newSet(other.typ, other.elements, !other.inclusion)
-	return s.Intersect(complement)
+	return s.intersect(complement)
 }
 
 // Tests containment, accounting for finite-universe coverage across opposite polarities.
-func (s *Set) IsSubsetOf(other *Set) bool {
+func (s *EquatableValueSet) isSubsetOf(other *EquatableValueSet) bool {
 	a, b := s, other
 	shared := a.elements.intersectionSize(b.elements)
 	switch {
@@ -55,7 +55,7 @@ func (s *Set) IsSubsetOf(other *Set) bool {
 }
 
 // Reports whether the regions share no members, including opposite storage polarities.
-func (s *Set) IsDisjointFrom(other *Set) bool {
+func (s *EquatableValueSet) isDisjointFrom(other *EquatableValueSet) bool {
 	a, b := s, other
 	shared := a.elements.intersectionSize(b.elements)
 	switch {
@@ -71,7 +71,7 @@ func (s *Set) IsDisjointFrom(other *Set) bool {
 }
 
 // Compares mathematical membership independently of entry order and inclusion polarity.
-func (s *Set) EqualsTo(other *Set) bool {
+func (s *EquatableValueSet) equalsTo(other *EquatableValueSet) bool {
 	a, b := s, other
 	shared := a.elements.intersectionSize(b.elements)
 	if a.inclusion == b.inclusion {

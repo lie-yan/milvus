@@ -1,10 +1,14 @@
 package sorted_range_set
 
-import "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/ranges"
+import (
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/ranges"
+)
 
 // Builds universe-relative gaps without enumerating values, flipping float NaN membership separately.
-func (s *Set) Complement() (*Set, error) {
-	result := &Set{typ: s.typ, ranges: make([]*ranges.Range, 0)}
+func (s *SortedRangeSet) Complement() (value_set.ValueSet, error) {
+	s.assertConstructed()
+	result := &SortedRangeSet{typ: s.typ, ranges: make([]*ranges.Range, 0)}
 	if _, floating := s.typ.FloatWidth(); floating {
 		result.includesNaN = !s.includesNaN
 	}
