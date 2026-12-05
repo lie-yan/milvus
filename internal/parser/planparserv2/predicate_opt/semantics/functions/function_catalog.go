@@ -30,7 +30,7 @@ func NewFunctionCatalog(definitions []FunctionDeclaration) *FunctionCatalog {
 		duplicate := false
 		for _, index := range c.byName[definition.Name] {
 			previous := c.entries[index]
-			if previous.Signature.EqualsTo(definition.Signature) {
+			if previous.Signature.Equal(definition.Signature) {
 				if assertions.Enabled {
 					assertions.True(previous.BuiltInName == definition.BuiltInName && previous.Operator == definition.Operator && slices.Equal(previous.NullPolicies, definition.NullPolicies), "conflicting duplicate function declaration")
 				}

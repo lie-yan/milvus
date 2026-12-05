@@ -48,7 +48,7 @@ func (s *DeclarationSignature) Result() *TypeSignature {
 }
 
 // Compares signatures modulo one bijective variable renaming across arguments and result.
-func (s *DeclarationSignature) EqualsTo(other *DeclarationSignature) bool {
+func (s *DeclarationSignature) Equal(other *DeclarationSignature) bool {
 	if len(s.arguments) != len(other.arguments) {
 		return false
 	}

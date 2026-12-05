@@ -40,15 +40,15 @@ func TestDeclarationSignatureRenaming(t *testing.T) {
 	fixed := NewConcreteTypeSignature(semantics.BoolType)
 	repeated := NewDeclarationSignature([]*TypeSignature{n, n}, n)
 	renamed := NewDeclarationSignature([]*TypeSignature{m, m}, m)
-	require.True(t, repeated.EqualsTo(renamed))
-	require.True(t, renamed.EqualsTo(repeated))
+	require.True(t, repeated.Equal(renamed))
+	require.True(t, renamed.Equal(repeated))
 	independent := NewDeclarationSignature([]*TypeSignature{m, x}, m)
-	require.False(t, repeated.EqualsTo(independent))
-	require.False(t, independent.EqualsTo(repeated))
-	require.False(t, independent.EqualsTo(NewDeclarationSignature([]*TypeSignature{m, x}, x)))
+	require.False(t, repeated.Equal(independent))
+	require.False(t, independent.Equal(repeated))
+	require.False(t, independent.Equal(NewDeclarationSignature([]*TypeSignature{m, x}, x)))
 	// The first shared pointer must still establish its variable mapping.
-	require.False(t, NewDeclarationSignature([]*TypeSignature{n, m}, fixed).EqualsTo(NewDeclarationSignature([]*TypeSignature{n, n}, fixed)))
-	require.False(t, repeated.EqualsTo(NewDeclarationSignature([]*TypeSignature{n}, n)))
+	require.False(t, NewDeclarationSignature([]*TypeSignature{n, m}, fixed).Equal(NewDeclarationSignature([]*TypeSignature{n, n}, fixed)))
+	require.False(t, repeated.Equal(NewDeclarationSignature([]*TypeSignature{n}, n)))
 }
 
 // Verify nested renaming preserves field names, literal parameters and declared nullability.
@@ -60,16 +60,16 @@ func TestDeclarationSignatureNestedEquality(t *testing.T) {
 	}
 	left, right := nested("n", "items"), nested("m", "items")
 	declaration := NewDeclarationSignature([]*TypeSignature{left}, textSignature("n"))
-	require.True(t, declaration.EqualsTo(NewDeclarationSignature([]*TypeSignature{right}, textSignature("m"))))
-	require.False(t, declaration.EqualsTo(NewDeclarationSignature([]*TypeSignature{nested("m", "other")}, textSignature("m"))))
+	require.True(t, declaration.Equal(NewDeclarationSignature([]*TypeSignature{right}, textSignature("m"))))
+	require.False(t, declaration.Equal(NewDeclarationSignature([]*TypeSignature{nested("m", "other")}, textSignature("m"))))
 	base := semantics.NewVarCharType(nil, false)
 	literal := func(p TypeSignatureParameter, nullable bool) *DeclarationSignature {
 		return NewDeclarationSignature(nil, NewParameterizedTypeSignature(base, []TypeSignatureParameter{p}, nullable))
 	}
-	require.False(t, literal(LiteralParameter(0), false).EqualsTo(literal(UnboundedParameter(), false)))
-	require.False(t, literal(LiteralParameter(1), false).EqualsTo(literal(LiteralParameter(2), false)))
-	require.False(t, literal(LiteralParameter(1), false).EqualsTo(literal(LiteralParameter(1), true)))
-	require.False(t, NewDeclarationSignature(nil, NewConcreteTypeSignature(semantics.Int8Type)).EqualsTo(NewDeclarationSignature(nil, NewConcreteTypeSignature(semantics.Int64Type))))
+	require.False(t, literal(LiteralParameter(0), false).Equal(literal(UnboundedParameter(), false)))
+	require.False(t, literal(LiteralParameter(1), false).Equal(literal(LiteralParameter(2), false)))
+	require.False(t, literal(LiteralParameter(1), false).Equal(literal(LiteralParameter(1), true)))
+	require.False(t, NewDeclarationSignature(nil, NewConcreteTypeSignature(semantics.Int8Type)).Equal(NewDeclarationSignature(nil, NewConcreteTypeSignature(semantics.Int64Type))))
 }
 
 // Verify construction catches result-only variables even inside named nested types.
