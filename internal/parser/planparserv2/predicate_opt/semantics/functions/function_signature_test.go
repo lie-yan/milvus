@@ -49,3 +49,17 @@ func TestFunctionSignatureAssertions(t *testing.T) {
 		NewFunctionSignature([]*semantics.Type{nil}, semantics.BoolType)
 	})
 }
+
+// Verify conversion retains exact concrete Types, including nested and result nullability.
+func TestDeclarationFromSignature(t *testing.T) {
+	array := semantics.NewArrayType(semantics.Int8TypeNullable, true)
+	for _, args := range [][]*semantics.Type{nil, {array}} {
+		signature := NewFunctionSignature(args, semantics.BoolTypeNullable)
+		declaration := DeclarationFromSignature(signature)
+		require.Equal(t, signature.ArgumentCount(), declaration.ArgumentCount())
+		require.Same(t, signature.ResultType(), declaration.Result().Type())
+		for i, arg := range args {
+			require.Same(t, arg, declaration.ArgumentAt(i).Type())
+		}
+	}
+}

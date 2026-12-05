@@ -3,6 +3,7 @@ package functions
 import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 )
 
 // Describes complete argument and result Types for an implementation or call.
@@ -51,4 +52,13 @@ func (s *FunctionSignature) ArgumentTypeAt(index int) *semantics.Type {
 func (s *FunctionSignature) ResultType() *semantics.Type {
 	assertions.True(s != nil && s.resultType != nil, "expected a constructed FunctionSignature")
 	return s.resultType
+}
+
+// Wraps a concrete signature in fixed declaration types without changing their constraints.
+func DeclarationFromSignature(signature *FunctionSignature) *declarations.DeclarationSignature {
+	arguments := make([]*declarations.TypeSignature, signature.ArgumentCount())
+	for i := range arguments {
+		arguments[i] = declarations.NewConcreteTypeSignature(signature.ArgumentTypeAt(i))
+	}
+	return declarations.NewDeclarationSignature(arguments, declarations.NewConcreteTypeSignature(signature.ResultType()))
 }
