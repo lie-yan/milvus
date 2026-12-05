@@ -90,8 +90,17 @@ func (e *LiteralExpression) Equal(other Expression) bool {
 // Returns typed diagnostic content, not serialization.
 func (e *LiteralExpression) String() string { return e.value.String() }
 
-// Returns an independently owned native literal.
-func (e *LiteralExpression) ToExpr() (*planpb.Expr, error) { return e.native.toExpr(), nil }
+// Encodes Boolean constants as predicates and copies other native literals.
+func (e *LiteralExpression) ToExpr() (*planpb.Expr, error) {
+	if e.value.Type().Kind() != schemapb.DataType_Bool {
+		return e.native.toExpr(), nil
+	}
+	result := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
+	if !e.value.Bool() {
+		result = &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: result}}}
+	}
+	return result, nil
+}
 
 // Marks a package-owned expression variant.
 func (*LiteralExpression) isExpression() {}

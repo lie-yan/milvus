@@ -41,15 +41,17 @@ func TestLogicalExpression(t *testing.T) {
 			require.NoError(t, err)
 			if operator == Not {
 				require.Equal(t, planpb.UnaryExpr_Not, native.GetUnaryExpr().Op)
-				require.False(t, native.GetUnaryExpr().Child.GetValueExpr().Value.GetBoolVal())
+				require.Equal(t, planpb.UnaryExpr_Not, native.GetUnaryExpr().Child.GetUnaryExpr().Op)
+				require.NotNil(t, native.GetUnaryExpr().Child.GetUnaryExpr().Child.GetAlwaysTrueExpr())
 			} else {
 				expected := planpb.BinaryExpr_LogicalAnd
 				if operator == Or {
 					expected = planpb.BinaryExpr_LogicalOr
 				}
 				require.Equal(t, expected, native.GetBinaryExpr().Op)
-				require.True(t, native.GetBinaryExpr().Left.GetValueExpr().Value.GetBoolVal())
-				require.False(t, native.GetBinaryExpr().Right.GetValueExpr().Value.GetBoolVal())
+				require.NotNil(t, native.GetBinaryExpr().Left.GetAlwaysTrueExpr())
+				require.Equal(t, planpb.UnaryExpr_Not, native.GetBinaryExpr().Right.GetUnaryExpr().Op)
+				require.NotNil(t, native.GetBinaryExpr().Right.GetUnaryExpr().Child.GetAlwaysTrueExpr())
 			}
 			original := proto.Clone(native)
 			native.Reset()
@@ -93,10 +95,11 @@ func TestLogicalRebuilding(t *testing.T) {
 	require.NoError(t, err)
 	exported, err := changed.ToExpr()
 	require.NoError(t, err)
-	require.False(t, exported.GetBinaryExpr().Left.GetValueExpr().Value.GetBoolVal())
+	require.Equal(t, planpb.UnaryExpr_Not, exported.GetBinaryExpr().Left.GetUnaryExpr().Op)
+	require.NotNil(t, exported.GetBinaryExpr().Left.GetUnaryExpr().Child.GetAlwaysTrueExpr())
 	original, err := same.ToExpr()
 	require.NoError(t, err)
-	require.True(t, original.GetBinaryExpr().Left.GetValueExpr().Value.GetBoolVal())
+	require.NotNil(t, original.GetBinaryExpr().Left.GetAlwaysTrueExpr())
 }
 
 // Verify unsupported child lowering remains a typed refusal rather than a partial native tree.

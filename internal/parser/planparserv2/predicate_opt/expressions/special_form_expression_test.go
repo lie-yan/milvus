@@ -1,6 +1,7 @@
 package expressions
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,7 +12,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
-// Verify IN typing, owned operands, checked rebuilding and native order/duplicate preservation.
+// Verify IN typing, owned operands, checked rebuilding and native duplicate preservation.
 func TestSpecialFormIn(t *testing.T) {
 	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}
 	target := NewReferenceExpression(column, semantics.Int64TypeNullable, "age")
@@ -109,4 +110,58 @@ func TestSpecialFormTyping(t *testing.T) {
 		require.ErrorAs(t, err, &failure)
 		require.Equal(t, IncompatibleChildren, failure.Category())
 	}
+}
+
+// Sort only native membership values, retaining duplicates, signed zeros and semantic candidate order.
+func TestMembershipExportOrdering(t *testing.T) {
+	textType := semantics.NewVarCharType(nil, false)
+	for _, values := range [][]*semantics.Value{
+		{semantics.NewInteger(semantics.Int64Type, 21), semantics.NewInteger(semantics.Int64Type, 18), semantics.NewInteger(semantics.Int64Type, 21)},
+		{semantics.NewBool(semantics.BoolType, true), semantics.NewBool(semantics.BoolType, false), semantics.NewBool(semantics.BoolType, true)},
+		{semantics.NewVarChar(textType, "z"), semantics.NewVarChar(textType, "a"), semantics.NewVarChar(textType, "z")},
+		{semantics.NewFloat(semantics.Float64Type, 1), semantics.NewFloat(semantics.Float64Type, math.Copysign(0, -1)), semantics.NewFloat(semantics.Float64Type, 0)},
+	} {
+		typ := values[0].Type()
+		target := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: typ.Kind()}, typ, "field")
+		args := []Expression{target}
+		for _, value := range values {
+			literal, err := NewLiteralExpression(value)
+			require.NoError(t, err)
+			args = append(args, literal)
+		}
+		expression, err := NewSpecialFormExpression(In, args)
+		require.NoError(t, err)
+		native, err := expression.ToExpr()
+		require.NoError(t, err)
+		order := []int{1, 0, 2}
+		if typ.Kind() == schemapb.DataType_Double {
+			order = []int{1, 2, 0}
+		}
+		require.Len(t, native.GetTermExpr().Values, len(values))
+		for i, index := range order {
+			require.True(t, proto.Equal(values[index].ToGenericValue(), native.GetTermExpr().Values[i]))
+			require.Same(t, args[i+1], expression.ChildAt(i+1))
+		}
+		if typ.Kind() == schemapb.DataType_Double {
+			require.True(t, math.Signbit(native.GetTermExpr().Values[0].GetFloatVal()))
+			require.False(t, math.Signbit(native.GetTermExpr().Values[1].GetFloatVal()))
+		}
+		original := proto.Clone(native)
+		native.GetTermExpr().Values[0].Reset()
+		native.GetTermExpr().ColumnInfo.Reset()
+		again, err := expression.ToExpr()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(original, again))
+	}
+	// Rewritten literals can contain NaN even though forward literal translation refuses it.
+	target := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Double}, semantics.Float64Type, "field")
+	nan, err := NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, math.NaN()))
+	require.NoError(t, err)
+	expression, err := NewSpecialFormExpression(In, []Expression{target, nan})
+	require.NoError(t, err)
+	native, err := expression.ToExpr()
+	require.Nil(t, native)
+	var failure *ExpressionError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, UnsupportedExpression, failure.Category())
 }

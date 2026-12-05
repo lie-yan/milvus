@@ -1,6 +1,9 @@
 package expressions
 
 import (
+	"cmp"
+	"math"
+	"slices"
 	"strings"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -168,8 +171,12 @@ func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 		if !ok {
 			return nil, unsupportedSpecialForm("IN candidates must be native-backed literals")
 		}
+		if _, floating := literal.Type().FloatWidth(); floating && math.IsNaN(literal.Value().Float()) {
+			return nil, unsupportedSpecialForm("NaN membership literal is unsupported")
+		}
 		values[i] = literal.Value().ToGenericValue()
 	}
+	slices.SortStableFunc(values, compareMembershipValues)
 	return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: values}}}, nil
 }
 
@@ -180,3 +187,26 @@ func unsupportedSpecialForm(reason string) error {
 
 // Marks a package-owned expression variant.
 func (*SpecialFormExpression) isExpression() {}
+
+// Orders homogeneous scalar payloads; equal values retain their original order and duplicates.
+func compareMembershipValues(left, right *planpb.GenericValue) int {
+	switch value := left.Val.(type) {
+	case *planpb.GenericValue_BoolVal:
+		if value.BoolVal == right.GetBoolVal() {
+			return 0
+		}
+		if !value.BoolVal {
+			return -1
+		}
+		return 1
+	case *planpb.GenericValue_Int64Val:
+		return cmp.Compare(value.Int64Val, right.GetInt64Val())
+	case *planpb.GenericValue_FloatVal:
+		return cmp.Compare(value.FloatVal, right.GetFloatVal())
+	case *planpb.GenericValue_StringVal:
+		return cmp.Compare(value.StringVal, right.GetStringVal())
+	default:
+		assertions.True(false, "expected a supported membership scalar")
+		return 0
+	}
+}
