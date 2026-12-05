@@ -34,6 +34,12 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported expression metadata")
 	}
 	switch node := source.Expr.(type) {
+	case *planpb.Expr_UnaryExpr:
+		assertions.True(node != nil, "expected a unary variant")
+		return t.translateUnary(node.UnaryExpr, expectedType)
+	case *planpb.Expr_BinaryExpr:
+		assertions.True(node != nil, "expected a binary variant")
+		return t.translateBinary(node.BinaryExpr, expectedType)
 	case *planpb.Expr_ColumnExpr:
 		assertions.True(node != nil && node.ColumnExpr != nil, "expected a column payload")
 		if len(node.ColumnExpr.ProtoReflect().GetUnknown()) != 0 {
