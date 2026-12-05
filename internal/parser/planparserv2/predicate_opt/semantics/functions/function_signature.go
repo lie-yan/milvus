@@ -4,6 +4,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Describes complete argument and result Types for an implementation or call.
@@ -61,4 +62,42 @@ func DeclarationFromSignature(signature *FunctionSignature) *declarations.Declar
 		arguments[i] = declarations.NewConcreteTypeSignature(signature.ArgumentTypeAt(i))
 	}
 	return declarations.NewDeclarationSignature(arguments, declarations.NewConcreteTypeSignature(signature.ResultType()))
+}
+
+// Distinguishes an unsupported declaration lookup from a binding contract failure.
+type DeclarationBindingError struct {
+	// Whether the actual arguments could not match the declaration.
+	unsupported bool
+	// Original typed failure, preserved for diagnostics and error inspection.
+	cause error
+}
+
+// Reports whether lookup was unsupported rather than a contract failure.
+func (e *DeclarationBindingError) Unsupported() bool { return e.unsupported }
+
+// Returns the contextual failure message.
+func (e *DeclarationBindingError) Error() string { return e.cause.Error() }
+
+// Preserves the original failure and its Milvus error code.
+func (e *DeclarationBindingError) Unwrap() error { return e.cause }
+
+// Resolves argument-inferred parameters into an implementation signature; NULL-policy binding is separate.
+func BindDeclarationSignature(declaration *declarations.DeclarationSignature, arguments []*semantics.Type) (*FunctionSignature, error) {
+	bindings, matched := declarations.BindTypeSignatures(declaration.Arguments(), arguments)
+	if !matched {
+		return nil, &DeclarationBindingError{unsupported: true, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: declaration argument domains or arity do not match")}
+	}
+	parameters := make([]*semantics.Type, declaration.ArgumentCount())
+	for i := range parameters {
+		typ, err := bindings.Resolve(declaration.ArgumentAt(i))
+		if err != nil {
+			return nil, &DeclarationBindingError{cause: merr.Wrapf(err, "predicate_opt: declaration argument %d", i)}
+		}
+		parameters[i] = typ
+	}
+	result, err := bindings.Resolve(declaration.Result())
+	if err != nil {
+		return nil, &DeclarationBindingError{cause: merr.Wrap(err, "predicate_opt: declaration result")}
+	}
+	return NewFunctionSignature(parameters, result), nil
 }

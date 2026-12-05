@@ -7,6 +7,8 @@ import (
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Verify descriptors are shared exactly while input and output slices cannot mutate the signature.
@@ -62,4 +64,42 @@ func TestDeclarationFromSignature(t *testing.T) {
 			require.Same(t, arg, declaration.ArgumentAt(i).Type())
 		}
 	}
+}
+
+// Verify substitution produces implementation Types without adopting actual outer nullability.
+func TestBindDeclarationSignature(t *testing.T) {
+	text := declarations.NewParameterizedTypeSignature(semantics.NewVarCharType(nil, false), []declarations.TypeSignatureParameter{declarations.VariableParameter("n")}, false)
+	declaration := declarations.NewDeclarationSignature([]*declarations.TypeSignature{text}, text)
+	limit := uint64(32)
+	actual := semantics.NewVarCharType(&limit, true)
+	signature, err := BindDeclarationSignature(declaration, []*semantics.Type{actual})
+	require.NoError(t, err)
+	require.True(t, signature.ArgumentTypeAt(0).Equal(actual.WithNullability(false)))
+	require.True(t, signature.ResultType().Equal(actual.WithNullability(false)))
+	require.True(t, actual.Nullable())
+	fixed := NewFunctionSignature(nil, semantics.BoolTypeNullable)
+	signature, err = BindDeclarationSignature(DeclarationFromSignature(fixed), nil)
+	require.NoError(t, err)
+	require.Zero(t, signature.ArgumentCount())
+	require.Same(t, fixed.ResultType(), signature.ResultType())
+}
+
+// Verify failed argument lookup and post-match result resolution retain different categories even with the same Milvus code.
+func TestDeclarationBindingErrors(t *testing.T) {
+	fixed := declarations.NewConcreteTypeSignature(semantics.BoolType)
+	declaration := declarations.NewDeclarationSignature([]*declarations.TypeSignature{fixed}, fixed)
+	signature, err := BindDeclarationSignature(declaration, []*semantics.Type{semantics.Int64Type})
+	require.Nil(t, signature)
+	var bindingError *DeclarationBindingError
+	require.ErrorAs(t, err, &bindingError)
+	require.True(t, bindingError.Unsupported())
+	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	unsupportedResult := declarations.NewParameterizedTypeSignature(semantics.BoolType, []declarations.TypeSignatureParameter{declarations.LiteralParameter(1)}, false)
+	declaration = declarations.NewDeclarationSignature([]*declarations.TypeSignature{fixed}, unsupportedResult)
+	signature, err = BindDeclarationSignature(declaration, []*semantics.Type{semantics.BoolType})
+	require.Nil(t, signature)
+	require.ErrorAs(t, err, &bindingError)
+	require.False(t, bindingError.Unsupported())
+	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	require.ErrorContains(t, err, "declaration result")
 }
