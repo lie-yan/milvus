@@ -14,9 +14,9 @@ import (
 type LogicalOperator uint8
 
 const (
-	// Binary conjunction, preserving operand order and grouping.
+	// N-ary conjunction, preserving operand order and grouping.
 	And LogicalOperator = iota + 1
-	// Binary disjunction, preserving operand order and grouping.
+	// N-ary disjunction, preserving operand order and grouping.
 	Or
 	// Unary Boolean negation.
 	Not
@@ -42,7 +42,7 @@ func (o LogicalOperator) String() string {
 type LogicalExpression struct {
 	// Complete Boolean result Type.
 	typ *semantics.Type
-	// Boolean operation with fixed arity.
+	// Boolean operation with unary NOT and n-ary AND/OR.
 	operator LogicalOperator
 	// Privately owned ordered slice of immutable operands.
 	children []Expression
@@ -50,15 +50,11 @@ type LogicalExpression struct {
 
 var _ Expression = (*LogicalExpression)(nil)
 
-// Copies Boolean operands, requiring two for AND/OR or one for NOT.
+// Copies Boolean operands, requiring at least two for AND/OR or one for NOT.
 // The operator and operands must be constructed; incompatible arity and Types return typed errors.
 func NewLogicalExpression(operator LogicalOperator, children []Expression) (*LogicalExpression, error) {
 	assertions.True(operator == And || operator == Or || operator == Not, "expected a defined logical operator")
-	arity := 2
-	if operator == Not {
-		arity = 1
-	}
-	if len(children) != arity {
+	if (operator == Not && len(children) != 1) || (operator != Not && len(children) < 2) {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: logical operand count does not match operator")}
 	}
 	nullable := false
@@ -84,7 +80,7 @@ func (e *LogicalExpression) Kind() ExpressionKind { return LogicalKind }
 // Returns ordered immutable operands in a caller-owned slice.
 func (e *LogicalExpression) Children() []Expression { return append([]Expression(nil), e.children...) }
 
-// Returns the fixed operand count without copying them.
+// Returns the operand count without copying them.
 func (e *LogicalExpression) ChildCount() int { return len(e.children) }
 
 // Returns an existing operand; the index must be in range.
@@ -101,9 +97,11 @@ func (e *LogicalExpression) WithChildren(children []Expression) (Expression, err
 	if !e.typ.Equal(replacement.typ) {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: replacement changes logical result Type")}
 	}
-	unchanged := true
-	for i, child := range children {
-		unchanged = unchanged && child == e.children[i]
+	unchanged := len(children) == len(e.children)
+	if unchanged {
+		for i, child := range children {
+			unchanged = unchanged && child == e.children[i]
+		}
 	}
 	if unchanged {
 		return e, nil
@@ -151,7 +149,16 @@ func (e *LogicalExpression) ToExpr() (*planpb.Expr, error) {
 	if e.operator == Or {
 		op = planpb.BinaryExpr_LogicalOr
 	}
-	return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: op, Left: operands[0], Right: operands[1]}}}, nil
+	// Native expressions remain binary; split in order without changing semantic grouping boundaries.
+	var encode func([]*planpb.Expr) *planpb.Expr
+	encode = func(children []*planpb.Expr) *planpb.Expr {
+		if len(children) == 1 {
+			return children[0]
+		}
+		mid := len(children) / 2
+		return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: op, Left: encode(children[:mid]), Right: encode(children[mid:])}}}
+	}
+	return encode(operands), nil
 }
 
 // Marks a package-owned expression variant.
