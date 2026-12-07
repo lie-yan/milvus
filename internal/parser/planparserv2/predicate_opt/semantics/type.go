@@ -251,7 +251,9 @@ func TypeFromTypeSchema(source *schemapb.TypeSchema) *Type {
 			}
 			param := source.TypeParams[0]
 			assertions.True(param != nil && param.Key == "max_length", "expected max_length parameter")
-			assertions.True(param.Value != "" && strings.IndexFunc(param.Value, func(r rune) bool { return r < '0' || r > '9' }) < 0, "max_length requires unsigned decimal digits")
+			if assertions.Enabled {
+				assertions.True(strings.IndexFunc(param.Value, func(r rune) bool { return r < '0' || r > '9' }) < 0, "max_length requires unsigned decimal digits")
+			}
 			bound, err := strconv.ParseUint(param.Value, 10, 64)
 			assertions.True(err == nil, "max_length must fit uint64")
 			return NewVarCharType(&bound, source.Nullable)
