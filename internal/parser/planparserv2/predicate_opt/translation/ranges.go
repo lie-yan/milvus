@@ -1,0 +1,99 @@
+package translation
+
+import (
+	"math"
+
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
+)
+
+// Expands a numeric range into lower then upper comparisons, sharing one immutable reference.
+func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+	node := source.GetBinaryRangeExpr()
+	assertions.True(node != nil && node.LowerValue != nil && node.UpperValue != nil, "expected populated range operands")
+	assertions.True(node.LowerTemplateVariableName == "" && node.UpperTemplateVariableName == "", "expected bound range values")
+	if len(node.ProtoReflect().GetUnknown()) != 0 {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unknown range semantics")
+	}
+	reference, err := t.translateReference(node.ColumnInfo, nil)
+	if err != nil {
+		return nil, err
+	}
+	_, integer := reference.Type().IntegerWidth()
+	_, floating := reference.Type().FloatWidth()
+	if !integer && !floating {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: range requires a known numeric domain")
+	}
+	typ := semantics.BoolType.WithNullability(reference.Type().Nullable())
+	if assertions.Enabled {
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected range result Type consistent with its field")
+	}
+	if len(node.LowerValue.ProtoReflect().GetUnknown()) != 0 || len(node.UpperValue.ProtoReflect().GetUnknown()) != 0 {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unknown range bound metadata")
+	}
+	if !rangeBoundRepresentable(node.LowerValue, reference.Type()) || !rangeBoundRepresentable(node.UpperValue, reference.Type()) {
+		return expressions.NewOpaqueExpression(source, typ, "range with native-only bounds"), nil
+	}
+	if assertions.Enabled {
+		var ordered, equal bool
+		if integer {
+			ordered, equal = node.LowerValue.GetInt64Val() <= node.UpperValue.GetInt64Val(), node.LowerValue.GetInt64Val() == node.UpperValue.GetInt64Val()
+		} else {
+			ordered, equal = node.LowerValue.GetFloatVal() <= node.UpperValue.GetFloatVal(), node.LowerValue.GetFloatVal() == node.UpperValue.GetFloatVal()
+		}
+		assertions.True(ordered && (!equal || (node.LowerInclusive && node.UpperInclusive)), "expected ordered range endpoints")
+	}
+	lower, upper := functionutils.GreaterThan, functionutils.LessThan
+	if node.LowerInclusive {
+		lower = functionutils.GreaterThanOrEqual
+	}
+	if node.UpperInclusive {
+		upper = functionutils.LessThanOrEqual
+	}
+	operators := [2]functionutils.OperatorType{lower, upper}
+	children := make([]expressions.Expression, 0, 2)
+	for i, bound := range []*planpb.GenericValue{node.LowerValue, node.UpperValue} {
+		literal, err := translateInlineLiteral(bound, reference.Type())
+		if err != nil {
+			return nil, err
+		}
+		call, err := t.bindComparisonCall(operators[i], reference, literal, typ)
+		if err != nil {
+			if missingOverload(err) {
+				return expressions.NewOpaqueExpression(source, typ, "range without comparison overload"), nil
+			}
+			return nil, err
+		}
+		children = append(children, call)
+	}
+	logical, err := expressions.NewLogicalExpression(expressions.And, children)
+	if err != nil {
+		return nil, err
+	}
+	return logical, nil
+}
+
+// Selects whole-range preservation for native numeric bounds that cannot be copied into the field's exact domain.
+func rangeBoundRepresentable(value *planpb.GenericValue, typ *semantics.Type) bool {
+	assertions.True(value.Val != nil, "expected a present range bound")
+	if width, integer := typ.IntegerWidth(); integer {
+		payload, ok := value.Val.(*planpb.GenericValue_Int64Val)
+		assertions.True(ok && payload != nil, "expected an integer range bound")
+		if width == 64 {
+			return true
+		}
+		limit := int64(1) << (width - 1)
+		return payload.Int64Val >= -limit && payload.Int64Val < limit
+	}
+	if _, integer := value.Val.(*planpb.GenericValue_Int64Val); integer {
+		return false
+	}
+	payload, ok := value.Val.(*planpb.GenericValue_FloatVal)
+	assertions.True(ok && payload != nil, "expected a floating-point range bound")
+	width, _ := typ.FloatWidth()
+	return !math.IsNaN(payload.FloatVal) && (width != 32 || float64(float32(payload.FloatVal)) == payload.FloatVal)
+}

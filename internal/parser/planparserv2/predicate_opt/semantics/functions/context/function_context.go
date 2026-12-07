@@ -47,6 +47,11 @@ func NewFunctionContext(catalog *FunctionCatalog, registrations []Implementation
 	return c
 }
 
+// Resolves a qualified name independently of evaluator availability.
+func (c *FunctionContext) LookupFunction(name functionutils.FunctionName, arguments []*semantics.Type) (*FunctionHandle, error) {
+	return c.catalog.LookupFunction(name, arguments)
+}
+
 // Resolves a built-in independently of execution availability.
 func (c *FunctionContext) LookupBuiltInFunction(name functionutils.BuiltInFunctionName, arguments []*semantics.Type) (*FunctionHandle, error) {
 	return c.catalog.LookupBuiltInFunction(name, arguments)

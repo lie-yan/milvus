@@ -50,11 +50,13 @@ func NewBool(typ *Type, value bool) *Value {
 // Requires a payload within the declared signed width; debug builds assert the range without conversion.
 func NewInteger(typ *Type, value int64) *Value {
 	assertValidType(typ)
-	width, ok := typ.IntegerWidth()
-	assertions.True(ok, "constructor requires a signed-integer Type")
-	if assertions.Enabled && width < 64 {
-		limit := int64(1) << (width - 1)
-		assertions.True(value >= -limit && value < limit, "integer exceeds declared width")
+	if assertions.Enabled {
+		width, ok := typ.IntegerWidth()
+		assertions.True(ok, "constructor requires a signed-integer Type")
+		if width < 64 {
+			limit := int64(1) << (width - 1)
+			assertions.True(value >= -limit && value < limit, "integer exceeds declared width")
+		}
 	}
 	return &Value{typ: typ, value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: value}}}
 }
@@ -62,12 +64,13 @@ func NewInteger(typ *Type, value int64) *Value {
 // Requires exact Float32 representability and canonicalizes NaNs while preserving infinities and signed zeros.
 func NewFloat(typ *Type, value float64) *Value {
 	assertValidType(typ)
-	width, ok := typ.FloatWidth()
-	assertions.True(ok, "constructor requires a Float or Double Type")
 	if math.IsNaN(value) {
 		value = math.Float64frombits(0x7ff8000000000000)
-	} else if assertions.Enabled {
-		assertions.True(width != 32 || float64(float32(value)) == value, "float is not exactly representable at declared width")
+	}
+	if assertions.Enabled {
+		width, ok := typ.FloatWidth()
+		assertions.True(ok, "constructor requires a Float or Double Type")
+		assertions.True(width != 32 || math.IsNaN(value) || float64(float32(value)) == value, "float is not exactly representable at declared width")
 	}
 	return &Value{typ: typ, value: &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: value}}}
 }
@@ -75,8 +78,10 @@ func NewFloat(typ *Type, value float64) *Value {
 // Preserves string bytes; the caller must satisfy the declared byte bound, asserted in debug builds.
 func NewVarChar(typ *Type, value string) *Value {
 	assertValueKind(typ, schemapb.DataType_VarChar)
-	limit, bounded := typ.MaxBytes()
-	assertions.True(!bounded || uint64(len(value)) <= limit, "string exceeds declared byte bound")
+	if assertions.Enabled {
+		limit, bounded := typ.MaxBytes()
+		assertions.True(!bounded || uint64(len(value)) <= limit, "string exceeds declared byte bound")
+	}
 	return &Value{typ: typ, value: &planpb.GenericValue{Val: &planpb.GenericValue_StringVal{StringVal: value}}}
 }
 
@@ -148,17 +153,19 @@ func (v *Value) Bool() bool {
 
 // Returns a present signed-integer payload; timestamps require UnixMicros.
 func (v *Value) Integer() int64 {
-	assertions.True(!v.null, "Integer requires a present Value")
-	_, ok := v.typ.IntegerWidth()
-	assertions.True(ok, "Integer requires a signed-integer Type")
+	if assertions.Enabled {
+		_, ok := v.typ.IntegerWidth()
+		assertions.True(!v.null && ok, "expected a present value of signed-integer Type")
+	}
 	return v.value.GetInt64Val()
 }
 
 // Returns a present Float or Double payload in a float64 carrier.
 func (v *Value) Float() float64 {
-	assertions.True(!v.null, "Float requires a present Value")
-	_, ok := v.typ.FloatWidth()
-	assertions.True(ok, "Float requires a Float or Double Type")
+	if assertions.Enabled {
+		_, ok := v.typ.FloatWidth()
+		assertions.True(!v.null && ok, "expected a present value of Float or Double Type")
+	}
 	return v.value.GetFloatVal()
 }
 
@@ -195,7 +202,6 @@ func (v *Value) ElementCount() int {
 // Returns an immutable array child; the index must be within ElementCount.
 func (v *Value) ElementAt(index int) *Value {
 	v.assertPresent(schemapb.DataType_Array)
-	assertions.True(index >= 0 && index < v.ElementCount(), "array index out of bounds")
 	if v.value != nil {
 		typ, _ := v.typ.Element()
 		return &Value{typ: typ, value: v.value.GetArrayVal().Array[index]}
@@ -296,7 +302,6 @@ func (v *Value) String() string {
 // Snapshots a well-formed, acyclic native value under a matching constructed Type.
 // Requires a supported payload with no unknown schema extensions; constructors own domain and payload assertions.
 func ValueFromGenericValue(typ *Type, source *planpb.GenericValue) *Value {
-	assertValidType(typ)
 	assertions.True(source != nil && source.Val != nil, "expected a present native value")
 	switch payload := source.Val.(type) {
 	case *planpb.GenericValue_BoolVal:

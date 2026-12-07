@@ -1,0 +1,46 @@
+package translation
+
+import (
+	"errors"
+
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	functioncontext "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
+)
+
+// Recognizes only missing compatible overloads, not ambiguity or contract failures sharing the same code.
+func missingOverload(err error) bool {
+	var lookup *functioncontext.CatalogError
+	return errors.As(err, &lookup) && lookup.Category() == functioncontext.UnsupportedLookup
+}
+
+// Retains plain-array length predicates without imposing a nonexistent right arithmetic operand.
+func (t *Translator) preserveArrayLengthComparison(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+	node := source.GetBinaryArithOpEvalRangeExpr()
+	field, err := t.resolveColumn(node.ColumnInfo)
+	if err != nil {
+		return nil, err
+	}
+	if field.DataType != schemapb.DataType_Array || len(field.ProtoReflect().GetUnknown()) != 0 {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: array length fallback requires a plain array field")
+	}
+	assertions.True(node.Value != nil, "expected an array length comparison value")
+	typ := semantics.BoolType.WithNullability(field.Nullable)
+	if assertions.Enabled {
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected array length comparison result Type")
+	}
+	return expressions.NewOpaqueExpression(source, typ, "array length comparison"), nil
+}
+
+// Preserves a native predicate with conservative nullability without interpreting its operands.
+func preserveOpaquePredicate(source *planpb.Expr, expectedType *semantics.Type, label string) *expressions.OpaqueExpression {
+	if assertions.Enabled {
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected a conservative nullable Bool predicate Type")
+	}
+	return expressions.NewOpaqueExpression(source, semantics.BoolTypeNullable, label)
+}
