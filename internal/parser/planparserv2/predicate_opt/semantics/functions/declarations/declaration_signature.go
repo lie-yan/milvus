@@ -1,6 +1,9 @@
 package declarations
 
-import "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
+import (
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+)
 
 // Describes immutable argument and result signatures in one literal-variable scope.
 // Instances require construction; the zero value is invalid.
@@ -25,6 +28,11 @@ func NewDeclarationSignature(arguments []*TypeSignature, result *TypeSignature) 
 		})
 	}
 	return &DeclarationSignature{arguments: append([]*TypeSignature(nil), arguments...), result: result}
+}
+
+// Matches arguments against privately owned signatures without copying their slice.
+func (s *DeclarationSignature) BindArguments(actual []*semantics.Type) (*SignatureBindings, bool) {
+	return BindTypeSignatures(s.arguments, actual)
 }
 
 // Returns an independent slice sharing immutable signatures.

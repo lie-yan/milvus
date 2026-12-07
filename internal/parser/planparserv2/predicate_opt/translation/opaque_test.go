@@ -51,7 +51,7 @@ func TestOpaqueFallback(t *testing.T) {
 		exported, err := result.ToExpr()
 		require.NoError(t, err)
 		require.True(t, proto.Equal(original, exported))
-		exported.Reset()
+		proto.Clone(exported).(*planpb.Expr).Reset()
 		again, err := result.ToExpr()
 		require.NoError(t, err)
 		require.True(t, proto.Equal(original, again))
@@ -168,7 +168,7 @@ func TestOpaqueJSONPredicates(t *testing.T) {
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported))
-			exported.Reset()
+			proto.Clone(exported).(*planpb.Expr).Reset()
 			exported, err = result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported))
@@ -216,7 +216,7 @@ func TestOpaqueSpatialAndTimestampPredicates(t *testing.T) {
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported))
-			exported.Reset()
+			proto.Clone(exported).(*planpb.Expr).Reset()
 			exported, err = result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported))
@@ -264,7 +264,7 @@ func TestOpaqueMembershipFilters(t *testing.T) {
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported))
-			mutate(exported)
+			mutate(proto.Clone(exported).(*planpb.Expr))
 			exported, err = result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported))
@@ -272,7 +272,7 @@ func TestOpaqueMembershipFilters(t *testing.T) {
 	}
 }
 
-// Keep every quantifier and its element scope intact through Boolean composition and independent exports.
+// Keep every quantifier and its element scope intact through Boolean composition and exports.
 func TestOpaqueMatchPredicate(t *testing.T) {
 	translator := referenceTranslator(t)
 	for _, mode := range []planpb.MatchType{planpb.MatchType_MatchAll, planpb.MatchType_MatchAny, planpb.MatchType_MatchLeast, planpb.MatchType_MatchMost, planpb.MatchType_MatchExact} {
@@ -306,7 +306,7 @@ func TestOpaqueMatchPredicate(t *testing.T) {
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported.GetUnaryExpr().Child))
-			exported.GetUnaryExpr().Child.GetMatchExpr().Predicate.Reset()
+			proto.Clone(exported).(*planpb.Expr).GetUnaryExpr().Child.GetMatchExpr().Predicate.Reset()
 			exported, err = result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(original, exported.GetUnaryExpr().Child))

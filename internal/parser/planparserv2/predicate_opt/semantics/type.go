@@ -19,6 +19,8 @@ type Type struct {
 	schema *schemapb.TypeSchema
 	// Ordered terminal Struct layout; nil for other leaves.
 	fields []StructField
+	// Retained immutable element view; nil for leaves.
+	element *Type
 }
 
 // An ordered, named member of a structural Type.
@@ -93,7 +95,7 @@ func NewArrayType(element *Type, nullable bool) *Type {
 	assertValidType(element)
 	return &Type{schema: &schemapb.TypeSchema{
 		Kind: &schemapb.TypeSchema_ArrayElement{ArrayElement: element.schema}, Nullable: nullable,
-	}, fields: element.fields}
+	}, fields: element.fields, element: element}
 }
 
 // Copies an ordered layout with unique nonempty names and valid child Types.
@@ -118,7 +120,7 @@ func (t *Type) Kind() schemapb.DataType {
 	if _, ok := t.schema.Kind.(*schemapb.TypeSchema_ArrayElement); ok {
 		return schemapb.DataType_Array
 	}
-	return t.schema.GetLeafType()
+	return t.schema.Kind.(*schemapb.TypeSchema_LeafType).LeafType
 }
 
 // Reports outer nullability only.
@@ -154,10 +156,7 @@ func (t *Type) FloatWidth() (int, bool) {
 
 // Returns an immutable view over one array element level, or (nil, false) for non-arrays.
 func (t *Type) Element() (*Type, bool) {
-	if t.Kind() != schemapb.DataType_Array {
-		return nil, false
-	}
-	return &Type{schema: t.schema.GetArrayElement(), fields: t.fields}, true
+	return t.element, t.element != nil
 }
 
 // Returns a read-only view of a Struct's layout, including a non-nil slice for an empty Struct.
@@ -196,32 +195,39 @@ func (t *Type) WithNullability(nullable bool) *Type {
 	}
 	return &Type{schema: &schemapb.TypeSchema{
 		Kind: t.schema.Kind, TypeParams: t.schema.TypeParams, Nullable: nullable,
-	}, fields: t.fields}
+	}, fields: t.fields, element: t.element}
 }
 
 // Compares shape, parameters, ordered field names and all nullability.
 func (t *Type) Equal(other *Type) bool {
-	return t.Nullable() == other.Nullable() && t.EqualIgnoringOuterNullability(other)
+	return t == other || t.Nullable() == other.Nullable() && t.EqualIgnoringOuterNullability(other)
 }
 
 // Compares shape, parameters and ordered fields, ignoring only root nullability.
 func (t *Type) EqualIgnoringOuterNullability(other *Type) bool {
-	if t.Kind() != other.Kind() {
+	if t == other {
+		return true
+	}
+	kind := t.Kind()
+	if kind != other.Kind() {
 		return false
 	}
-	if a, ok := t.Element(); ok {
-		b, _ := other.Element()
-		return a.Equal(b)
-	}
-	a, aBounded := t.MaxBytes()
-	b, bBounded := other.MaxBytes()
-	if a != b || aBounded != bBounded || len(t.fields) != len(other.fields) {
-		return false
-	}
-	for i, f := range t.fields {
-		g := other.fields[i]
-		if f.Name != g.Name || !f.Type.Equal(g.Type) {
+	switch kind {
+	case schemapb.DataType_Array:
+		return t.element.Equal(other.element)
+	case schemapb.DataType_VarChar:
+		a, b := t.schema.TypeParams, other.schema.TypeParams
+		// Constructors and schema imports normalize bounds to decimal.
+		return len(a) == len(b) && (len(a) == 0 || a[0].Value == b[0].Value)
+	case schemapb.DataType_Struct:
+		if len(t.fields) != len(other.fields) {
 			return false
+		}
+		for i, f := range t.fields {
+			g := other.fields[i]
+			if f.Name != g.Name || !f.Type.Equal(g.Type) {
+				return false
+			}
 		}
 	}
 	return true

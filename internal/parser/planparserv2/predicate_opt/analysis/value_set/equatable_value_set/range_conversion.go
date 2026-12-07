@@ -51,13 +51,12 @@ func (s *EquatableValueSet) ToSortedRangeSet() (*sorted_range_set.SortedRangeSet
 // Filters finite entries against a range region, retaining a finite inclusion result.
 func (s *EquatableValueSet) filterByRange(region *sorted_range_set.SortedRangeSet, keepMembers bool) value_set.ValueSet {
 	retained := make([]*semantics.Value, 0)
-	for _, value := range s.Values() {
+	for _, value := range s.elements.values {
 		member := region.Contains(value)
 		if member == keepMembers {
 			retained = append(retained, value)
 		}
 	}
-	result, err := NewEquatableValueSet(s.typ, retained)
-	assertions.True(err == nil, "retained entries must preserve the domain")
-	return result
+	// Filtering preserves normalization, uniqueness and order in independently owned storage.
+	return newSet(s.typ, valueArray{values: retained, ordered: s.elements.ordered}, true)
 }

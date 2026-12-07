@@ -72,9 +72,9 @@ func (e *OpaqueExpression) String() string {
 	return fmt.Sprintf("opaque(type=%s, name=%q)", e.typ, e.displayName)
 }
 
-// Returns a fresh owned copy of the complete retained subtree.
+// Returns the retained subtree for terminal export; callers must not mutate it while retaining the expression.
 func (e *OpaqueExpression) ToExpr() (*planpb.Expr, error) {
-	return proto.Clone(e.expr).(*planpb.Expr), nil
+	return e.expr, nil
 }
 
 // Marks a package-owned expression variant.

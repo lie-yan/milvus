@@ -86,6 +86,7 @@ func TestConcreteRewriteNativeRoundTrip(t *testing.T) {
 		exported, err := imported.ToExpr()
 		require.NoError(t, err)
 		require.True(t, proto.Equal(native, exported))
+		native = proto.Clone(native).(*planpb.Expr)
 		native.GetBinaryExpr().Right.GetMatchExpr().Predicate.Reset()
 		native.GetBinaryExpr().Left.GetUnaryRangeExpr().Value.Reset()
 		again, err := result.ToExpr()

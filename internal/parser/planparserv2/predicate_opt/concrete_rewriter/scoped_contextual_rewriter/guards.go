@@ -14,7 +14,12 @@ import (
 type occurrencePath []int
 
 // Extends a path with independently owned storage.
-func (p occurrencePath) extended(index int) occurrencePath { return append(slices.Clone(p), index) }
+func (p occurrencePath) extended(index int) occurrencePath {
+	path := make(occurrencePath, len(p)+1)
+	copy(path, p)
+	path[len(p)] = index
+	return path
+}
 
 // Includes equality, identifying either the frozen guard or one of its protected ancestors.
 func (p occurrencePath) isPrefixOf(other occurrencePath) bool {
