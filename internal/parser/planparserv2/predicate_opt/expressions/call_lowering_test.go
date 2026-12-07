@@ -46,8 +46,7 @@ func loweringCall(t *testing.T, operator functionutils.OperatorType, builtin fun
 // Verify operator arithmetic with optional built-in names preserve direction, specialization and rewritten inline values.
 func TestArithmeticCallExport(t *testing.T) {
 	field := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, semantics.Int64TypeNullable, "field")
-	value, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
-	require.NoError(t, err)
+	value := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
 	for _, test := range []struct {
 		operator functionutils.OperatorType
 		builtin  functionutils.BuiltInFunctionName
@@ -72,8 +71,7 @@ func TestArithmeticCallExport(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, planpb.OpType_GreaterThan, native.GetBinaryArithOpEvalRangeExpr().Op)
 			require.Equal(t, test.native, native.GetBinaryArithOpEvalRangeExpr().ArithOp)
-			updated, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 3))
-			require.NoError(t, err)
+			updated := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 3))
 			changed, err := arithmetic.WithChildren([]Expression{field, updated})
 			require.NoError(t, err)
 			comparison = loweringCall(t, functionutils.Equal, "", semantics.BoolType, changed, value)
@@ -91,8 +89,7 @@ func TestArithmeticCallExport(t *testing.T) {
 	// Mixed arithmetic promotes the inline operand without changing its semantic integer Value.
 	realField := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Float}, semantics.Float32Type, "real")
 	arithmetic := loweringCall(t, functionutils.Subtract, "", semantics.Float64Type, realField, value)
-	realValue, err := NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, 1.5))
-	require.NoError(t, err)
+	realValue := NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, 1.5))
 	comparison := loweringCall(t, functionutils.Equal, "", semantics.BoolType, arithmetic, realValue)
 	native, err := comparison.ToExpr()
 	require.NoError(t, err)
@@ -103,10 +100,8 @@ func TestArithmeticCallExport(t *testing.T) {
 // Distinguish scalar carrier construction from unsupported specialized predicate shapes.
 func TestArithmeticExportRefusals(t *testing.T) {
 	field := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, semantics.Int64Type, "field")
-	value, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
-	require.NoError(t, err)
-	zero, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 0))
-	require.NoError(t, err)
+	value := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
+	zero := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 0))
 	reversed := loweringCall(t, functionutils.Subtract, "", semantics.Int64Type, value, field)
 	native, err := reversed.ToExpr()
 	require.NoError(t, err)
@@ -140,10 +135,8 @@ func TestDedicatedBuiltInExport(t *testing.T) {
 	arrayType := semantics.NewArrayType(semantics.Int64Type, true)
 	field := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true}, arrayType, "array")
 	value := semantics.NewInteger(semantics.Int64Type, 2)
-	literal, err := NewLiteralExpression(value)
-	require.NoError(t, err)
-	candidates, err := NewLiteralExpression(semantics.NewArray(arrayType.WithNullability(false), []*semantics.Value{value, semantics.NewInteger(semantics.Int64Type, 1), value}))
-	require.NoError(t, err)
+	literal := NewLiteralExpression(value)
+	candidates := NewLiteralExpression(semantics.NewArray(arrayType.WithNullability(false), []*semantics.Value{value, semantics.NewInteger(semantics.Int64Type, 1), value}))
 	for _, test := range []struct {
 		name      functionutils.BuiltInFunctionName
 		op        planpb.JSONContainsExpr_JSONOp

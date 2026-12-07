@@ -15,17 +15,14 @@ import (
 
 func flattenLogical(t *testing.T, op expressions.LogicalOperator, children ...expressions.Expression) *expressions.LogicalExpression {
 	t.Helper()
-	node, err := expressions.NewLogicalExpression(op, children)
-	require.NoError(t, err)
+	node := expressions.NewLogicalExpression(op, children)
 	return node
 }
 
 // Preserve ordered occurrences, complete Types and opaque boundaries while flattening both operators.
 func TestLogicalFlattening(t *testing.T) {
-	a, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	b, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))
-	require.NoError(t, err)
+	a := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	b := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))
 	opaque := expressions.NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}, semantics.BoolType, "opaque")
 	for _, op := range []expressions.LogicalOperator{expressions.And, expressions.Or} {
 		t.Run(op.String(), func(t *testing.T) {
@@ -61,10 +58,8 @@ func (r *flattenObserver) RewriteExpression(node expressions.Expression, _ struc
 
 // Traverse NOT and opposite-operator boundaries once, and publish no result after a boundary failure.
 func TestLogicalFlatteningBoundaries(t *testing.T) {
-	a, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	b, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
-	require.NoError(t, err)
+	a := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	b := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
 	opposite := flattenLogical(t, expressions.Or, a, flattenLogical(t, expressions.Or, b, a))
 	not := flattenLogical(t, expressions.Not, opposite)
 	root := flattenLogical(t, expressions.And, flattenLogical(t, expressions.And, a, not), b)
@@ -87,8 +82,7 @@ func TestLogicalFlatteningBoundaries(t *testing.T) {
 
 // A long matching chain is collected iteratively and rebuilt as one flat group.
 func TestLogicalFlatteningDeepRegion(t *testing.T) {
-	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
+	leaf := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	var root expressions.Expression = leaf
 	const count = 4096
 	for i := 1; i < count; i++ {

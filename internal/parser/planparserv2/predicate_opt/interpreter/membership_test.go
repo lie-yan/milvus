@@ -18,8 +18,7 @@ func equalityMetadata() *functions.FunctionMetadata {
 }
 func membership(t *testing.T, args ...expressions.Expression) *expressions.SpecialFormExpression {
 	t.Helper()
-	node, err := expressions.NewSpecialFormExpression(expressions.In, args)
-	require.NoError(t, err)
+	node := expressions.NewSpecialFormExpression(expressions.In, args)
 	return node
 }
 

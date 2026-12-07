@@ -49,13 +49,11 @@ type SpecialFormExpression struct {
 
 var _ Expression = (*SpecialFormExpression)(nil)
 
-// Copies operands and derives the Boolean result Type without evaluation or coercion.
+// Copies operands and derives the Boolean result Type under asserted form, arity and operand preconditions.
 // IN requires a target and matching candidate domains ignoring only outer nullability; IS_NULL requires one operand.
-func NewSpecialFormExpression(form SpecialForm, arguments []Expression) (*SpecialFormExpression, error) {
+func NewSpecialFormExpression(form SpecialForm, arguments []Expression) *SpecialFormExpression {
 	assertions.True(form == In || form == IsNull, "expected a defined special form")
-	if len(arguments) == 0 || (form == IsNull && len(arguments) != 1) {
-		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: special form operand count is invalid")}
-	}
+	assertions.True(len(arguments) > 0 && (form != IsNull || len(arguments) == 1), "special form operand count must match form")
 	if assertions.Enabled {
 		for _, argument := range arguments {
 			assertions.True(argument != nil, "expected a constructed special form operand")
@@ -66,14 +64,14 @@ func NewSpecialFormExpression(form SpecialForm, arguments []Expression) (*Specia
 		target := arguments[0].Type()
 		nullable := target.Nullable()
 		for _, candidate := range arguments[1:] {
-			if !target.EqualIgnoringOuterNullability(candidate.Type()) {
-				return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: IN candidate domain differs from target")}
+			if assertions.Enabled {
+				assertions.True(target.EqualIgnoringOuterNullability(candidate.Type()), "IN candidate domain must match target")
 			}
 			nullable = nullable || candidate.Type().Nullable()
 		}
 		typ = typ.WithNullability(nullable)
 	}
-	return &SpecialFormExpression{form: form, typ: typ, arguments: append([]Expression(nil), arguments...)}, nil
+	return &SpecialFormExpression{form: form, typ: typ, arguments: append([]Expression(nil), arguments...)}
 }
 
 // Returns the membership or NULL-test discriminator.
@@ -101,10 +99,23 @@ func (e *SpecialFormExpression) ChildAt(index int) Expression {
 // Preserves the form and complete result Type, reusing unchanged operand pointers.
 // IN candidate counts may change provided the target and typing contracts remain valid.
 func (e *SpecialFormExpression) WithChildren(children []Expression) (Expression, error) {
-	replacement, err := NewSpecialFormExpression(e.form, children)
-	if err != nil {
-		return nil, err
+	if len(children) == 0 || (e.form == IsNull && len(children) != 1) {
+		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: special form operand count is invalid")}
 	}
+	if assertions.Enabled {
+		for _, child := range children {
+			assertions.True(child != nil, "expected a constructed special form operand")
+		}
+	}
+	if e.form == In {
+		target := children[0].Type()
+		for _, candidate := range children[1:] {
+			if !target.EqualIgnoringOuterNullability(candidate.Type()) {
+				return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: IN candidate domain differs from target")}
+			}
+		}
+	}
+	replacement := NewSpecialFormExpression(e.form, children)
 	if !e.typ.Equal(replacement.typ) {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: replacement changes special form result Type")}
 	}

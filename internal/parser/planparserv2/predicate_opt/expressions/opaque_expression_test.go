@@ -13,8 +13,7 @@ import (
 
 // Verify opaque occurrence identity and leaf behavior without exposing native descendants.
 func TestOpaqueExpression(t *testing.T) {
-	literal, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
+	literal := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	child, err := literal.ToExpr()
 	require.NoError(t, err)
 	source := &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5, Predicate: child}}}

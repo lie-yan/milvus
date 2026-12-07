@@ -21,19 +21,19 @@ type LiteralExpression struct {
 
 var _ Expression = (*LiteralExpression)(nil)
 
-// Shares a constructed Value and creates an owned native literal, refusing unsupported encodings.
+// Shares a constructed Value and creates an owned native literal; encoding support is an asserted precondition.
 // NULL, structs, composites containing either, and invalid UTF-8 strings have no supported encoding here.
-func NewLiteralExpression(value *semantics.Value) (*LiteralExpression, error) {
+func NewLiteralExpression(value *semantics.Value) *LiteralExpression {
 	assertions.True(value != nil, "expected a constructed Value")
-	if !literalEncodable(value) {
-		return nil, &ExpressionError{category: UnsupportedExpression, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: Value has no supported native literal encoding")}
+	if assertions.Enabled {
+		assertions.True(LiteralEncodable(value), "expected a supported native literal encoding")
 	}
 	carrier := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: value.ToGenericValue()}}}
-	return &LiteralExpression{native: &nativeBinding{typ: value.Type(), carrier: carrier}, value: value}, nil
+	return &LiteralExpression{native: &nativeBinding{typ: value.Type(), carrier: carrier}, value: value}
 }
 
-// Checks encoding capability before calling the assertion-based native Value exporter.
-func literalEncodable(value *semantics.Value) bool {
+// Reports native encoding support for a constructed Value, including nested elements.
+func LiteralEncodable(value *semantics.Value) bool {
 	if value.IsNull() {
 		return false
 	}
@@ -44,7 +44,7 @@ func literalEncodable(value *semantics.Value) bool {
 		return utf8.ValidString(value.VarChar())
 	case schemapb.DataType_Array:
 		for i := 0; i < value.ElementCount(); i++ {
-			if !literalEncodable(value.ElementAt(i)) {
+			if !LiteralEncodable(value.ElementAt(i)) {
 				return false
 			}
 		}

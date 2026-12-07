@@ -1,8 +1,6 @@
 package concrete_rewriter
 
 import (
-	"errors"
-
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/interpreter"
@@ -44,14 +42,10 @@ func (r *FoldingRewriter) RewriteExpression(node expressions.Expression, context
 		if literal, ok := node.(*expressions.LiteralExpression); ok && literal.Value().Equal(value) {
 			return utils.Some(node), nil
 		}
-		literal, err := expressions.NewLiteralExpression(value)
-		if err != nil {
-			var failure *expressions.ExpressionError
-			if errors.As(err, &failure) && failure.Category() == expressions.UnsupportedExpression {
-				return utils.Some(node), nil
-			}
-			return absent, err
+		if !expressions.LiteralEncodable(value) {
+			return utils.Some(node), nil
 		}
+		literal := expressions.NewLiteralExpression(value)
 		return utils.Some[expressions.Expression](literal), nil
 	}
 	residual, _ := result.Residual()

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
@@ -14,18 +15,15 @@ import (
 
 // Verify fixed arities, conservative typing, slice ownership and native operator/operand order.
 func TestLogicalExpression(t *testing.T) {
-	left, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	right, err := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))
-	require.NoError(t, err)
+	left := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	right := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))
 	for _, operator := range []LogicalOperator{And, Or, Not} {
 		t.Run(operator.String(), func(t *testing.T) {
 			args := []Expression{left, right}
 			if operator == Not {
 				args = []Expression{right}
 			}
-			expression, err := NewLogicalExpression(operator, args)
-			require.NoError(t, err)
+			expression := NewLogicalExpression(operator, args)
 			require.Equal(t, operator, expression.Operator())
 			require.Equal(t, LogicalKind, expression.Kind())
 			require.True(t, expression.Type().Equal(semantics.BoolTypeNullable))
@@ -65,24 +63,17 @@ func TestLogicalExpression(t *testing.T) {
 
 // Verify semantic identity, exact result-Type preservation and refusal of invalid rewrite operands.
 func TestLogicalRebuilding(t *testing.T) {
-	a, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	b, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
-	require.NoError(t, err)
-	nullable, err := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, true))
-	require.NoError(t, err)
-	integer, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
-	require.NoError(t, err)
-	expression, err := NewLogicalExpression(And, []Expression{a, b})
-	require.NoError(t, err)
-	same, err := NewLogicalExpression(And, []Expression{a, b})
-	require.NoError(t, err)
+	a := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	b := NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
+	nullable := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, true))
+	integer := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	expression := NewLogicalExpression(And, []Expression{a, b})
+	same := NewLogicalExpression(And, []Expression{a, b})
 	require.True(t, expression.Equal(same))
 	swapped, err := expression.WithChildren([]Expression{b, a})
 	require.NoError(t, err)
 	require.False(t, expression.Equal(swapped))
-	otherOperator, err := NewLogicalExpression(Or, []Expression{a, b})
-	require.NoError(t, err)
+	otherOperator := NewLogicalExpression(Or, []Expression{a, b})
 	require.False(t, expression.Equal(otherOperator))
 	for _, children := range [][]Expression{{a}, {a, integer}, {a, nullable}} {
 		_, err := expression.WithChildren(children)
@@ -107,12 +98,10 @@ func TestLogicalExportRefusal(t *testing.T) {
 	ctx := context.NewFunctionContext(callTestCatalog(), nil)
 	handle, err := ctx.ComparisonFunction(functionutils.Equal, semantics.Int64Type, semantics.Int64Type)
 	require.NoError(t, err)
-	literal, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
-	require.NoError(t, err)
+	literal := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
 	call, err := NewCallExpression(ctx, handle, []Expression{literal, literal})
 	require.NoError(t, err)
-	expression, err := NewLogicalExpression(Not, []Expression{call})
-	require.NoError(t, err)
+	expression := NewLogicalExpression(Not, []Expression{call})
 	native, err := expression.ToExpr()
 	require.Nil(t, native)
 	var failure *ExpressionError
@@ -122,13 +111,10 @@ func TestLogicalExportRefusal(t *testing.T) {
 
 // N-ary rebuilding retains all operands and exports an ordered owned binary native tree.
 func TestLogicalFlatOperands(t *testing.T) {
-	a, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	b, err := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))
-	require.NoError(t, err)
+	a := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	b := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))
 	for _, operator := range []LogicalOperator{And, Or} {
-		node, err := NewLogicalExpression(operator, []Expression{a, b})
-		require.NoError(t, err)
+		node := NewLogicalExpression(operator, []Expression{a, b})
 		flat, err := node.WithChildren([]Expression{a, b, a, b, a})
 		require.NoError(t, err)
 		require.Equal(t, 5, flat.ChildCount())
@@ -164,5 +150,25 @@ func TestLogicalFlatOperands(t *testing.T) {
 		again, err := flat.ToExpr()
 		require.NoError(t, err)
 		require.NotNil(t, again.GetBinaryExpr())
+	}
+}
+
+// Invalid operator, arity and operand inputs are constructor precondition failures.
+func TestLogicalConstructionAssertions(t *testing.T) {
+	if !assertions.Enabled {
+		t.Skip("debug assertions only")
+	}
+	boolean := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	integer := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	for _, test := range []struct {
+		op       LogicalOperator
+		children []Expression
+	}{
+		{0, []Expression{boolean, boolean}},
+		{And, nil}, {Or, []Expression{boolean}},
+		{Not, nil}, {Not, []Expression{boolean, boolean}},
+		{And, []Expression{boolean, nil}}, {Not, []Expression{integer}},
+	} {
+		require.Panics(t, func() { NewLogicalExpression(test.op, test.children) })
 	}
 }

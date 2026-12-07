@@ -38,6 +38,12 @@ type RewriteError struct {
 	cause error
 }
 
+// Classifies invalid replacement evidence while retaining its nonnil typed cause.
+func NewInvalidReplacementError(cause error) *RewriteError {
+	assertions.True(cause != nil, "expected a typed replacement failure cause")
+	return &RewriteError{category: InvalidReplacement, cause: cause}
+}
+
 // Returns the rule-contract classification.
 func (e *RewriteError) Category() RewriteErrorCategory { return e.category }
 

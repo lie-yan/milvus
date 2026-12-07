@@ -40,13 +40,10 @@ func (r literalRule) RewriteLiteral(node *expressions.LiteralExpression, context
 
 // Cover default and fallback routing for every variant without performing traversal.
 func TestBaseCallbacks(t *testing.T) {
-	literal, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
+	literal := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	reference := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Bool}, semantics.BoolType, "flag")
-	logical, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{literal})
-	require.NoError(t, err)
-	special, err := expressions.NewSpecialFormExpression(expressions.IsNull, []expressions.Expression{reference})
-	require.NoError(t, err)
+	logical := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{literal})
+	special := expressions.NewSpecialFormExpression(expressions.IsNull, []expressions.Expression{reference})
 	opaque := expressions.NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}, semantics.BoolType, "opaque")
 	metadata := functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.BoolType, semantics.BoolType}, semantics.BoolType), "equal", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(functionutils.Equal), []functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull})
 	ctx := functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "equal"), metadata)}), nil)
@@ -105,8 +102,7 @@ func TestBaseCallbacks(t *testing.T) {
 
 // Inherited methods do not dispatch virtually; subtype overrides bypass the configured fallback.
 func TestCallbackEmbedding(t *testing.T) {
-	literal, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
+	literal := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	recorder := &recordingRule{}
 	tree := NewExpressionTreeRewriter[int](recorder)
 	result, err := recorder.RewriteLiteral(literal, 0, tree)
@@ -121,8 +117,7 @@ func TestCallbackEmbedding(t *testing.T) {
 	require.True(t, present)
 	require.Same(t, literal, node)
 	require.Zero(t, recorder.calls)
-	logical, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{literal})
-	require.NoError(t, err)
+	logical := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{literal})
 	_, err = rule.RewriteLogical(logical, 1, tree)
 	require.NoError(t, err)
 	require.Equal(t, 1, recorder.calls)
@@ -130,10 +125,8 @@ func TestCallbackEmbedding(t *testing.T) {
 
 // A context failure during rebinding returns no root and leaves the original call operands intact.
 func TestTreeReconstructionFailure(t *testing.T) {
-	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	replacement, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
+	leaf := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	replacement := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	metadata := functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.BoolType, semantics.BoolType}, semantics.BoolType), "equal", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(functionutils.Equal), []functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull})
 	ctx := functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "equal"), metadata)}), nil)
 	handle, err := ctx.ComparisonFunction(functionutils.Equal, semantics.BoolType, semantics.BoolType)
