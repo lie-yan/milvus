@@ -84,7 +84,7 @@ func TestLogicalRebuilding(t *testing.T) {
 	otherOperator, err := NewLogicalExpression(Or, []Expression{a, b})
 	require.NoError(t, err)
 	require.False(t, expression.Equal(otherOperator))
-	for _, children := range [][]Expression{{a}, {a, b, a}, {a, integer}, {a, nullable}} {
+	for _, children := range [][]Expression{{a}, {a, integer}, {a, nullable}} {
 		_, err := expression.WithChildren(children)
 		var failure *ExpressionError
 		require.ErrorAs(t, err, &failure)
@@ -118,4 +118,51 @@ func TestLogicalExportRefusal(t *testing.T) {
 	var failure *ExpressionError
 	require.ErrorAs(t, err, &failure)
 	require.Equal(t, UnsupportedExpression, failure.Category())
+}
+
+// N-ary rebuilding retains all operands and exports an ordered owned binary native tree.
+func TestLogicalFlatOperands(t *testing.T) {
+	a, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	require.NoError(t, err)
+	b, err := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))
+	require.NoError(t, err)
+	for _, operator := range []LogicalOperator{And, Or} {
+		node, err := NewLogicalExpression(operator, []Expression{a, b})
+		require.NoError(t, err)
+		flat, err := node.WithChildren([]Expression{a, b, a, b, a})
+		require.NoError(t, err)
+		require.Equal(t, 5, flat.ChildCount())
+		require.True(t, node.Type().Equal(flat.Type()))
+		unchanged, err := flat.WithChildren(flat.Children())
+		require.NoError(t, err)
+		require.Same(t, flat, unchanged)
+		native, err := flat.ToExpr()
+		require.NoError(t, err)
+		var leaves []*planpb.Expr
+		var visit func(*planpb.Expr)
+		visit = func(n *planpb.Expr) {
+			if binary := n.GetBinaryExpr(); binary != nil {
+				if operator == And {
+					require.Equal(t, planpb.BinaryExpr_LogicalAnd, binary.Op)
+				} else {
+					require.Equal(t, planpb.BinaryExpr_LogicalOr, binary.Op)
+				}
+				visit(binary.Left)
+				visit(binary.Right)
+			} else {
+				leaves = append(leaves, n)
+			}
+		}
+		visit(native)
+		require.Len(t, leaves, 5)
+		for i, child := range flat.Children() {
+			expected, err := child.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(expected, leaves[i]))
+		}
+		native.Reset()
+		again, err := flat.ToExpr()
+		require.NoError(t, err)
+		require.NotNil(t, again.GetBinaryExpr())
+	}
 }
