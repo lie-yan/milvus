@@ -190,3 +190,34 @@ func TestTreePostOrder(t *testing.T) {
 	require.Same(t, inner, root.ChildAt(0))
 	require.Same(t, leaf, inner.ChildAt(0))
 }
+
+// Unchanged traversal allocates nothing; a later replacement preserves earlier children and source ownership.
+func TestTreeDeferredChildCopy(t *testing.T) {
+	left := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	right := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
+	root := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{left, right})
+	replacement := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	replace := false
+	rule := &callbackRule{}
+	rule.Fallback = rule
+	rule.callback = func(node expressions.Expression, _ int, _ *ExpressionTreeRewriter[int]) (utils.Optional[expressions.Expression], error) {
+		if replace && node == right {
+			return utils.Some[expressions.Expression](replacement), nil
+		}
+		return utils.Optional[expressions.Expression]{}, nil
+	}
+	tree := NewExpressionTreeRewriter[int](rule)
+	allocs := testing.AllocsPerRun(100, func() {
+		result, err := tree.DefaultRewrite(root, 0)
+		if err != nil || result != root {
+			t.Fatal("unchanged traversal must preserve the root")
+		}
+	})
+	require.Zero(t, allocs)
+	replace = true
+	result, err := tree.DefaultRewrite(root, 0)
+	require.NoError(t, err)
+	require.Same(t, left, result.ChildAt(0))
+	require.Same(t, replacement, result.ChildAt(1))
+	require.Same(t, right, root.ChildAt(1))
+}

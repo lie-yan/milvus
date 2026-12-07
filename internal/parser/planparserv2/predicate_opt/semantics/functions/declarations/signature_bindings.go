@@ -25,7 +25,7 @@ func BindTypeSignatures(signatures []*TypeSignature, actual []*semantics.Type) (
 	if len(signatures) != len(actual) {
 		return nil, false
 	}
-	bindings := &SignatureBindings{literals: make(map[string]literalBinding)}
+	bindings := &SignatureBindings{}
 	for i, signature := range signatures {
 		if !bindings.bindSignature(signature, actual[i], true) {
 			return nil, false
@@ -59,6 +59,9 @@ func (b *SignatureBindings) bindSignature(signature *TypeSignature, actual *sema
 		case VariableParameterKind:
 			if previous, exists := b.literals[parameter.variable]; exists {
 				return previous == value
+			}
+			if b.literals == nil {
+				b.literals = make(map[string]literalBinding)
 			}
 			b.literals[parameter.variable] = value
 			return true

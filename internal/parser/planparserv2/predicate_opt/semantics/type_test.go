@@ -185,3 +185,23 @@ func TestBoolTypes(t *testing.T) {
 	require.True(t, BoolType.WithNullability(true).Equal(BoolTypeNullable))
 	require.True(t, BoolTypeNullable.WithNullability(false).Equal(BoolType))
 }
+
+// Independent arrays retain their immutable element views and compare without allocations.
+func TestTypeArrayInspectionAllocations(t *testing.T) {
+	left := NewArrayType(NewArrayType(Int64TypeNullable, false), false)
+	right := TypeFromTypeSchema(left.ToTypeSchema())
+	child, ok := left.Element()
+	require.True(t, ok)
+	require.Same(t, child, left.WithNullability(true).element)
+	var inspected *Type
+	allocs := testing.AllocsPerRun(100, func() {
+		inspected, _ = left.Element()
+		if !left.Equal(right) {
+			t.Fatal("independently constructed arrays differ")
+		}
+	})
+	require.Same(t, child, inspected)
+	require.Zero(t, allocs)
+	require.False(t, left.EqualIgnoringOuterNullability(
+		NewArrayType(NewArrayType(Int64Type, false), true)))
+}

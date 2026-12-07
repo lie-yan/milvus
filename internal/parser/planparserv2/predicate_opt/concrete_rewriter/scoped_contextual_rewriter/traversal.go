@@ -80,19 +80,23 @@ func (a *rewriteAttempt) visit(rule *ScopedContextualRewriter, source expression
 			}
 		}
 	}
-	children := source.Children()
-	changed := false
+	var children []expressions.Expression
 	var steps []rewriteStep
-	for i, child := range children {
+	for i, count := 0, source.ChildCount(); i < count; i++ {
+		child := source.ChildAt(i)
 		result, err := a.visit(rule, child, path.extended(i))
 		if err != nil {
 			return rewriteResult{}, err
 		}
-		children[i] = result.expression
-		changed = changed || result.expression != child
+		if result.expression != child {
+			if children == nil {
+				children = source.Children()
+			}
+			children[i] = result.expression
+		}
 		steps = append(steps, result.steps...)
 	}
-	if !changed {
+	if children == nil {
 		return original, nil
 	}
 	admitted, err := canChangeScopedChildren(rule.context, source, children)

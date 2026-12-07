@@ -44,7 +44,7 @@ func TestOpaqueExpression(t *testing.T) {
 	}
 }
 
-// Verify source and export isolation while preserving nested native payloads, flags and unknown fields.
+// Verify source isolation and shared exports, including nested payloads, flags and unknown fields.
 func TestOpaqueOwnership(t *testing.T) {
 	source := &planpb.Expr{IsTemplate: true, Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{
 		Op:    planpb.UnaryExpr_Not,
@@ -60,9 +60,16 @@ func TestOpaqueOwnership(t *testing.T) {
 	first, err := opaque.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(expected, first))
-	first.GetUnaryExpr().Child.Reset()
-	first.GetUnaryExpr().ProtoReflect().SetUnknown(nil)
 	second, err := opaque.ToExpr()
 	require.NoError(t, err)
+	require.Same(t, first, second)
+	require.True(t, proto.Equal(expected, second))
+	parent := NewLogicalExpression(Not, []Expression{opaque})
+	exportedParent, err := parent.ToExpr()
+	require.NoError(t, err)
+	require.Same(t, first, exportedParent.GetUnaryExpr().Child)
+	copy := proto.Clone(first).(*planpb.Expr)
+	copy.GetUnaryExpr().Child.Reset()
+	copy.GetUnaryExpr().ProtoReflect().SetUnknown(nil)
 	require.True(t, proto.Equal(expected, second))
 }

@@ -86,7 +86,7 @@ func writePrettyLabel(out *strings.Builder, expression Expression) {
 	case *ReferenceExpression:
 		out.WriteString("ReferenceExpression name=")
 		out.WriteString(strconv.QuoteToASCII(node.DisplayName()))
-		column := node.native.carrier.GetColumnExpr().Info
+		column := node.carrier.GetColumnExpr().Info
 		out.WriteString(" field_id=")
 		out.WriteString(strconv.FormatInt(column.FieldId, 10))
 		out.WriteString(" nested_path=[")

@@ -130,3 +130,22 @@ func TestResolveFailures(t *testing.T) {
 	require.ErrorIs(t, err, merr.ErrServiceInternal)
 	require.ErrorContains(t, err, "array element")
 }
+
+// Concrete declaration binding needs only its result wrapper, with no map or argument-slice copy.
+func TestConcreteDeclarationBindingAllocations(t *testing.T) {
+	fixed := NewConcreteTypeSignature(semantics.Int64Type)
+	declaration := NewDeclarationSignature([]*TypeSignature{fixed}, fixed)
+	actual := []*semantics.Type{semantics.Int64TypeNullable}
+	var bindings *SignatureBindings
+	allocs := testing.AllocsPerRun(100, func() {
+		var ok bool
+		bindings, ok = declaration.BindArguments(actual)
+		if !ok {
+			t.Fatal("expected a concrete match ignoring outer nullability")
+		}
+	})
+	require.Equal(t, float64(1), allocs)
+	resolved, err := bindings.Resolve(declaration.Result())
+	require.NoError(t, err)
+	require.Same(t, semantics.Int64Type, resolved)
+}

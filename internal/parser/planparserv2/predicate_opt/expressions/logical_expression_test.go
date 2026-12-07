@@ -26,7 +26,7 @@ func TestLogicalExpression(t *testing.T) {
 			expression := NewLogicalExpression(operator, args)
 			require.Equal(t, operator, expression.Operator())
 			require.Equal(t, LogicalKind, expression.Kind())
-			require.True(t, expression.Type().Equal(semantics.BoolTypeNullable))
+			require.Same(t, semantics.BoolTypeNullable, expression.Type())
 			require.Equal(t, len(args), expression.ChildCount())
 			firstChild := expression.ChildAt(0)
 			args[0] = right
@@ -68,6 +68,7 @@ func TestLogicalRebuilding(t *testing.T) {
 	nullable := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, true))
 	integer := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
 	expression := NewLogicalExpression(And, []Expression{a, b})
+	require.Same(t, semantics.BoolType, expression.Type())
 	same := NewLogicalExpression(And, []Expression{a, b})
 	require.True(t, expression.Equal(same))
 	swapped, err := expression.WithChildren([]Expression{b, a})
@@ -109,7 +110,7 @@ func TestLogicalExportRefusal(t *testing.T) {
 	require.Equal(t, UnsupportedExpression, failure.Category())
 }
 
-// N-ary rebuilding retains all operands and exports an ordered owned binary native tree.
+// N-ary rebuilding retains all operands and exports an ordered binary native tree.
 func TestLogicalFlatOperands(t *testing.T) {
 	a := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	b := NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))

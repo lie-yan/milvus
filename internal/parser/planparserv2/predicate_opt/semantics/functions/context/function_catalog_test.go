@@ -258,3 +258,31 @@ func TestCatalogInspection(t *testing.T) {
 		require.Panics(t, func() { catalog.IsComparisonFunction(nil) })
 	}
 }
+
+// Concrete lookups share immutable implementation metadata while binding call nullability independently.
+func TestConcreteCatalogLookupReuse(t *testing.T) {
+	metadata := functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.Int64Type}, semantics.BoolType), "fixed", utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{}, []functionutils.NullPolicy{functionutils.PropagateNull})
+	definition := functions.DeclarationFromMetadata(functionutils.NewFunctionName("test", "fixed"), metadata)
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{definition})
+	arguments := []*semantics.Type{semantics.Int64Type}
+	first, err := catalog.LookupFunction(definition.Name, arguments)
+	require.NoError(t, err)
+	allocs := testing.AllocsPerRun(100, func() {
+		handle, err := catalog.LookupFunction(definition.Name, arguments)
+		if err != nil || handle != first {
+			t.Fatal("expected the shared concrete handle")
+		}
+	})
+	require.Zero(t, allocs)
+	arguments[0] = semantics.Int64TypeNullable
+	nullable, err := catalog.LookupFunction(definition.Name, arguments)
+	require.NoError(t, err)
+	require.Same(t, first, nullable)
+	effective, err := nullable.metadata.BindFunctionSignature(arguments)
+	require.NoError(t, err)
+	require.True(t, effective.ResultType().Nullable())
+	require.False(t, first.Signature().ResultType().Nullable())
+	arguments[0] = semantics.BoolType
+	_, err = catalog.LookupFunction(definition.Name, arguments)
+	requireLookupError(t, err, UnsupportedLookup)
+}

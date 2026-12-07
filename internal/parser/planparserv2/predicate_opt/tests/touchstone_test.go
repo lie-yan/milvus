@@ -19,6 +19,7 @@ import (
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
 // The port preserves the full fixture, independent expected construction and complete carrier Types without execution.
@@ -462,7 +463,9 @@ func TestTouchstoneNativeHandoff(t *testing.T) {
 			require.True(t, proto.Equal(exported, stable))
 			require.Equal(t, before, f.evaluations)
 			t.Logf("native %s: %d opaque occurrences; imported %+v; rewritten %+v", tc.name, len(opaque), reconstruction.MeasureExpression(imported), reconstruction.MeasureExpression(result))
-			// Mutating borrowed and returned protobufs cannot alter either imported or constructed trees.
+			// Clone exported protobufs before mutating them while retaining their expression trees.
+			native = proto.Clone(native).(*planpb.Expr)
+			exported = proto.Clone(exported).(*planpb.Expr)
 			native.GetBinaryExpr().Left.Reset()
 			exported.GetBinaryExpr().Right.Reset()
 			owned, err := imported.ToExpr()

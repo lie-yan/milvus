@@ -61,7 +61,11 @@ func NewLogicalExpression(operator LogicalOperator, children []Expression) *Logi
 		assertions.True(child.Type().Kind() == schemapb.DataType_Bool, "logical operands must be Boolean")
 		nullable = nullable || child.Type().Nullable()
 	}
-	return &LogicalExpression{typ: semantics.BoolType.WithNullability(nullable), operator: operator, children: append([]Expression(nil), children...)}
+	typ := semantics.BoolType
+	if nullable {
+		typ = semantics.BoolTypeNullable
+	}
+	return &LogicalExpression{typ: typ, operator: operator, children: append([]Expression(nil), children...)}
 }
 
 // Returns the Boolean operation.
@@ -134,7 +138,7 @@ func (e *LogicalExpression) String() string {
 	return e.operator.String() + "(" + strings.Join(children, ", ") + "): " + e.typ.String()
 }
 
-// Builds an owned native tree from the operator and children, preserving operand export failures.
+// Builds a native tree from the operator and children, preserving operand export failures.
 func (e *LogicalExpression) ToExpr() (*planpb.Expr, error) {
 	operands := make([]*planpb.Expr, len(e.children))
 	for i, child := range e.children {

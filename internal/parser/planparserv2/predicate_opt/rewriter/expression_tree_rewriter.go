@@ -77,19 +77,21 @@ func (t *ExpressionTreeRewriter[C]) Rewrite(node expressions.Expression, context
 // Skips only this occurrence's callback, rewriting ordered children and rebuilding only changed nodes.
 func (t *ExpressionTreeRewriter[C]) DefaultRewrite(node expressions.Expression, context C) (expressions.Expression, error) {
 	assertions.True(node != nil, "expected a constructed expression")
-	children := node.Children()
-	changed := false
-	for i, child := range children {
+	var children []expressions.Expression
+	for i, count := 0, node.ChildCount(); i < count; i++ {
+		child := node.ChildAt(i)
 		rewritten, err := t.Rewrite(child, context)
 		if err != nil {
 			return nil, merr.Wrapf(err, "predicate rewrite: child %d of %T", i, node)
 		}
 		if rewritten != child {
+			if children == nil {
+				children = node.Children()
+			}
 			children[i] = rewritten
-			changed = true
 		}
 	}
-	if !changed {
+	if children == nil {
 		return node, nil
 	}
 	rebuilt, err := node.WithChildren(children)

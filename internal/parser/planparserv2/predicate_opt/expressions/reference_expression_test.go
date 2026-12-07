@@ -40,7 +40,7 @@ func TestReferenceExpression(t *testing.T) {
 	}
 }
 
-// Verify resolved path typing, native metadata preservation and isolation from source/accessor/export mutation.
+// Verify resolved path typing, native metadata preservation and isolation from source/accessor mutation.
 func TestReferenceOwnership(t *testing.T) {
 	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_JSON, NestedPath: []string{"name"}, IsPartitionKey: true}
 	column.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
@@ -54,9 +54,9 @@ func TestReferenceOwnership(t *testing.T) {
 	first, err := reference.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(expected, first.GetColumnExpr().Info))
-	first.GetColumnExpr().Info.NestedPath[0] = "export changed"
 	second, err := reference.ToExpr()
 	require.NoError(t, err)
+	require.Same(t, first, second)
 	require.True(t, proto.Equal(expected, second.GetColumnExpr().Info))
 	require.Same(t, typ, reference.Type())
 	require.False(t, reference.Equal(NewReferenceExpression(expected, semantics.NewVarCharType(nil, true), "name")))

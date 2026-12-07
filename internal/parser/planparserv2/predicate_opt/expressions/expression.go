@@ -44,7 +44,8 @@ type Expression interface {
 	Equal(other Expression) bool
 	// Returns diagnostic text, not serialization or an identity key.
 	String() string
-	// Returns an owned native copy or lowers a call without a carrier; unsupported encodings return an error.
+	// Exports a potentially shared native representation; clone before mutation if retaining the expression.
+	// Returns an error for unsupported encodings.
 	ToExpr() (*planpb.Expr, error)
 	// Marks package-owned implementations; external wrappers are unsupported.
 	isExpression()

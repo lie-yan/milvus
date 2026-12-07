@@ -1,7 +1,6 @@
 package context
 
 import (
-	"errors"
 	"slices"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
@@ -16,6 +15,8 @@ import (
 type FunctionCatalog struct {
 	// Registration-ordered entries with independently owned policies.
 	entries []declarations.FunctionDeclaration
+	// Prebuilt immutable handles for concrete signatures; nil entries require binding.
+	fixed []*FunctionHandle
 	// Qualified-name candidate IDs.
 	byName map[functionutils.FunctionName][]int
 	// Built-in identity candidate IDs.
@@ -56,6 +57,29 @@ func NewFunctionCatalog(definitions []declarations.FunctionDeclaration) *Functio
 		if operator, ok := definition.Operator.Get(); ok {
 			c.byOperator[operator] = append(c.byOperator[operator], index)
 		}
+	}
+	c.fixed = make([]*FunctionHandle, len(c.entries))
+	for index, d := range c.entries {
+		if d.Signature.Result().Kind() != declarations.ConcreteSignatureKind {
+			continue
+		}
+		concrete := true
+		for i := 0; i < d.Signature.ArgumentCount(); i++ {
+			if d.Signature.ArgumentAt(i).Kind() != declarations.ConcreteSignatureKind {
+				concrete = false
+				break
+			}
+		}
+		if !concrete {
+			continue
+		}
+		arguments := make([]*semantics.Type, d.Signature.ArgumentCount())
+		for i := range arguments {
+			arguments[i] = d.Signature.ArgumentAt(i).Type()
+		}
+		signature := functions.NewFunctionSignature(arguments, d.Signature.Result().Type())
+		metadata := functions.NewFunctionMetadata(signature, d.DisplayName, d.BuiltInName, d.Operator, d.NullPolicies)
+		c.fixed[index] = &FunctionHandle{catalog: c, index: index, metadata: metadata}
 	}
 	return c
 }
@@ -134,25 +158,32 @@ func (c *FunctionCatalog) lookup(candidates []int, arguments []*semantics.Type) 
 	var selected *FunctionHandle
 	matches := 0
 	for _, index := range candidates {
-		d := c.entries[index]
-		signature, err := functions.BindDeclarationSignature(d.Signature, arguments)
-		if err != nil {
-			var binding *functions.DeclarationBindingError
-			if errors.As(err, &binding) && binding.Unsupported() {
-				continue
+		handle := c.fixed[index]
+		var metadata *functions.FunctionMetadata
+		if handle == nil {
+			d := c.entries[index]
+			signature, check := functions.ProbeDeclarationBinding(d.Signature, arguments)
+			if !check.Supported() {
+				if check.Unsupported() {
+					continue
+				}
+				return nil, &CatalogError{category: ContractViolation, cause: merr.Wrap(check.Err(), "predicate_opt: catalog declaration binding")}
 			}
-			return nil, &CatalogError{category: ContractViolation, cause: merr.Wrap(err, "predicate_opt: catalog declaration binding")}
+			metadata = functions.NewFunctionMetadata(signature, d.DisplayName, d.BuiltInName, d.Operator, d.NullPolicies)
+		} else {
+			metadata = handle.metadata
 		}
-		metadata := functions.NewFunctionMetadata(signature, d.DisplayName, d.BuiltInName, d.Operator, d.NullPolicies)
-		if _, err := metadata.BindFunctionSignature(arguments); err != nil {
-			var binding *functions.FunctionBindingError
-			if errors.As(err, &binding) && binding.Unsupported() {
+		if check := metadata.ProbeFunctionBinding(arguments); !check.Supported() {
+			if check.Unsupported() {
 				continue
 			}
-			return nil, &CatalogError{category: ContractViolation, cause: merr.Wrap(err, "predicate_opt: catalog call binding")}
+			return nil, &CatalogError{category: ContractViolation, cause: merr.Wrap(check.Err(), "predicate_opt: catalog call binding")}
 		}
 		matches++
-		selected = &FunctionHandle{catalog: c, index: index, metadata: metadata}
+		if handle == nil {
+			handle = &FunctionHandle{catalog: c, index: index, metadata: metadata}
+		}
+		selected = handle
 	}
 	if matches == 0 {
 		return nil, &CatalogError{category: UnsupportedLookup, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: no matching function declaration")}

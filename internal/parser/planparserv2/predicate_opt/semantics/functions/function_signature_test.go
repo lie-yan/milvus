@@ -96,3 +96,21 @@ func TestDeclarationBindingErrors(t *testing.T) {
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 
 }
+
+// Candidate misses are cheap absence, while successful generic binding keeps the declaration's nullability.
+func TestProbeDeclarationBinding(t *testing.T) {
+	text := declarations.NewParameterizedTypeSignature(semantics.NewVarCharType(nil, false), []declarations.TypeSignatureParameter{declarations.VariableParameter("n")}, false)
+	declaration := declarations.NewDeclarationSignature([]*declarations.TypeSignature{text, text}, text)
+	bound := uint64(32)
+	actual := semantics.NewVarCharType(&bound, true)
+	for _, arguments := range [][]*semantics.Type{nil, {actual}, {semantics.Int64Type, semantics.Int64Type}, {actual, semantics.NewVarCharType(nil, false)}} {
+		signature, check := ProbeDeclarationBinding(declaration, arguments)
+		require.Equal(t, DeclarationArgumentsMismatch, check.Code())
+		require.True(t, check.Unsupported())
+		require.Nil(t, signature)
+	}
+	signature, check := ProbeDeclarationBinding(declaration, []*semantics.Type{actual, actual})
+	require.True(t, check.Supported())
+	require.NoError(t, check.Err())
+	require.True(t, signature.ResultType().Equal(actual.WithNullability(false)))
+}

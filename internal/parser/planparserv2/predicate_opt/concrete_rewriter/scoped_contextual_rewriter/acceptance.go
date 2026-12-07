@@ -120,14 +120,15 @@ func (a *rewriteAttempt) accept(result rewriteResult) (utils.Optional[expression
 			}
 		}
 		if before != after {
-			admitted, err := canChangeScopedChildren(result.rule.context, before, after.Children())
+			children := after.Children()
+			admitted, err := canChangeScopedChildren(result.rule.context, before, children)
 			if err != nil {
 				return err
 			}
 			if !admitted {
 				return invalidAttempt("unsupported changed parent")
 			}
-			rebuilt, err := before.WithChildren(after.Children())
+			rebuilt, err := before.WithChildren(children)
 			if err != nil {
 				return err
 			}

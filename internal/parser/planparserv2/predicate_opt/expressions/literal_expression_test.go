@@ -27,8 +27,7 @@ func TestLiteralExpression(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.Equal(t, IncompatibleChildren, failure.Category())
 	same := NewLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 18))
-	// Encoding-only metadata must not affect typed value identity.
-	same.native.carrier.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+	// Typed value identity is the sole comparison basis; literals retain no encoding-only metadata.
 	require.True(t, literal.Equal(same))
 	differentType := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 18))
 	require.False(t, literal.Equal(differentType))

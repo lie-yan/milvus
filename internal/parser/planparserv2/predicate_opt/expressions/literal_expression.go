@@ -10,26 +10,25 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Holds an immutable typed constant backed by a native literal.
+// Holds an immutable typed constant without an eagerly built native carrier.
 // Construction is required; the zero value is invalid.
 type LiteralExpression struct {
-	// Owned native representation with complete typing.
-	native *nativeBinding
+	// Complete effective result Type, shared with the retained Value.
+	typ *semantics.Type
 	// Shared immutable semantic value.
 	value *semantics.Value
 }
 
 var _ Expression = (*LiteralExpression)(nil)
 
-// Shares a constructed Value and creates an owned native literal; encoding support is an asserted precondition.
+// Shares a constructed Value without building its native carrier; encoding is produced on export.
 // NULL, structs, composites containing either, and invalid UTF-8 strings have no supported encoding here.
 func NewLiteralExpression(value *semantics.Value) *LiteralExpression {
 	assertions.True(value != nil, "expected a constructed Value")
 	if assertions.Enabled {
 		assertions.True(LiteralEncodable(value), "expected a supported native literal encoding")
 	}
-	carrier := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: value.ToGenericValue()}}}
-	return &LiteralExpression{native: &nativeBinding{typ: value.Type(), carrier: carrier}, value: value}
+	return &LiteralExpression{typ: value.Type(), value: value}
 }
 
 // Reports native encoding support for a constructed Value, including nested elements.
@@ -56,7 +55,7 @@ func LiteralEncodable(value *semantics.Value) bool {
 func (e *LiteralExpression) Value() *semantics.Value { return e.value }
 
 // Returns the exact Value Type, including nullability and nested metadata.
-func (e *LiteralExpression) Type() *semantics.Type { return e.native.typ }
+func (e *LiteralExpression) Type() *semantics.Type { return e.typ }
 
 // Identifies a typed constant.
 func (e *LiteralExpression) Kind() ExpressionKind { return LiteralKind }
@@ -90,16 +89,24 @@ func (e *LiteralExpression) Equal(other Expression) bool {
 // Returns typed diagnostic content, not serialization.
 func (e *LiteralExpression) String() string { return e.value.String() }
 
-// Encodes Boolean constants as predicates and copies other native literals.
+// Encodes Boolean constants as predicates and builds other native literals on demand.
 func (e *LiteralExpression) ToExpr() (*planpb.Expr, error) {
-	if e.value.Type().Kind() != schemapb.DataType_Bool {
-		return e.native.toExpr(), nil
+	if e.typ.Kind() == schemapb.DataType_Bool {
+		result := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
+		if !e.value.Bool() {
+			result = &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: result}}}
+		}
+		return result, nil
 	}
-	result := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
-	if !e.value.Bool() {
-		result = &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: result}}}
+	if !LiteralEncodable(e.value) {
+		return nil, unsupportedLiteral("literal has no supported native encoding")
 	}
-	return result, nil
+	return &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: e.value.ToGenericValue()}}}, nil
+}
+
+// Reports an encoding capability refusal independently of semantic validity.
+func unsupportedLiteral(reason string) error {
+	return &ExpressionError{category: UnsupportedExpression, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: "+reason)}
 }
 
 // Marks a package-owned expression variant.
