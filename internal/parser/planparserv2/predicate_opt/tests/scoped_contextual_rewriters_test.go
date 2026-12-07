@@ -183,7 +183,7 @@ func TestScopedNativeHandoff(t *testing.T) {
 	again, err := imported.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(native, again))
-	native.GetBinaryExpr().Right.GetMatchExpr().Predicate.Reset()
+	proto.Clone(native).(*planpb.Expr).GetBinaryExpr().Right.GetMatchExpr().Predicate.Reset()
 	owned, err := cleaned.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(again, owned))

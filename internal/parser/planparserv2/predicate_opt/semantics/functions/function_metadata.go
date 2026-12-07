@@ -6,7 +6,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
-	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Describes immutable implementation semantics independently of execution and call-site binding.
@@ -75,42 +74,43 @@ func (m *FunctionMetadata) NullPolicyAt(index int) functionutils.NullPolicy {
 	return m.nullPolicies[index]
 }
 
-// Distinguishes unsupported calls from inconsistent implementation semantics.
-type FunctionBindingError struct {
-	// Whether the actual argument Types were rejected.
-	unsupported bool
-	// Underlying typed diagnostic.
-	cause error
-}
-
-// Reports whether this is ordinary call refusal.
-func (e *FunctionBindingError) Unsupported() bool { return e.unsupported }
-
-// Returns the underlying diagnostic.
-func (e *FunctionBindingError) Error() string { return e.cause.Error() }
-
-// Preserves the original failure for error inspection.
-func (e *FunctionBindingError) Unwrap() error { return e.cause }
-
 // Derives effective call Types using exact domains and per-argument NULL policies.
 func (m *FunctionMetadata) BindFunctionSignature(arguments []*semantics.Type) (*FunctionSignature, error) {
+	result, check := m.probeResultType(arguments)
+	if !check.Supported() {
+		return nil, check.Err()
+	}
+	return NewFunctionSignature(arguments, result), nil
+}
+
+// Checks candidate bindability without constructing an effective signature or diagnostic error.
+func (m *FunctionMetadata) ProbeFunctionBinding(arguments []*semantics.Type) BindingCheck {
+	_, check := m.probeResultType(arguments)
+	return check
+}
+
+// Shares call-domain checks and result nullability adaptation with checked signature binding.
+func (m *FunctionMetadata) probeResultType(arguments []*semantics.Type) (*semantics.Type, BindingCheck) {
 	implementation := m.Signature()
 	if len(arguments) != implementation.ArgumentCount() {
-		return nil, &FunctionBindingError{unsupported: true, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: call arity does not match")}
+		return nil, BindingCheck{code: CallArityMismatch}
 	}
 	result := implementation.ResultType()
 	for i, actual := range arguments {
 		assertions.True(actual != nil, "expected an actual Type")
 		parameter := implementation.ArgumentTypeAt(i)
 		policy := m.NullPolicyAt(i)
-		if !parameter.EqualIgnoringOuterNullability(actual) || (actual.Nullable() && policy == functionutils.NullPolicyUnspecified) {
-			return nil, &FunctionBindingError{unsupported: true, cause: merr.Wrapf(merr.ErrServiceUnimplemented, "predicate_opt: call argument %d is unsupported", i)}
+		if !parameter.EqualIgnoringOuterNullability(actual) {
+			return nil, BindingCheck{code: CallArgumentTypeMismatch, argument: i}
+		}
+		if actual.Nullable() && policy == functionutils.NullPolicyUnspecified {
+			return nil, BindingCheck{code: CallNullPolicyUnspecified, argument: i}
 		}
 		if actual.Nullable() && policy == functionutils.PropagateNull {
 			result = result.WithNullability(true)
 		}
 	}
-	return NewFunctionSignature(arguments, result), nil
+	return result, BindingCheck{}
 }
 
 // Wraps constructed implementation metadata as a fixed declaration with independently owned policies.

@@ -83,7 +83,7 @@ func touchstoneContext(evaluations *int, text *semantics.Type) *fc.FunctionConte
 }
 
 // Ports the complete framework fixture; other fields stay nullable while article nullability selects the counterexample schema.
-func newTouchstoneFixture(t *testing.T, articleNullable bool) *touchstoneFixture {
+func newTouchstoneFixture(t testing.TB, articleNullable bool) *touchstoneFixture {
 	t.Helper()
 	f := &touchstoneFixture{}
 	text := semantics.NewVarCharType(nil, false)

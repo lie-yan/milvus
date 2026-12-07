@@ -110,3 +110,27 @@ func TestAttemptUnreachableNullBranch(t *testing.T) {
 	require.Equal(t, scoped.Unreachable, branch.Kind())
 	require.Zero(t, calls)
 }
+
+// Extending root and nested paths allocates once without aliasing parent or sibling storage.
+func TestOccurrencePathExtension(t *testing.T) {
+	for _, parent := range []occurrencePath{nil, make(occurrencePath, 2, 8)} {
+		if len(parent) > 0 {
+			parent[0], parent[1] = 1, 2
+		}
+		var child occurrencePath
+		allocs := testing.AllocsPerRun(100, func() { child = parent.extended(3) })
+		require.Equal(t, float64(1), allocs)
+		require.Len(t, child, len(parent)+1)
+		require.Equal(t, 3, child[len(parent)])
+		sibling := parent.extended(4)
+		child[len(parent)] = 9
+		require.Equal(t, 4, sibling[len(parent)])
+		if len(parent) > 0 {
+			parent[0] = 7
+			require.Equal(t, 1, child[0])
+			require.Equal(t, 1, sibling[0])
+			child[1] = 8
+			require.Equal(t, 2, parent[1])
+		}
+	}
+}

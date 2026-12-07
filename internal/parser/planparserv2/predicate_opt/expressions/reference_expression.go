@@ -16,7 +16,8 @@ import (
 // Construction is required; the zero value is invalid.
 type ReferenceExpression struct {
 	// Owned frozen column representation and complete result Type.
-	native *nativeBinding
+	typ     *semantics.Type
+	carrier *planpb.Expr
 	// Diagnostic label, excluded from structural identity.
 	displayName string
 }
@@ -34,27 +35,27 @@ func NewReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, disp
 		}
 	}
 	carrier := &planpb.Expr{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: proto.Clone(column).(*planpb.ColumnInfo)}}}
-	return &ReferenceExpression{native: &nativeBinding{typ: typ, carrier: carrier}, displayName: displayName}
+	return &ReferenceExpression{typ: typ, carrier: carrier, displayName: displayName}
 }
 
 // Returns the native field identifier, interpreted with its path in the current optimization context.
-func (e *ReferenceExpression) FieldID() int64 { return e.native.carrier.GetColumnExpr().Info.FieldId }
+func (e *ReferenceExpression) FieldID() int64 { return e.carrier.GetColumnExpr().Info.FieldId }
 
 // Returns an independent copy of the native path components.
 func (e *ReferenceExpression) NestedPath() []string {
-	return append([]string(nil), e.native.carrier.GetColumnExpr().Info.NestedPath...)
+	return append([]string(nil), e.carrier.GetColumnExpr().Info.NestedPath...)
 }
 
 // Returns an owned descriptor, including native flags and unknown fields.
 func (e *ReferenceExpression) ColumnInfo() *planpb.ColumnInfo {
-	return proto.Clone(e.native.carrier.GetColumnExpr().Info).(*planpb.ColumnInfo)
+	return proto.Clone(e.carrier.GetColumnExpr().Info).(*planpb.ColumnInfo)
 }
 
 // Returns the diagnostic label, which may be empty.
 func (e *ReferenceExpression) DisplayName() string { return e.displayName }
 
 // Returns the complete bound result Type rather than inferring it from native storage.
-func (e *ReferenceExpression) Type() *semantics.Type { return e.native.typ }
+func (e *ReferenceExpression) Type() *semantics.Type { return e.typ }
 
 // Identifies a resolved value source.
 func (e *ReferenceExpression) Kind() ExpressionKind { return ReferenceKind }
@@ -85,7 +86,7 @@ func (e *ReferenceExpression) Equal(other Expression) bool {
 	if !ok || !e.Type().Equal(reference.Type()) {
 		return false
 	}
-	left, right := e.native.carrier.GetColumnExpr().Info, reference.native.carrier.GetColumnExpr().Info
+	left, right := e.carrier.GetColumnExpr().Info, reference.carrier.GetColumnExpr().Info
 	return left.FieldId == right.FieldId && left.IsElementLevel == right.IsElementLevel && slices.Equal(left.NestedPath, right.NestedPath)
 }
 
@@ -94,8 +95,10 @@ func (e *ReferenceExpression) String() string {
 	return fmt.Sprintf("reference(field=%d, path=%q, type=%s, name=%q)", e.FieldID(), e.NestedPath(), e.Type(), e.displayName)
 }
 
-// Returns an independently owned native column expression.
-func (e *ReferenceExpression) ToExpr() (*planpb.Expr, error) { return e.native.toExpr(), nil }
+// Returns the retained native column expression for terminal export.
+func (e *ReferenceExpression) ToExpr() (*planpb.Expr, error) {
+	return e.carrier, nil
+}
 
 // Marks a package-owned expression variant.
 func (*ReferenceExpression) isExpression() {}

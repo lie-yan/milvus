@@ -109,6 +109,7 @@ func TestRewriteRoundTrip(t *testing.T) {
 	again, err := reimported.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(native, again))
+	native = proto.Clone(native).(*planpb.Expr)
 	native.GetBinaryExpr().Right.GetMatchExpr().Predicate.Reset()
 	native.GetBinaryExpr().Left.GetUnaryRangeExpr().Value.Reset()
 	native, err = result.ToExpr()

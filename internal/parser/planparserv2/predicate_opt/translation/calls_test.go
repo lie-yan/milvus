@@ -61,7 +61,7 @@ func TestTranslateNamedCall(t *testing.T) {
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(snapshot, exported))
-			exported.GetCallExpr().FunctionParameters[0].Reset()
+			proto.Clone(exported).(*planpb.Expr).GetCallExpr().FunctionParameters[0].Reset()
 			exported, err = result.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(snapshot, exported))
