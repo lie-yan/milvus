@@ -31,14 +31,12 @@ func reference(id int64, typ *semantics.Type) *expressions.ReferenceExpression {
 }
 func literal(t *testing.T, value *semantics.Value) *expressions.LiteralExpression {
 	t.Helper()
-	result, err := expressions.NewLiteralExpression(value)
-	require.NoError(t, err)
+	result := expressions.NewLiteralExpression(value)
 	return result
 }
 func logical(t *testing.T, op expressions.LogicalOperator, children ...expressions.Expression) *expressions.LogicalExpression {
 	t.Helper()
-	result, err := expressions.NewLogicalExpression(op, children)
-	require.NoError(t, err)
+	result := expressions.NewLogicalExpression(op, children)
 	return result
 }
 func contextFor(metadata *functions.FunctionMetadata, implementation fc.FunctionImplementation) *fc.FunctionContext {
@@ -105,8 +103,7 @@ func TestLeavesAndResults(t *testing.T) {
 	_, err = NewResidualResult(semantics.BoolType, ref)
 	requireCategory(t, err, InvalidResult)
 	opaque := expressions.NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}, semantics.BoolType, "opaque")
-	isNull, err := expressions.NewSpecialFormExpression(expressions.IsNull, []expressions.Expression{ref})
-	require.NoError(t, err)
+	isNull := expressions.NewSpecialFormExpression(expressions.IsNull, []expressions.Expression{ref})
 	for _, node := range []expressions.Expression{opaque, isNull} {
 		result, err = i.PartialEvaluate(node, wrong)
 		require.NoError(t, err)

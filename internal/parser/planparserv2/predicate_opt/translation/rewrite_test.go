@@ -51,10 +51,7 @@ type nestedIdentityRule struct {
 
 // Adding integer zero preserves the value but creates a comparison shape outside native export coverage.
 func (r *nestedIdentityRule) RewriteReference(node *expressions.ReferenceExpression, _ struct{}, _ *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
-	zero, err := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 0))
-	if err != nil {
-		return utils.Optional[expressions.Expression]{}, err
-	}
+	zero := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 0))
 	handle, err := r.context.ArithmeticFunction(functionutils.Add, []*semantics.Type{node.Type(), zero.Type()})
 	if err != nil {
 		return utils.Optional[expressions.Expression]{}, err

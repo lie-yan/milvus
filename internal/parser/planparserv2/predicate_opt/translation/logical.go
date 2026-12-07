@@ -51,9 +51,6 @@ func (t *Translator) translateLogical(operator expressions.LogicalOperator, sour
 	if assertions.Enabled {
 		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected a Boolean logical result Type")
 	}
-	logical, err := expressions.NewLogicalExpression(operator, children)
-	if err != nil {
-		return nil, err
-	}
+	logical := expressions.NewLogicalExpression(operator, children)
 	return logical, nil
 }

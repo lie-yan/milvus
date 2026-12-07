@@ -18,8 +18,7 @@ import (
 
 func cleanupLiteral(t *testing.T, value *semantics.Value) *expressions.LiteralExpression {
 	t.Helper()
-	node, err := expressions.NewLiteralExpression(value)
-	require.NoError(t, err)
+	node := expressions.NewLiteralExpression(value)
 	return node
 }
 
@@ -156,8 +155,7 @@ func TestBooleanCleanupMembership(t *testing.T) {
 		{"nullable candidate", []expressions.Expression{one, maybe}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			in, err := expressions.NewSpecialFormExpression(expressions.In, tc.args)
-			require.NoError(t, err)
+			in := expressions.NewSpecialFormExpression(expressions.In, tc.args)
 			root := flattenLogical(t, expressions.And, in, no)
 			result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewBooleanCleanupRewriter(ctx)).Rewrite(root, struct{}{})
 			require.NoError(t, err)
@@ -168,8 +166,7 @@ func TestBooleanCleanupMembership(t *testing.T) {
 			}
 		})
 	}
-	in, err := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{one, one})
-	require.NoError(t, err)
+	in := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{one, one})
 	missing := fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil)
 	tree := rewriter.NewExpressionTreeRewriter[struct{}](NewBooleanCleanupRewriter(missing))
 	result, err := tree.Rewrite(flattenLogical(t, expressions.And, in, no), struct{}{})

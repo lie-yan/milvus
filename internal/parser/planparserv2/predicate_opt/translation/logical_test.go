@@ -53,7 +53,7 @@ func TestTranslateLogical(t *testing.T) {
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 }
 
-// Refuse unsupported operations and preserve constructor errors without returning a typed-nil root.
+// Refuse unsupported operations and assert Boolean operand preconditions.
 func TestLogicalFailures(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
 	for _, source := range []*planpb.Expr{
@@ -69,12 +69,7 @@ func TestLogicalFailures(t *testing.T) {
 	source := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: column}}}
 	if assertions.Enabled {
 		require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
-	} else {
-		result, err := translator.FromExpr(source, nil)
-		require.Nil(t, result)
-		var operandError *expressions.ExpressionError
-		require.ErrorAs(t, err, &operandError)
-		require.Equal(t, expressions.IncompatibleChildren, operandError.Category())
+
 	}
 	if assertions.Enabled {
 		source.GetUnaryExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})

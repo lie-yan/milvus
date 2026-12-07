@@ -22,12 +22,9 @@ func (r *callbackRule) RewriteExpression(node expressions.Expression, context in
 
 // Traverse shared occurrences in order and rebuild by pointer changes without mutating the original.
 func TestTreeTraversal(t *testing.T) {
-	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	root, err := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{leaf, leaf})
-	require.NoError(t, err)
-	replacement, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
+	leaf := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	root := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{leaf, leaf})
+	replacement := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	var visited []expressions.Expression
 	replace := false
 	rule := &callbackRule{}
@@ -59,10 +56,8 @@ func TestTreeTraversal(t *testing.T) {
 
 // Explicit results stop traversal; default rewriting bypasses only the current callback.
 func TestTreeShortCircuitAndBypass(t *testing.T) {
-	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	root, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{leaf})
-	require.NoError(t, err)
+	leaf := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	root := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{leaf})
 	rule := &callbackRule{}
 	rule.Fallback = rule
 	tree := NewExpressionTreeRewriter[int](rule)
@@ -91,12 +86,9 @@ func TestTreeShortCircuitAndBypass(t *testing.T) {
 
 // Invalid replacements and nested callback errors return no root while preserving their categories and causes.
 func TestTreeReplacementFailures(t *testing.T) {
-	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	root, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{leaf})
-	require.NoError(t, err)
-	nullable, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, true))
-	require.NoError(t, err)
+	leaf := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	root := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{leaf})
+	nullable := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, true))
 	var typedNil *expressions.LiteralExpression
 	rule := &callbackRule{}
 	rule.Fallback = rule
@@ -129,12 +121,9 @@ func TestTreeReplacementFailures(t *testing.T) {
 
 // Shared nodes receive independent derived contexts rather than a cached result from another occurrence.
 func TestTreeDerivedContexts(t *testing.T) {
-	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	replacement, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	root, err := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{leaf, leaf})
-	require.NoError(t, err)
+	leaf := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	replacement := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	root := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{leaf, leaf})
 	rule := &callbackRule{}
 	rule.Fallback = rule
 	tree := NewExpressionTreeRewriter[int](rule)
@@ -171,14 +160,10 @@ func TestTreeDerivedContexts(t *testing.T) {
 
 // Post-order rules see rebuilt children once and can simplify the parent without re-entering its callback.
 func TestTreePostOrder(t *testing.T) {
-	leaf, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	replacement, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
-	inner, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{leaf})
-	require.NoError(t, err)
-	root, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{inner})
-	require.NoError(t, err)
+	leaf := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	replacement := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	inner := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{leaf})
+	root := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{inner})
 	rule := &callbackRule{}
 	rule.Fallback = rule
 	tree := NewExpressionTreeRewriter[int](rule)
