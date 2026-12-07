@@ -76,9 +76,7 @@ func TestTranslateLiteralRefusals(t *testing.T) {
 	invalidString := semantics.NewVarChar(semantics.NewVarCharType(nil, false), "\xff")
 	result, err := translateLiteral(invalidString.ToGenericValue(), invalidString.Type())
 	require.Nil(t, result)
-	var encodingError *expressions.ExpressionError
-	require.ErrorAs(t, err, &encodingError)
-	require.Equal(t, expressions.UnsupportedExpression, encodingError.Category())
+	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	if assertions.Enabled {
 		require.Panics(t, func() { _, _ = translateLiteral(nil, semantics.Int64Type) })
 		require.Panics(t, func() { _, _ = translateLiteral(&planpb.GenericValue{}, semantics.Int64Type) })

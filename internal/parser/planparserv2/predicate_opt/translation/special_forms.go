@@ -34,10 +34,7 @@ func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semant
 		}
 		arguments = append(arguments, literal)
 	}
-	membership, err := expressions.NewSpecialFormExpression(expressions.In, arguments)
-	if err != nil {
-		return nil, err
-	}
+	membership := expressions.NewSpecialFormExpression(expressions.In, arguments)
 	return membership, nil
 }
 
@@ -55,16 +52,10 @@ func (t *Translator) translateNull(source *planpb.NullExpr, expectedType *semant
 	if err != nil {
 		return nil, err
 	}
-	isNull, err := expressions.NewSpecialFormExpression(expressions.IsNull, []expressions.Expression{reference})
-	if err != nil {
-		return nil, err
-	}
+	isNull := expressions.NewSpecialFormExpression(expressions.IsNull, []expressions.Expression{reference})
 	if source.Op == planpb.NullExpr_IsNull {
 		return isNull, nil
 	}
-	not, err := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{isNull})
-	if err != nil {
-		return nil, err
-	}
+	not := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{isNull})
 	return not, nil
 }

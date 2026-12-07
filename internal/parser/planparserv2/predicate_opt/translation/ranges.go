@@ -70,10 +70,7 @@ func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *sem
 		}
 		children = append(children, call)
 	}
-	logical, err := expressions.NewLogicalExpression(expressions.And, children)
-	if err != nil {
-		return nil, err
-	}
+	logical := expressions.NewLogicalExpression(expressions.And, children)
 	return logical, nil
 }
 

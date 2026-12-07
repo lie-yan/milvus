@@ -1,8 +1,6 @@
 package interpreter
 
 import (
-	"errors"
-
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -92,10 +90,7 @@ func (i *ExpressionInterpreter) evaluateChildren(node expressions.Expression, en
 		if value, known := result.Known(); known {
 			values[index] = value
 			if partial {
-				children[index], err = materializeKnown(child, value)
-				if err != nil {
-					return nil, nil, false, err
-				}
+				children[index] = materializeKnown(child, value)
 			}
 		} else {
 			allKnown = false
@@ -106,19 +101,14 @@ func (i *ExpressionInterpreter) evaluateChildren(node expressions.Expression, en
 }
 
 // Keeps an original expression when its known value has no native literal encoding.
-func materializeKnown(original expressions.Expression, value *semantics.Value) (expressions.Expression, error) {
+func materializeKnown(original expressions.Expression, value *semantics.Value) expressions.Expression {
 	if literal, ok := original.(*expressions.LiteralExpression); ok && literal.Value().Equal(value) {
-		return original, nil
+		return original
 	}
-	literal, err := expressions.NewLiteralExpression(value)
-	if err != nil {
-		var failure *expressions.ExpressionError
-		if errors.As(err, &failure) && failure.Category() == expressions.UnsupportedExpression {
-			return original, nil
-		}
-		return nil, err
+	if !expressions.LiteralEncodable(value) {
+		return original
 	}
-	return literal, nil
+	return expressions.NewLiteralExpression(value)
 }
 
 // Reuses an unchanged residual without forcing reconstruction or metadata lookup.

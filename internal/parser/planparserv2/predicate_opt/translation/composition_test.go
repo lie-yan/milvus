@@ -114,8 +114,7 @@ func TestTranslationComposition(t *testing.T) {
 		require.NoError(t, err)
 		return changedRoot
 	}
-	newOperand, err := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
-	require.NoError(t, err)
+	newOperand := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
 	changedAdd, err := add.WithChildren([]expressions.Expression{add.ChildAt(0), newOperand})
 	require.NoError(t, err)
 	changedRoot := rebuild(changedAdd)
@@ -143,10 +142,8 @@ func TestTranslationComposition(t *testing.T) {
 	require.True(t, proto.Equal(exportedRoot, againRoot))
 
 	// A rewrite-created false constant remains executable beside the composed nullable predicate.
-	boolean, err := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
-	require.NoError(t, err)
-	withConstant, err := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{changedRoot, boolean})
-	require.NoError(t, err)
+	boolean := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
+	withConstant := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{changedRoot, boolean})
 	constantNative, err := withConstant.ToExpr()
 	require.NoError(t, err)
 	require.Equal(t, planpb.UnaryExpr_Not, constantNative.GetBinaryExpr().Right.GetUnaryExpr().Op)

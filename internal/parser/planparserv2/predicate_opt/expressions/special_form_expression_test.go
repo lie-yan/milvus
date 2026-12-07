@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
@@ -16,11 +17,9 @@ import (
 func TestSpecialFormIn(t *testing.T) {
 	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}
 	target := NewReferenceExpression(column, semantics.Int64TypeNullable, "age")
-	candidate, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 18))
-	require.NoError(t, err)
+	candidate := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 18))
 	args := []Expression{target, candidate, candidate}
-	expression, err := NewSpecialFormExpression(In, args)
-	require.NoError(t, err)
+	expression := NewSpecialFormExpression(In, args)
 	require.Equal(t, In, expression.Form())
 	require.Equal(t, SpecialFormKind, expression.Kind())
 	require.True(t, expression.Type().Equal(semantics.BoolTypeNullable))
@@ -31,8 +30,7 @@ func TestSpecialFormIn(t *testing.T) {
 	same, err := expression.WithChildren(expression.Children())
 	require.NoError(t, err)
 	require.Same(t, expression, same)
-	equal, err := NewSpecialFormExpression(In, expression.Children())
-	require.NoError(t, err)
+	equal := NewSpecialFormExpression(In, expression.Children())
 	require.True(t, expression.Equal(equal))
 	shortened, err := expression.WithChildren([]Expression{target, candidate})
 	require.NoError(t, err)
@@ -60,25 +58,20 @@ func TestSpecialFormIn(t *testing.T) {
 func TestSpecialFormIsNull(t *testing.T) {
 	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, Nullable: true}
 	target := NewReferenceExpression(column, semantics.Int64TypeNullable, "age")
-	expression, err := NewSpecialFormExpression(IsNull, []Expression{target})
-	require.NoError(t, err)
+	expression := NewSpecialFormExpression(IsNull, []Expression{target})
 	require.Same(t, semantics.BoolType, expression.Type())
 	native, err := expression.ToExpr()
 	require.NoError(t, err)
 	require.Equal(t, planpb.NullExpr_IsNull, native.GetNullExpr().Op)
 	require.True(t, proto.Equal(column, native.GetNullExpr().ColumnInfo))
-	literal, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
-	require.NoError(t, err)
+	literal := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
 	constantTest, err := expression.WithChildren([]Expression{literal})
 	require.NoError(t, err)
 	require.False(t, expression.Equal(constantTest))
 	path := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 102, DataType: schemapb.DataType_JSON, NestedPath: []string{"x"}}, semantics.Int64TypeNullable, "x")
-	pathTest, err := NewSpecialFormExpression(IsNull, []Expression{path})
-	require.NoError(t, err)
-	emptyIn, err := NewSpecialFormExpression(In, []Expression{target})
-	require.NoError(t, err)
-	nonliteralIn, err := NewSpecialFormExpression(In, []Expression{target, target})
-	require.NoError(t, err)
+	pathTest := NewSpecialFormExpression(IsNull, []Expression{path})
+	emptyIn := NewSpecialFormExpression(In, []Expression{target})
+	nonliteralIn := NewSpecialFormExpression(In, []Expression{target, target})
 	for _, unsupported := range []Expression{constantTest, pathTest, emptyIn, nonliteralIn} {
 		native, err := unsupported.ToExpr()
 		require.Nil(t, native)
@@ -90,25 +83,21 @@ func TestSpecialFormIsNull(t *testing.T) {
 
 // Verify arity and exact nested domains are enforced without narrowing or coercion.
 func TestSpecialFormTyping(t *testing.T) {
-	integer, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
-	require.NoError(t, err)
-	narrower, err := NewLiteralExpression(semantics.NewInteger(semantics.Int32Type, 1))
-	require.NoError(t, err)
-	array, err := NewLiteralExpression(semantics.NewArray(semantics.NewArrayType(semantics.Int64Type, false), nil))
-	require.NoError(t, err)
-	nullableElements, err := NewLiteralExpression(semantics.NewArray(semantics.NewArrayType(semantics.Int64TypeNullable, false), nil))
-	require.NoError(t, err)
+	if !assertions.Enabled {
+		t.Skip("debug assertions only")
+	}
+	integer := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	narrower := NewLiteralExpression(semantics.NewInteger(semantics.Int32Type, 1))
+	array := NewLiteralExpression(semantics.NewArray(semantics.NewArrayType(semantics.Int64Type, false), nil))
+	nullableElements := NewLiteralExpression(semantics.NewArray(semantics.NewArrayType(semantics.Int64TypeNullable, false), nil))
 	for _, test := range []struct {
 		form SpecialForm
 		args []Expression
 	}{
-		{In, nil}, {IsNull, nil}, {IsNull, []Expression{integer, integer}},
+		{0, []Expression{integer}}, {In, []Expression{nil}}, {In, nil}, {IsNull, nil}, {IsNull, []Expression{integer, integer}},
 		{In, []Expression{integer, narrower}}, {In, []Expression{array, nullableElements}},
 	} {
-		_, err := NewSpecialFormExpression(test.form, test.args)
-		var failure *ExpressionError
-		require.ErrorAs(t, err, &failure)
-		require.Equal(t, IncompatibleChildren, failure.Category())
+		require.Panics(t, func() { NewSpecialFormExpression(test.form, test.args) })
 	}
 }
 
@@ -125,12 +114,10 @@ func TestMembershipExportOrdering(t *testing.T) {
 		target := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: typ.Kind()}, typ, "field")
 		args := []Expression{target}
 		for _, value := range values {
-			literal, err := NewLiteralExpression(value)
-			require.NoError(t, err)
+			literal := NewLiteralExpression(value)
 			args = append(args, literal)
 		}
-		expression, err := NewSpecialFormExpression(In, args)
-		require.NoError(t, err)
+		expression := NewSpecialFormExpression(In, args)
 		native, err := expression.ToExpr()
 		require.NoError(t, err)
 		order := []int{1, 0, 2}
@@ -155,10 +142,8 @@ func TestMembershipExportOrdering(t *testing.T) {
 	}
 	// Rewritten literals can contain NaN even though forward literal translation refuses it.
 	target := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Double}, semantics.Float64Type, "field")
-	nan, err := NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, math.NaN()))
-	require.NoError(t, err)
-	expression, err := NewSpecialFormExpression(In, []Expression{target, nan})
-	require.NoError(t, err)
+	nan := NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, math.NaN()))
+	expression := NewSpecialFormExpression(In, []Expression{target, nan})
 	native, err := expression.ToExpr()
 	require.Nil(t, native)
 	var failure *ExpressionError

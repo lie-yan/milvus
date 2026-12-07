@@ -164,12 +164,8 @@ func groupArrayExclusions(source expressions.Expression, operands []expressions.
 		}
 	}
 	var result expressions.Expression = retained[0]
-	var err error
 	if len(retained) > 1 {
-		result, err = expressions.NewLogicalExpression(expressions.And, retained)
-	}
-	if err != nil {
-		return nil, err
+		result = expressions.NewLogicalExpression(expressions.And, retained)
 	}
 	if !result.Type().Equal(source.Type()) {
 		return source, nil
@@ -186,10 +182,7 @@ func buildArrayExclusion(group []*arrayExclusion) (expressions.Expression, error
 	for _, member := range group {
 		candidates = append(candidates, member.candidates...)
 	}
-	literal, err := expressions.NewLiteralExpression(semantics.NewArray(semantics.NewArrayType(element, false), candidates))
-	if err != nil {
-		return nil, err
-	}
+	literal := expressions.NewLiteralExpression(semantics.NewArray(semantics.NewArrayType(element, false), candidates))
 	ctx := anchor.Context()
 	handle, err := ctx.LookupBuiltInFunction(fu.BuiltInArrayContainsAny, []*semantics.Type{input.Type(), literal.Type()})
 	if err != nil {
@@ -215,5 +208,5 @@ func buildArrayExclusion(group []*arrayExclusion) (expressions.Expression, error
 			return nil, nil
 		}
 	}
-	return expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{call})
+	return expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{call}), nil
 }

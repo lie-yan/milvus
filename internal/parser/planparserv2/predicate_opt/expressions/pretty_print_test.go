@@ -19,20 +19,16 @@ import (
 
 // Check all local labels, effective typing and reference identity without rendering descendants.
 func TestPrettyLabels(t *testing.T) {
-	literal, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 10))
-	require.NoError(t, err)
+	literal := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 10))
 	reference := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, Nullable: true}, semantics.Int64TypeNullable, "x")
 	ctx := functioncontext.NewFunctionContext(callTestCatalog(), nil)
 	handle, err := ctx.ComparisonFunction(functionutils.Equal, reference.Type(), literal.Type())
 	require.NoError(t, err)
 	call, err := NewCallExpression(ctx, handle, []Expression{reference, literal})
 	require.NoError(t, err)
-	logical, err := NewLogicalExpression(And, []Expression{call, call})
-	require.NoError(t, err)
-	in, err := NewSpecialFormExpression(In, []Expression{reference, literal})
-	require.NoError(t, err)
-	isNull, err := NewSpecialFormExpression(IsNull, []Expression{reference})
-	require.NoError(t, err)
+	logical := NewLogicalExpression(And, []Expression{call, call})
+	in := NewSpecialFormExpression(In, []Expression{reference, literal})
+	isNull := NewSpecialFormExpression(IsNull, []Expression{reference})
 	opaque := NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}, semantics.BoolType, "opaque\n中")
 	limit := uint64(8)
 	textType := semantics.NewVarCharType(&limit, true)
@@ -124,31 +120,22 @@ func TestPrettySingleLine(t *testing.T) {
 
 // Pin child roles, stored order, branch continuations and repeated shared occurrences across all variants.
 func TestPrettyPrintGolden(t *testing.T) {
-	one, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
-	require.NoError(t, err)
-	two, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
-	require.NoError(t, err)
-	yes, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
+	one := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	two := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
+	yes := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	reference := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, Nullable: true}, semantics.Int64TypeNullable, "x")
 	ctx := functioncontext.NewFunctionContext(callTestCatalog(), nil)
 	handle, err := ctx.ComparisonFunction(functionutils.Equal, reference.Type(), one.Type())
 	require.NoError(t, err)
 	call, err := NewCallExpression(ctx, handle, []Expression{reference, one})
 	require.NoError(t, err)
-	membership, err := NewSpecialFormExpression(In, []Expression{reference, two, one})
-	require.NoError(t, err)
-	isNull, err := NewSpecialFormExpression(IsNull, []Expression{reference})
-	require.NoError(t, err)
+	membership := NewSpecialFormExpression(In, []Expression{reference, two, one})
+	isNull := NewSpecialFormExpression(IsNull, []Expression{reference})
 	opaque := NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}, semantics.BoolType, "native")
-	disjunction, err := NewLogicalExpression(Or, []Expression{call, membership, opaque})
-	require.NoError(t, err)
-	not, err := NewLogicalExpression(Not, []Expression{disjunction})
-	require.NoError(t, err)
-	tail, err := NewLogicalExpression(Not, []Expression{call})
-	require.NoError(t, err)
-	root, err := NewLogicalExpression(And, []Expression{not, isNull, yes, tail})
-	require.NoError(t, err)
+	disjunction := NewLogicalExpression(Or, []Expression{call, membership, opaque})
+	not := NewLogicalExpression(Not, []Expression{disjunction})
+	tail := NewLogicalExpression(Not, []Expression{call})
+	root := NewLogicalExpression(And, []Expression{not, isNull, yes, tail})
 	const want = `LogicalExpression AND : Bool?
 ├ operand[0]: LogicalExpression NOT : Bool?
 │ └ operand[0]: LogicalExpression OR : Bool?
@@ -182,14 +169,12 @@ func TestPrettyPrintWithoutContextQueries(t *testing.T) {
 			return nil, nil
 		},
 	}})
-	literal, err := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
-	require.NoError(t, err)
+	literal := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
 	handle, err := ctx.ComparisonFunction(functionutils.Equal, literal.Type(), literal.Type())
 	require.NoError(t, err)
 	call, err := NewCallExpression(ctx, handle, []Expression{literal, literal})
 	require.NoError(t, err)
-	root, err := NewLogicalExpression(And, []Expression{call, call})
-	require.NoError(t, err)
+	root := NewLogicalExpression(And, []Expression{call, call})
 	before := root.String()
 	const want = `LogicalExpression AND : Bool!
 ├ operand[0]: CallExpression function="test"."equal" : Bool!
@@ -215,8 +200,7 @@ func TestPrettyPrintWithoutContextQueries(t *testing.T) {
 
 // Native descendants stay hidden and every owned carrier, Type and child pointer survives printing unchanged.
 func TestPrettyPrintPreservesNativeBoundaries(t *testing.T) {
-	literal, err := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	require.NoError(t, err)
+	literal := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	reference := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Bool}, semantics.BoolType, "flag")
 	hidden := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{
 		Op:    planpb.UnaryExpr_Not,
@@ -224,14 +208,14 @@ func TestPrettyPrintPreservesNativeBoundaries(t *testing.T) {
 	}}}
 	hidden.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
 	opaque := NewOpaqueExpression(hidden, semantics.BoolType, "native predicate")
-	root, err := NewLogicalExpression(And, []Expression{literal, reference, opaque, opaque})
-	require.NoError(t, err)
+	root := NewLogicalExpression(And, []Expression{literal, reference, opaque, opaque})
 	nodes := []Expression{root, literal, reference, opaque}
 	snapshots := make([]*planpb.Expr, len(nodes))
 	types := make([]*semantics.Type, len(nodes))
 	descriptions := make([]string, len(nodes))
 	for i, node := range nodes {
-		snapshots[i], err = node.ToExpr()
+		native, err := node.ToExpr()
+		snapshots[i] = native
 		require.NoError(t, err)
 		types[i], descriptions[i] = node.Type(), node.String()
 	}

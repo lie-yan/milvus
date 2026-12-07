@@ -140,13 +140,11 @@ func TestConcreteArrayComposition(t *testing.T) {
 	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true}
 	ref := expressions.NewReferenceExpression(column, array.WithNullability(true), "values")
 	lit := func(value *semantics.Value) *expressions.LiteralExpression {
-		node, err := expressions.NewLiteralExpression(value)
-		require.NoError(t, err)
+		node := expressions.NewLiteralExpression(value)
 		return node
 	}
 	logical := func(op expressions.LogicalOperator, args ...expressions.Expression) *expressions.LogicalExpression {
-		node, err := expressions.NewLogicalExpression(op, args)
-		require.NoError(t, err)
+		node := expressions.NewLogicalExpression(op, args)
 		return node
 	}
 	exclusion := func(name fu.BuiltInFunctionName, value *semantics.Value) expressions.Expression {
@@ -241,10 +239,7 @@ type nestedIdentityRule struct {
 
 // Adding integer zero preserves the value but creates a comparison shape outside native export coverage.
 func (r *nestedIdentityRule) RewriteReference(node *expressions.ReferenceExpression, _ struct{}, _ *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
-	zero, err := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 0))
-	if err != nil {
-		return utils.Optional[expressions.Expression]{}, err
-	}
+	zero := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 0))
 	handle, err := r.context.ArithmeticFunction(fu.Add, []*semantics.Type{node.Type(), zero.Type()})
 	if err != nil {
 		return utils.Optional[expressions.Expression]{}, err

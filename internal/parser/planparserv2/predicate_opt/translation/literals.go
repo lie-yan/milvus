@@ -37,11 +37,10 @@ func translateLiteral(source *planpb.GenericValue, typ *semantics.Type) (express
 	default:
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported literal payload %T", source.Val)
 	}
-	literal, err := expressions.NewLiteralExpression(value)
-	if err != nil {
-		return nil, err
+	if !expressions.LiteralEncodable(value) {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported native literal encoding")
 	}
-	return literal, nil
+	return expressions.NewLiteralExpression(value), nil
 }
 
 // Materializes an inline present value in the field domain, removing only outer nullability.
