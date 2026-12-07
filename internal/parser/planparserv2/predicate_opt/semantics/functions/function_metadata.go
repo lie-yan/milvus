@@ -95,9 +95,6 @@ func (e *FunctionBindingError) Unwrap() error { return e.cause }
 // Derives effective call Types using exact domains and per-argument NULL policies.
 func (m *FunctionMetadata) BindFunctionSignature(arguments []*semantics.Type) (*FunctionSignature, error) {
 	implementation := m.Signature()
-	if len(m.nullPolicies) != implementation.ArgumentCount() {
-		return nil, &FunctionBindingError{cause: merr.WrapErrServiceInternalMsg("predicate_opt: policy count differs from implementation arity")}
-	}
 	if len(arguments) != implementation.ArgumentCount() {
 		return nil, &FunctionBindingError{unsupported: true, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: call arity does not match")}
 	}
@@ -106,9 +103,6 @@ func (m *FunctionMetadata) BindFunctionSignature(arguments []*semantics.Type) (*
 		assertions.True(actual != nil, "expected an actual Type")
 		parameter := implementation.ArgumentTypeAt(i)
 		policy := m.NullPolicyAt(i)
-		if policy == functionutils.PassNull && !parameter.Nullable() {
-			return nil, &FunctionBindingError{cause: merr.WrapErrServiceInternalMsg("predicate_opt: PassNull requires a nullable parameter")}
-		}
 		if !parameter.EqualIgnoringOuterNullability(actual) || (actual.Nullable() && policy == functionutils.NullPolicyUnspecified) {
 			return nil, &FunctionBindingError{unsupported: true, cause: merr.Wrapf(merr.ErrServiceUnimplemented, "predicate_opt: call argument %d is unsupported", i)}
 		}

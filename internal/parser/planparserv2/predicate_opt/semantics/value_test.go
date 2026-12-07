@@ -216,7 +216,10 @@ func TestValueTypePreconditions(t *testing.T) {
 			func() { NewTimestamptz(typ, 0) },
 			func() { NewArray(typ, nil) },
 			func() { NewStruct(typ, nil) },
-			func() { ValueFromGenericValue(typ, nil) },
+			// A valid payload reaches the constructor that owns Type validation.
+			func() {
+				ValueFromGenericValue(typ, &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: false}})
+			},
 		}
 		for _, call := range calls {
 			require.PanicsWithValue(t, "predicate_opt: expected a constructed Type", call)

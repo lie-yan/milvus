@@ -205,3 +205,36 @@ func TestEvaluationFailures(t *testing.T) {
 		}
 	}
 }
+
+// Named lookup preserves generic bindings and catalog failures without registered evaluators.
+func TestFunctionContextNamedLookup(t *testing.T) {
+	definition := catalogDeclaration("n")
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{definition})
+	context := NewFunctionContext(catalog, nil)
+	for _, bound := range []uint64{32, 64} {
+		text := semantics.NewVarCharType(&bound, false)
+		arguments := []*semantics.Type{text, text}
+		handle, err := context.LookupFunction(definition.Name, arguments)
+		require.NoError(t, err)
+		expected, err := catalog.LookupFunction(definition.Name, arguments)
+		require.NoError(t, err)
+		require.True(t, handle.Equal(expected))
+		require.True(t, handle.Signature().ArgumentTypeAt(0).Equal(text))
+	}
+	handle, err := context.LookupFunction(functionutils.NewFunctionName("test", "missing"), nil)
+	require.Nil(t, handle)
+	var failure *CatalogError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, UnsupportedLookup, failure.Category())
+
+	bound := uint64(32)
+	text := semantics.NewVarCharType(&bound, false)
+	arguments := []*semantics.Type{text, text}
+	fixed := functions.DeclarationFromMetadata(definition.Name, functions.NewFunctionMetadata(
+		functions.NewFunctionSignature(arguments, semantics.BoolType), "fixed", definition.BuiltInName, definition.Operator, definition.NullPolicies))
+	context = NewFunctionContext(NewFunctionCatalog([]declarations.FunctionDeclaration{definition, fixed}), nil)
+	handle, err = context.LookupFunction(definition.Name, arguments)
+	require.Nil(t, handle)
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, AmbiguousLookup, failure.Category())
+}
