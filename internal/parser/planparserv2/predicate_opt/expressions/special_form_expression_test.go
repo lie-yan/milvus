@@ -40,6 +40,9 @@ func TestSpecialFormIn(t *testing.T) {
 	require.True(t, proto.Equal(column, native.GetTermExpr().ColumnInfo))
 	require.Len(t, native.GetTermExpr().Values, 2)
 	require.Equal(t, int64(18), native.GetTermExpr().Values[0].GetInt64Val())
+	require.Same(t, candidate.Value().GetGenericValue(), native.GetTermExpr().Values[0])
+	require.Same(t, native.GetTermExpr().Values[0], native.GetTermExpr().Values[1])
+	native = proto.Clone(native).(*planpb.Expr)
 	native.GetTermExpr().ColumnInfo.FieldId = 999
 	native.GetTermExpr().Values[0].Val = nil
 	again, err := expression.ToExpr()
@@ -126,7 +129,7 @@ func TestMembershipExportOrdering(t *testing.T) {
 		}
 		require.Len(t, native.GetTermExpr().Values, len(values))
 		for i, index := range order {
-			require.True(t, proto.Equal(values[index].ToGenericValue(), native.GetTermExpr().Values[i]))
+			require.True(t, proto.Equal(values[index].GetGenericValue(), native.GetTermExpr().Values[i]))
 			require.Same(t, args[i+1], expression.ChildAt(i+1))
 		}
 		if typ.Kind() == schemapb.DataType_Double {
@@ -134,6 +137,7 @@ func TestMembershipExportOrdering(t *testing.T) {
 			require.False(t, math.Signbit(native.GetTermExpr().Values[1].GetFloatVal()))
 		}
 		original := proto.Clone(native)
+		native = proto.Clone(native).(*planpb.Expr)
 		native.GetTermExpr().Values[0].Reset()
 		native.GetTermExpr().ColumnInfo.Reset()
 		again, err := expression.ToExpr()

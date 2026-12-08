@@ -1,7 +1,6 @@
 package function_admission
 
 import (
-	"errors"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -22,21 +21,22 @@ func CheckComparison(call *expressions.CallExpression) (fu.OperatorType, bool) {
 	return 0, false
 }
 
-// Reports whether IN equality resolves unambiguously to the admitted scalar contract.
-func CheckMembershipEquality(context *fc.FunctionContext, left, right *semantics.Type) bool {
-	if !functions.IsScalarComparisonDomain(fu.Equal, left, right) {
-		return false
+// Checks scalar comparison admission between two domains without execution, preserving catalog outcomes.
+// Callers that cannot tolerate a catalog error treat any error as a refusal.
+func CheckComparisonAdmission(context *fc.FunctionContext, operator fu.OperatorType, left, right *semantics.Type) (bool, error) {
+	if !functions.IsScalarComparisonDomain(operator, left, right) {
+		return false, nil
 	}
-	handle, err := context.ComparisonFunction(fu.Equal, left, right)
+	handle, err := context.ComparisonFunction(operator, left, right)
 	if err != nil {
-		var lookup *fc.CatalogError
-		assertions.True(errors.As(err, &lookup) && lookup.Unsupported(), "constructed equality lookup must only fail through refusal or ambiguity")
-		return false
+		return false, err
 	}
 	metadata, err := context.Metadata(handle)
-	assertions.True(err == nil, "resolved equality must retain a valid handle")
-	if operator, ok := functions.RecognizeScalarComparison(metadata, left, right); !ok || operator != fu.Equal {
-		return false
+	if err != nil {
+		return false, err
 	}
-	return true
+	if resolved, ok := functions.RecognizeScalarComparison(metadata, left, right); !ok || resolved != operator {
+		return false, nil
+	}
+	return true, nil
 }

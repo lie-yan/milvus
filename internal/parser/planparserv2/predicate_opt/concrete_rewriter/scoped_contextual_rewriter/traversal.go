@@ -7,6 +7,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"slices"
 )
 
@@ -36,8 +37,17 @@ type rewriteResult struct {
 	steps []rewriteStep
 }
 
+// Returns only a validated and structurally beneficial rewrite.
+func (a *rewriteAttempt) rewrite(rule *ScopedContextualRewriter) (utils.Optional[expressions.Expression], error) {
+	result, err := a.rewriteTentative(rule)
+	if err != nil {
+		return utils.Optional[expressions.Expression]{}, err
+	}
+	return a.accept(result)
+}
+
 // Completes a private traversal without exposing conditional changes to the generic tree service.
-func (a *rewriteAttempt) rewrite(rule *ScopedContextualRewriter) (rewriteResult, error) {
+func (a *rewriteAttempt) rewriteTentative(rule *ScopedContextualRewriter) (rewriteResult, error) {
 	if err := a.checkAttempt(); err != nil {
 		return rewriteResult{}, err
 	}
@@ -139,19 +149,12 @@ func (r *ScopedContextualRewriter) canOmit(source expressions.Expression) (bool,
 		if node.Form() != expressions.In || !scopedMembershipShape(node.Children()) {
 			return false, nil
 		}
-		for i := 1; i < node.ChildCount(); i++ {
-			left, right := node.ChildAt(0).Type(), node.ChildAt(i).Type()
-			handle, err := r.context.ComparisonFunction(fu.Equal, left, right)
-			if err != nil {
-				return false, err
-			}
-			metadata, err := r.context.Metadata(handle)
-			if err != nil {
-				return false, err
-			}
-			_, supported := functions.RecognizeScalarComparison(metadata, left, right)
-			invocations = invocations && supported
+		// IN construction matches candidate domains; the shape check excludes nullable candidates.
+		admitted, err := r.extractor.ComparisonAdmission().Check(r.context, fu.Equal, node.ChildAt(0).Type(), node.ChildAt(1).Type())
+		if err != nil {
+			return false, err
 		}
+		invocations = admitted
 	default:
 		return false, nil
 	}

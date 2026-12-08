@@ -71,7 +71,7 @@ func TestNullableCertificateAcceptance(t *testing.T) {
 		require.NoError(t, err)
 		attempt, present := optional.Get()
 		require.True(t, present)
-		result, err := attempt.rewrite(rule)
+		result, err := attempt.rewriteTentative(rule)
 		require.NoError(t, err)
 		require.Len(t, result.steps, 1)
 		certificate := result.steps[0].certificate
@@ -81,10 +81,7 @@ func TestNullableCertificateAcceptance(t *testing.T) {
 		} else {
 			require.Equal(t, scoped.KnownNonFalse, certificate.nullProof.Kind())
 		}
-		accepted, err := attempt.accept(result)
-		require.NoError(t, err)
-		_, present = accepted.Get()
-		require.True(t, present)
+		require.NoError(t, attempt.validateResult(result))
 		otherOptional, err := newRewriteAttempt(source, selected)
 		require.NoError(t, err)
 		other, _ := otherOptional.Get()
@@ -100,16 +97,14 @@ func TestNullableCertificateAcceptance(t *testing.T) {
 			copy := *certificate
 			bad.steps[0].certificate = &copy
 			mutate(&bad.steps[0])
-			absent, err := attempt.accept(bad)
-			_, present := absent.Get()
-			require.False(t, present)
+			err := attempt.validateResult(bad)
 			var failure *rewriter.RewriteError
 			require.ErrorAs(t, err, &failure)
 		}
 		retry, err := attempt.rewrite(rule)
 		require.NoError(t, err)
-		_, err = attempt.accept(retry)
-		require.NoError(t, err)
+		_, present = retry.Get()
+		require.True(t, present)
 		require.Zero(t, calls)
 	}
 }

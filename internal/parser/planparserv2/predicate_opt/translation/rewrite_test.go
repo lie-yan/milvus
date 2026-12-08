@@ -73,7 +73,7 @@ func TestRewriteRoundTrip(t *testing.T) {
 		arithmeticDeclaration("gt", functionutils.GreaterThan, semantics.Int64Type, semantics.Int64Type, semantics.BoolType),
 		arithmeticDeclaration("add", functionutils.Add, semantics.Int64Type, semantics.Int64Type, semantics.Int64Type),
 	}), nil)
-	value := semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue()
+	value := semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue()
 	comparison := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
 		ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, Op: planpb.OpType_GreaterThan, Value: value,
 	}}}

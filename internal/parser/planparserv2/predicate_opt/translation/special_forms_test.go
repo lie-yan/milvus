@@ -19,7 +19,7 @@ func TestTranslateTerm(t *testing.T) {
 		translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64, Nullable: nullable})
 		node := &planpb.TermExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: nullable}}
 		for _, value := range []int64{21, 18, 21} {
-			node.Values = append(node.Values, semantics.NewInteger(semantics.Int64Type, value).ToGenericValue())
+			node.Values = append(node.Values, &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: value}})
 		}
 		source := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: node}}
 		result, err := translator.FromExpr(source, semantics.BoolType.WithNullability(nullable))
@@ -68,7 +68,7 @@ func TestTranslateNull(t *testing.T) {
 func TestSpecialFormRefusals(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
 	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}
-	value := semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue()
+	value := semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue()
 	path := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, NestedPath: []string{"x"}}
 	for _, node := range []*planpb.TermExpr{
 		{ColumnInfo: column},

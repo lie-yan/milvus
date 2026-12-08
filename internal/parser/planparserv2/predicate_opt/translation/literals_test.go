@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
@@ -27,7 +28,7 @@ func TestTranslateLiteral(t *testing.T) {
 		semantics.NewVarChar(semantics.NewVarCharType(&bound, true), "é"),
 	} {
 		t.Run(value.String(), func(t *testing.T) {
-			payload := value.ToGenericValue()
+			payload := proto.Clone(value.GetGenericValue()).(*planpb.GenericValue)
 			source := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: payload}}}
 			result, err := translator.FromExpr(source, value.Type())
 			require.NoError(t, err)
@@ -37,7 +38,7 @@ func TestTranslateLiteral(t *testing.T) {
 			require.True(t, value.Equal(literal.Value()))
 		})
 	}
-	result, err := translateInlineLiteral(semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue(), semantics.Int64TypeNullable)
+	result, err := translateInlineLiteral(semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue(), semantics.Int64TypeNullable)
 	require.NoError(t, err)
 	require.True(t, result.Type().Equal(semantics.Int64Type))
 }
@@ -45,7 +46,7 @@ func TestTranslateLiteral(t *testing.T) {
 // Assert trusted value contracts in debug builds and preserve capability/encoding errors in both modes.
 func TestTranslateLiteralRefusals(t *testing.T) {
 	bound := uint64(1)
-	integer := semantics.NewInteger(semantics.Int64Type, 128).ToGenericValue()
+	integer := semantics.NewInteger(semantics.Int64Type, 128).GetGenericValue()
 	for _, test := range []struct {
 		name      string
 		value     *planpb.GenericValue
@@ -55,9 +56,9 @@ func TestTranslateLiteralRefusals(t *testing.T) {
 		{"missing type", integer, nil, true},
 		{"width", integer, semantics.Int8Type, true},
 		{"wrong domain", integer, semantics.BoolType, true},
-		{"precision", semantics.NewFloat(semantics.Float64Type, 0.1).ToGenericValue(), semantics.Float32Type, true},
-		{"nan", semantics.NewFloat(semantics.Float64Type, math.NaN()).ToGenericValue(), semantics.Float64Type, false},
-		{"byte bound", semantics.NewVarChar(semantics.NewVarCharType(nil, false), "é").ToGenericValue(), semantics.NewVarCharType(&bound, false), true},
+		{"precision", semantics.NewFloat(semantics.Float64Type, 0.1).GetGenericValue(), semantics.Float32Type, true},
+		{"nan", semantics.NewFloat(semantics.Float64Type, math.NaN()).GetGenericValue(), semantics.Float64Type, false},
+		{"byte bound", semantics.NewVarChar(semantics.NewVarCharType(nil, false), "é").GetGenericValue(), semantics.NewVarCharType(&bound, false), true},
 		{"array", &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{}}}, semantics.NewArrayType(semantics.Int64Type, false), false},
 		{"bytes", &planpb.GenericValue{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{1}}}, semantics.Int64Type, false},
 	} {
@@ -74,7 +75,7 @@ func TestTranslateLiteralRefusals(t *testing.T) {
 		})
 	}
 	invalidString := semantics.NewVarChar(semantics.NewVarCharType(nil, false), "\xff")
-	result, err := translateLiteral(invalidString.ToGenericValue(), invalidString.Type())
+	result, err := translateLiteral(invalidString.GetGenericValue(), invalidString.Type())
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	if assertions.Enabled {
@@ -94,7 +95,7 @@ func TestLiteralMetadata(t *testing.T) {
 		func(e *planpb.Expr) { e.GetValueExpr().ProtoReflect().SetUnknown(unknown) },
 		func(e *planpb.Expr) { e.GetValueExpr().Value.ProtoReflect().SetUnknown(unknown) },
 	} {
-		source := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: semantics.NewBool(semantics.BoolType, true).ToGenericValue()}}}
+		source := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}}}}
 		edit(source)
 		result, err := translator.FromExpr(source, semantics.BoolType)
 		require.Nil(t, result)
@@ -128,7 +129,7 @@ func TestNumericLiteralDefaults(t *testing.T) {
 		semantics.NewInteger(semantics.Int64Type, 256),
 		semantics.NewFloat(semantics.Float64Type, 1.5),
 	} {
-		source := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: value.ToGenericValue()}}}
+		source := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: value.GetGenericValue()}}}
 		result, err := translator.FromExpr(source, nil)
 		require.NoError(t, err)
 		require.True(t, result.(*expressions.LiteralExpression).Value().Equal(value))
