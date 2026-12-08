@@ -17,6 +17,9 @@ type LiteralExpression struct {
 	typ *semantics.Type
 	// Shared immutable semantic value.
 	value *semantics.Value
+	// Optional name of the expression template the value was filled from; kept
+	// so exports can reattach the template for EXPLAIN redaction.
+	templateVariableName string
 }
 
 var _ Expression = (*LiteralExpression)(nil)
@@ -24,11 +27,21 @@ var _ Expression = (*LiteralExpression)(nil)
 // Shares a constructed Value without building its native carrier; encoding is produced on export.
 // NULL, structs, composites containing either, and invalid UTF-8 strings have no supported encoding here.
 func NewLiteralExpression(value *semantics.Value) *LiteralExpression {
+	return newLiteralExpression(value, "")
+}
+
+// NewTemplateLiteralExpression shares a constructed Value like NewLiteralExpression and
+// additionally records the expression template its value was filled from.
+func NewTemplateLiteralExpression(value *semantics.Value, templateVariableName string) *LiteralExpression {
+	return newLiteralExpression(value, templateVariableName)
+}
+
+func newLiteralExpression(value *semantics.Value, templateVariableName string) *LiteralExpression {
 	assertions.True(value != nil, "expected a constructed Value")
 	if assertions.Enabled {
 		assertions.True(LiteralEncodable(value), "expected a supported native literal encoding")
 	}
-	return &LiteralExpression{typ: value.Type(), value: value}
+	return &LiteralExpression{typ: value.Type(), value: value, templateVariableName: templateVariableName}
 }
 
 // Reports native encoding support for a constructed Value, including nested elements.
@@ -53,6 +66,9 @@ func LiteralEncodable(value *semantics.Value) bool {
 
 // Returns the shared immutable constant.
 func (e *LiteralExpression) Value() *semantics.Value { return e.value }
+
+// Returns the name of the expression template the value was filled from, or empty.
+func (e *LiteralExpression) TemplateVariableName() string { return e.templateVariableName }
 
 // Returns the exact Value Type, including nullability and nested metadata.
 func (e *LiteralExpression) Type() *semantics.Type { return e.typ }
@@ -101,7 +117,7 @@ func (e *LiteralExpression) ToExpr() (*planpb.Expr, error) {
 	if !LiteralEncodable(e.value) {
 		return nil, unsupportedLiteral("literal has no supported native encoding")
 	}
-	return &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: e.value.GetGenericValue()}}}, nil
+	return &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: e.value.GetGenericValue(), TemplateVariableName: e.templateVariableName}}}, nil
 }
 
 // Reports an encoding capability refusal independently of semantic validity.

@@ -32,6 +32,10 @@ func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semant
 		if err != nil {
 			return nil, err
 		}
+		if source.TemplateVariableName != "" {
+			// Reattach the template name so exports can redact the filled values.
+			literal = expressions.NewTemplateLiteralExpression(literal.(*expressions.LiteralExpression).Value(), source.TemplateVariableName)
+		}
 		arguments = append(arguments, literal)
 	}
 	membership := expressions.NewSpecialFormExpression(expressions.In, arguments)

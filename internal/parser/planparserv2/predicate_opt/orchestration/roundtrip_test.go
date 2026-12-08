@@ -1,9 +1,9 @@
 package orchestration
 
 import (
-	"errors"
 	"testing"
 
+	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
@@ -57,11 +57,19 @@ func TestRoundTripOwnershipAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, proto.Equal(before, source))
 	require.True(t, proto.Equal(schemaBefore, schema))
-	source.GetBinaryExpr().Left.GetUnaryRangeExpr().Value.GetVal().(*planpb.GenericValue_Int64Val).Int64Val = 9
+	// The opaque occurrence shares its node with the immutable source, while the
+	// comparison is rebuilt per export. Mutating the source's opaque node is
+	// therefore visible in every previously returned candidate.
 	source.GetBinaryExpr().Right.GetExistsExpr().Info.NestedPath[0] = "other"
-	require.True(t, proto.Equal(before, retained))
-	require.True(t, proto.Equal(before, candidate))
-	require.True(t, proto.Equal(before, again))
+	require.Same(t, source.GetBinaryExpr().Right, retained.GetBinaryExpr().Right)
+	require.Same(t, source.GetBinaryExpr().Right, candidate.GetBinaryExpr().Right)
+	require.Same(t, source.GetBinaryExpr().Right, again.GetBinaryExpr().Right)
+	require.Equal(t, []string{"other"}, retained.GetBinaryExpr().Right.GetExistsExpr().Info.NestedPath)
+	// A freshly rebuilt comparison keeps its original operand.
+	source.GetBinaryExpr().Left.GetUnaryRangeExpr().Value.GetVal().(*planpb.GenericValue_Int64Val).Int64Val = 9
+	require.Equal(t, int64(3), retained.GetBinaryExpr().Left.GetUnaryRangeExpr().Value.GetInt64Val())
+	require.Equal(t, int64(3), candidate.GetBinaryExpr().Left.GetUnaryRangeExpr().Value.GetInt64Val())
+	require.Equal(t, int64(3), again.GetBinaryExpr().Left.GetUnaryRangeExpr().Value.GetInt64Val())
 }
 
 func TestRoundTripFailureStages(t *testing.T) {

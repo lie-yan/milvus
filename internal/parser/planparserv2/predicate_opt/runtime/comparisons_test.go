@@ -28,9 +28,12 @@ func TestScalarComparisonContracts(t *testing.T) {
 		ordered bool
 	}{
 		{semantics.BoolType, false},
-		{semantics.Int8Type, true}, {semantics.Int16Type, true},
-		{semantics.Int32Type, true}, {semantics.Int64Type, true},
-		{semantics.Float32Type, true}, {semantics.Float64Type, true},
+		{semantics.Int8Type, true},
+		{semantics.Int16Type, true},
+		{semantics.Int32Type, true},
+		{semantics.Int64Type, true},
+		{semantics.Float32Type, true},
+		{semantics.Float64Type, true},
 		{semantics.NewVarCharType(&bound, false), false},
 		{semantics.NewVarCharType(nil, false), false},
 	}

@@ -1,9 +1,11 @@
 package analysis
 
 import (
-	"github.com/milvus-io/milvus/pkg/v3/util/merr"
-	"github.com/stretchr/testify/require"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Local categories must retain original typed causes while assigning system blame to internal failures.

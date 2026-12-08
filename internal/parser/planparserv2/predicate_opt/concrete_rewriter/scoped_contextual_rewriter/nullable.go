@@ -23,15 +23,14 @@ type conjunctCertificate struct {
 }
 
 // Neutralizes only complete conjuncts satisfying both branch obligations and full-domain omission admission.
-func (a *rewriteAttempt) proveNullableConjunct(rule *ScopedContextualRewriter, source expressions.Expression, path occurrencePath) (rewriteResult, error) {
-	unchanged := rewriteResult{expression: source}
+func (a *rewriteAttempt) proveNullableConjunct(rule *ScopedContextualRewriter, source expressions.Expression, path occurrencePath, steps *[]rewriteStep) (expressions.Expression, error) {
 	summary, exact := rule.extractor.Extract(source).Summary().Get()
 	if !exact || !summary.Operand().Equal(a.input.Operand()) {
-		return unchanged, nil
+		return source, nil
 	}
 	proof, present := scoped.ProveTrue(summary, a.input).Get()
 	if !present || proof.Kind() != scoped.KnownTruth {
-		return unchanged, nil
+		return source, nil
 	}
 	branch, _ := a.nullRestriction.Get()
 	nullProof := branch
@@ -39,20 +38,21 @@ func (a *rewriteAttempt) proveNullableConjunct(rule *ScopedContextualRewriter, s
 		domain, _ := branch.RestrictedDomain().Get()
 		nullProof, present = scoped.ProveNonFalse(summary, domain).Get()
 		if !present {
-			return unchanged, nil
+			return source, nil
 		}
 	}
 	eligible, err := rule.canOmit(source)
 	if err != nil {
-		return rewriteResult{}, err
+		return nil, err
 	}
 	if !eligible {
-		return unchanged, nil
+		return source, nil
 	}
 	literal := expressions.NewLiteralExpression(semantics.NewBool(source.Type(), true))
 	certificate := &conjunctCertificate{a, slices.Clone(path), source, proof, nullProof}
 	step := rewriteStep{path: slices.Clone(path), source: source, literal: literal, proof: proof, certificate: certificate}
-	return rewriteResult{expression: literal, steps: []rewriteStep{step}}, nil
+	*steps = append(*steps, step)
+	return literal, nil
 }
 
 // Verifies certificate ownership, occurrence binding and both branch associations before publication.

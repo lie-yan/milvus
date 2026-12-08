@@ -7,7 +7,7 @@ import (
 )
 
 var sharedFunctionContext = sync.OnceValue(func() *functioncontext.FunctionContext {
-	catalog := functioncontext.NewFunctionCatalog(ScalarComparisonDeclarations())
+	catalog := functioncontext.NewFunctionCatalog(append(ScalarComparisonDeclarations(), ScalarArithmeticDeclarations()...))
 	return functioncontext.NewFunctionContext(catalog, nil)
 })
 

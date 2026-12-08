@@ -3,6 +3,8 @@ package scoped_contextual_rewriter
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/scoped_reasoning"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/interpreter"
@@ -10,7 +12,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
-	"github.com/stretchr/testify/require"
 )
 
 // Nullable neutralization preserves all three outcomes; contradiction must retain NULL rather than collapse to False.
@@ -81,7 +82,8 @@ func TestNullableCertificateAcceptance(t *testing.T) {
 		} else {
 			require.Equal(t, scoped.KnownNonFalse, certificate.nullProof.Kind())
 		}
-		require.NoError(t, attempt.validateResult(result))
+		_, err = attempt.validateResult(result)
+		require.NoError(t, err)
 		otherOptional, err := newRewriteAttempt(source, selected)
 		require.NoError(t, err)
 		other, _ := otherOptional.Get()
@@ -97,7 +99,7 @@ func TestNullableCertificateAcceptance(t *testing.T) {
 			copy := *certificate
 			bad.steps[0].certificate = &copy
 			mutate(&bad.steps[0])
-			err := attempt.validateResult(bad)
+			_, err := attempt.validateResult(bad)
 			var failure *rewriter.RewriteError
 			require.ErrorAs(t, err, &failure)
 		}

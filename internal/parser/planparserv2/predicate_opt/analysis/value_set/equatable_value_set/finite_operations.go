@@ -44,13 +44,13 @@ func (s *EquatableValueSet) isSubsetOf(other *EquatableValueSet) bool {
 	shared := a.elements.intersectionSize(b.elements)
 	switch {
 	case a.inclusion && b.inclusion:
-		return shared == len(a.elements.values)
+		return shared == a.elements.count()
 	case a.inclusion:
 		return shared == 0
 	case !b.inclusion:
-		return shared == len(b.elements.values)
+		return shared == b.elements.count()
 	default:
-		return coversUniverse(s.typ, uint64(len(a.elements.values))+uint64(len(b.elements.values))-uint64(shared))
+		return coversUniverse(s.typ, uint64(a.elements.count())+uint64(b.elements.count())-uint64(shared))
 	}
 }
 
@@ -62,11 +62,11 @@ func (s *EquatableValueSet) isDisjointFrom(other *EquatableValueSet) bool {
 	case a.inclusion && b.inclusion:
 		return shared == 0
 	case a.inclusion:
-		return shared == len(a.elements.values)
+		return shared == a.elements.count()
 	case b.inclusion:
-		return shared == len(b.elements.values)
+		return shared == b.elements.count()
 	default:
-		return coversUniverse(s.typ, uint64(len(a.elements.values))+uint64(len(b.elements.values))-uint64(shared))
+		return coversUniverse(s.typ, uint64(a.elements.count())+uint64(b.elements.count())-uint64(shared))
 	}
 }
 
@@ -75,7 +75,7 @@ func (s *EquatableValueSet) equalsTo(other *EquatableValueSet) bool {
 	a, b := s, other
 	shared := a.elements.intersectionSize(b.elements)
 	if a.inclusion == b.inclusion {
-		return len(a.elements.values) == len(b.elements.values) && shared == len(a.elements.values)
+		return a.elements.count() == b.elements.count() && shared == a.elements.count()
 	}
-	return shared == 0 && coversUniverse(s.typ, uint64(len(a.elements.values))+uint64(len(b.elements.values)))
+	return shared == 0 && coversUniverse(s.typ, uint64(a.elements.count())+uint64(b.elements.count()))
 }

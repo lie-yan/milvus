@@ -1,25 +1,22 @@
 package scoped_contextual_rewriter
 
 import (
+	"slices"
+
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/fact_extraction"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/facts"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
-	"slices"
 )
 
 // Identifies ordered child edges in one source snapshot; the empty path denotes its root.
 type occurrencePath []int
 
-// Extends a path with independently owned storage.
-func (p occurrencePath) extended(index int) occurrencePath {
-	path := make(occurrencePath, len(p)+1)
-	copy(path, p)
-	path[len(p)] = index
-	return path
-}
+// pathBufferCapacity bounds the shared depth-first traversal buffer; deeper
+// trees grow it amortized without reallocating per edge.
+const pathBufferCapacity = 8
 
 // Includes equality, identifying either the frozen guard or one of its protected ancestors.
 func (p occurrencePath) isPrefixOf(other occurrencePath) bool {
@@ -56,19 +53,33 @@ type guardCandidate struct {
 // Enumerates AND leaves in source order, keeping OR and NOT subtrees intact.
 func enumerateConjuncts(source expressions.Expression) []conjunctOccurrence {
 	assertions.True(source != nil, "expected a source expression")
-	var result []conjunctOccurrence
+	result := make([]conjunctOccurrence, 0, countConjuncts(source))
+	buffer := make(occurrencePath, 0, pathBufferCapacity)
 	var visit func(expressions.Expression, occurrencePath)
 	visit = func(node expressions.Expression, path occurrencePath) {
 		if group, ok := node.(*expressions.LogicalExpression); ok && group.Operator() == expressions.And {
 			for i := 0; i < group.ChildCount(); i++ {
-				visit(group.ChildAt(i), path.extended(i))
+				visit(group.ChildAt(i), append(path, i))
 			}
 		} else {
-			result = append(result, conjunctOccurrence{path, node})
+			// Clone the shared buffer because the path outlives this descent.
+			result = append(result, conjunctOccurrence{slices.Clone(path), node})
 		}
 	}
-	visit(source, nil)
+	visit(source, buffer)
 	return result
+}
+
+// countConjuncts returns the number of AND leaves without allocating.
+func countConjuncts(source expressions.Expression) int {
+	if group, ok := source.(*expressions.LogicalExpression); ok && group.Operator() == expressions.And {
+		total := 0
+		for i := 0; i < group.ChildCount(); i++ {
+			total += countConjuncts(group.ChildAt(i))
+		}
+		return total
+	}
+	return 1
 }
 
 // Searches exposed references by full semantic identity; opaque subtrees remain hidden.
