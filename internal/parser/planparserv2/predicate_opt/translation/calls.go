@@ -1,7 +1,7 @@
 package translation
 
 import (
-	"errors"
+	"github.com/cockroachdb/errors"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"

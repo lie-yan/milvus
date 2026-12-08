@@ -3,8 +3,6 @@ package expressions
 import (
 	"fmt"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -24,12 +22,12 @@ type OpaqueExpression struct {
 
 var _ Expression = (*OpaqueExpression)(nil)
 
-// Clones a trusted well-formed, acyclic native subtree and shares its constructed complete Type.
-// Callers establish typing and preservation safety; construction neither validates the plan nor infers semantics.
+// Shares a trusted well-formed, acyclic native subtree and its constructed complete Type.
+// The caller must treat the retained subtree as immutable; construction neither validates the plan nor infers semantics.
 func NewOpaqueExpression(expr *planpb.Expr, typ *semantics.Type, displayName string) *OpaqueExpression {
 	assertions.True(expr != nil && expr.Expr != nil, "expected a populated native expression")
 	assertions.True(typ != nil, "expected a constructed complete Type")
-	return &OpaqueExpression{expr: proto.Clone(expr).(*planpb.Expr), typ: typ, displayName: displayName}
+	return &OpaqueExpression{expr: expr, typ: typ, displayName: displayName}
 }
 
 // Returns the complete trusted result Type.

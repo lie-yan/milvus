@@ -1,7 +1,6 @@
 package input_value_set_test
 
 import (
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +9,7 @@ import (
 	inputs "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/input_value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
 	finite "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 

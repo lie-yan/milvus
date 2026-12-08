@@ -1,14 +1,14 @@
 package equatable_value_set
 
 import (
+	"math"
+
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/ranges"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/sorted_range_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
-	"math"
 )
 
 // Converts finite entries exactly, with separate NaN membership and universe-relative exclusions.
@@ -50,13 +50,14 @@ func (s *EquatableValueSet) ToSortedRangeSet() (*sorted_range_set.SortedRangeSet
 
 // Filters finite entries against a range region, retaining a finite inclusion result.
 func (s *EquatableValueSet) filterByRange(region *sorted_range_set.SortedRangeSet, keepMembers bool) value_set.ValueSet {
-	retained := make([]*semantics.Value, 0)
-	for _, value := range s.elements.values {
+	retained := valueArray{kind: s.elements.kind, ordered: s.elements.ordered, payload: emptyPayload(s.typ)}
+	for i := 0; i < s.elements.count(); i++ {
+		value := s.elements.valueAt(s.typ, i)
 		member := region.Contains(value)
 		if member == keepMembers {
-			retained = append(retained, value)
+			s.elements.appendRaw(&retained, i)
 		}
 	}
 	// Filtering preserves normalization, uniqueness and order in independently owned storage.
-	return newSet(s.typ, valueArray{values: retained, ordered: s.elements.ordered}, true)
+	return newSet(s.typ, retained, true)
 }

@@ -89,18 +89,24 @@ func (e *LogicalExpression) ChildAt(index int) Expression {
 }
 
 // Preserves the operator and complete result Type; unchanged operand pointers reuse the receiver.
+// Rebuilt nodes adopt the caller's children slice, which the caller must not mutate afterward.
 func (e *LogicalExpression) WithChildren(children []Expression) (Expression, error) {
 	if (e.operator == Not && len(children) != 1) || (e.operator != Not && len(children) < 2) {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: logical operand count does not match operator")}
 	}
+	nullable := false
 	for _, child := range children {
 		assertions.True(child != nil, "expected a constructed logical operand")
 		if child.Type().Kind() != schemapb.DataType_Bool {
 			return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: logical operands must be Boolean")}
 		}
+		nullable = nullable || child.Type().Nullable()
 	}
-	replacement := NewLogicalExpression(e.operator, children)
-	if !e.typ.Equal(replacement.typ) {
+	typ := semantics.BoolType
+	if nullable {
+		typ = semantics.BoolTypeNullable
+	}
+	if !e.typ.Equal(typ) {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: replacement changes logical result Type")}
 	}
 	unchanged := len(children) == len(e.children)
@@ -112,7 +118,7 @@ func (e *LogicalExpression) WithChildren(children []Expression) (Expression, err
 	if unchanged {
 		return e, nil
 	}
-	return replacement, nil
+	return &LogicalExpression{typ: typ, operator: e.operator, children: children}, nil
 }
 
 // Compares operator, complete Type and ordered operands independently of native encoding.
@@ -149,6 +155,17 @@ func (e *LogicalExpression) ToExpr() (*planpb.Expr, error) {
 		operands[i] = operand
 	}
 	if e.operator == Not {
+		// Re-encode the normalized NOT(IS_NULL) form as the native IS NOT NULL
+		// carrier so downstream shape-sensitive consumers (feature usage, plan
+		// comparisons) see the same shape the native parser emits.
+		if isNull, ok := e.children[0].(*SpecialFormExpression); ok && isNull.Form() == IsNull {
+			if reference, ok := isNull.ChildAt(0).(*ReferenceExpression); ok {
+				column := reference.ColumnInfo()
+				if len(column.NestedPath) == 0 && !column.IsElementLevel {
+					return &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNotNull}}}, nil
+				}
+			}
+		}
 		return &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: operands[0]}}}, nil
 	}
 	op := planpb.BinaryExpr_LogicalAnd

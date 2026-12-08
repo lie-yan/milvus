@@ -1,6 +1,8 @@
 package scoped_contextual_rewriter
 
 import (
+	"slices"
+
 	inputs "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/input_value_set"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/scoped_reasoning"
 	finite "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
@@ -8,7 +10,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
-	"slices"
 )
 
 // Owns a source snapshot and alternative guard assumptions; construction does not rewrite or authorize publication.

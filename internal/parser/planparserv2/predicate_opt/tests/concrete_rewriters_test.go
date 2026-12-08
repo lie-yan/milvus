@@ -3,6 +3,9 @@ package tests
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
@@ -17,8 +20,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
-	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
 type compositionEnvironment func(*expressions.ReferenceExpression) (utils.Optional[*semantics.Value], error)
@@ -208,10 +209,6 @@ func TestConcreteArrayComposition(t *testing.T) {
 		again, err := imported.ToExpr()
 		require.NoError(t, err)
 		require.True(t, proto.Equal(native, again))
-		native.GetUnaryExpr().Child.Reset()
-		owned, err := result.ToExpr()
-		require.NoError(t, err)
-		require.True(t, proto.Equal(again, owned))
 	}
 	untouched, err := source.ToExpr()
 	require.NoError(t, err)

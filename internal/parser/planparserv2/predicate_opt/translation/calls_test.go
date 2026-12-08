@@ -1,12 +1,11 @@
 package translation
 
 import (
-	"errors"
 	"strconv"
 	"testing"
 
+	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -35,19 +34,19 @@ func TestTranslateNamedCall(t *testing.T) {
 		utils.Optional[functionutils.OperatorType]{}, []functionutils.NullPolicy{functionutils.PropagateNull})
 	for _, bound := range []uint64{32, 64} {
 		for _, nullable := range []bool{false, true} {
-			translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "text", DataType: schemapb.DataType_VarChar, Nullable: nullable,
-				TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: strconv.FormatUint(bound, 10)}}})
+			translator := referenceTranslator(t, &schemapb.FieldSchema{
+				FieldID: 100, Name: "text", DataType: schemapb.DataType_VarChar, Nullable: nullable,
+				TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: strconv.FormatUint(bound, 10)}},
+			})
 			translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{definition}), nil)
 			column := &planpb.Expr{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_VarChar, Nullable: nullable}}}}
 			source := nativeCall("identity", nativeCall("identity", column))
-			snapshot := proto.Clone(source)
 			typ := semantics.NewVarCharType(&bound, nullable)
 			result, err := translator.FromExpr(source, typ)
 			require.NoError(t, err)
 			require.Equal(t, expressions.OpaqueKind, result.Kind())
 			require.True(t, result.Type().Equal(typ))
 			require.Zero(t, result.ChildCount())
-			require.True(t, proto.Equal(snapshot, source))
 			if assertions.Enabled {
 				require.Panics(t, func() { _, _ = translator.FromExpr(source, typ.WithNullability(!nullable)) })
 			}
@@ -56,15 +55,12 @@ func TestTranslateNamedCall(t *testing.T) {
 			failed, err := translator.FromExpr(parent, nil)
 			require.Nil(t, failed)
 			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-			column.GetColumnExpr().Info.Reset()
-			source.Reset()
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(snapshot, exported))
-			proto.Clone(exported).(*planpb.Expr).GetCallExpr().FunctionParameters[0].Reset()
-			exported, err = result.ToExpr()
+			require.Same(t, source, exported)
+			again, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(snapshot, exported))
+			require.Same(t, source, again)
 		}
 	}
 }

@@ -42,13 +42,13 @@ var (
 	Float32Type = NewScalarType(schemapb.DataType_Float, false)
 	Float64Type = NewScalarType(schemapb.DataType_Double, false)
 
-	BoolTypeNullable    = BoolType.WithNullability(true)
-	Int8TypeNullable    = Int8Type.WithNullability(true)
-	Int16TypeNullable   = Int16Type.WithNullability(true)
-	Int32TypeNullable   = Int32Type.WithNullability(true)
-	Int64TypeNullable   = Int64Type.WithNullability(true)
-	Float32TypeNullable = Float32Type.WithNullability(true)
-	Float64TypeNullable = Float64Type.WithNullability(true)
+	BoolTypeNullable    = NewScalarType(schemapb.DataType_Bool, true)
+	Int8TypeNullable    = NewScalarType(schemapb.DataType_Int8, true)
+	Int16TypeNullable   = NewScalarType(schemapb.DataType_Int16, true)
+	Int32TypeNullable   = NewScalarType(schemapb.DataType_Int32, true)
+	Int64TypeNullable   = NewScalarType(schemapb.DataType_Int64, true)
+	Float32TypeNullable = NewScalarType(schemapb.DataType_Float, true)
+	Float64TypeNullable = NewScalarType(schemapb.DataType_Double, true)
 )
 
 // Creates an owned leaf schema; callers validate the kind and supply any required layout.
@@ -188,14 +188,64 @@ func (t *Type) MaxBytes() (uint64, bool) {
 	return n, true
 }
 
-// Changes only the root declaration, sharing immutable children.
+// Changes only the root declaration, sharing immutable children. Scalar leaf
+// kinds resolve to the shared predefined descriptors, so repeated nullability
+// toggles on the hot translation path do not allocate.
 func (t *Type) WithNullability(nullable bool) *Type {
 	if t.Nullable() == nullable {
 		return t
 	}
+	if _, ok := t.schema.Kind.(*schemapb.TypeSchema_LeafType); ok {
+		if typ := PredefinedScalarType(t.Kind(), nullable); typ != nil {
+			return typ
+		}
+	}
 	return &Type{schema: &schemapb.TypeSchema{
 		Kind: t.schema.Kind, TypeParams: t.schema.TypeParams, Nullable: nullable,
 	}, fields: t.fields, element: t.element}
+}
+
+// Returns the shared immutable scalar descriptor for the given leaf kind and
+// nullability, or nil for domains without a predefined descriptor. Used by the
+// translation hot path so repeated per-comparison Type construction reuses the
+// package-scoped constants instead of allocating.
+func PredefinedScalarType(kind schemapb.DataType, nullable bool) *Type {
+	if nullable {
+		switch kind {
+		case schemapb.DataType_Bool:
+			return BoolTypeNullable
+		case schemapb.DataType_Int8:
+			return Int8TypeNullable
+		case schemapb.DataType_Int16:
+			return Int16TypeNullable
+		case schemapb.DataType_Int32:
+			return Int32TypeNullable
+		case schemapb.DataType_Int64:
+			return Int64TypeNullable
+		case schemapb.DataType_Float:
+			return Float32TypeNullable
+		case schemapb.DataType_Double:
+			return Float64TypeNullable
+		}
+		return nil
+	}
+	switch kind {
+	case schemapb.DataType_Bool:
+		return BoolType
+	case schemapb.DataType_Int8:
+		return Int8Type
+	case schemapb.DataType_Int16:
+		return Int16Type
+	case schemapb.DataType_Int32:
+		return Int32Type
+	case schemapb.DataType_Int64:
+		return Int64Type
+	case schemapb.DataType_Float:
+		return Float32Type
+	case schemapb.DataType_Double:
+		return Float64Type
+	}
+	return nil
 }
 
 // Compares shape, parameters, ordered field names and all nullability.

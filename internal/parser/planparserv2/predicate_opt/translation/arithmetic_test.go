@@ -42,8 +42,10 @@ func TestTranslateArithmetic(t *testing.T) {
 		native   planpb.ArithOpType
 		operator functionutils.OperatorType
 	}{
-		{planpb.ArithOpType_Add, functionutils.Add}, {planpb.ArithOpType_Sub, functionutils.Subtract},
-		{planpb.ArithOpType_Mul, functionutils.Multiply}, {planpb.ArithOpType_Div, functionutils.Divide},
+		{planpb.ArithOpType_Add, functionutils.Add},
+		{planpb.ArithOpType_Sub, functionutils.Subtract},
+		{planpb.ArithOpType_Mul, functionutils.Multiply},
+		{planpb.ArithOpType_Div, functionutils.Divide},
 		{planpb.ArithOpType_Mod, functionutils.Modulus},
 	} {
 		for _, typ := range []*semantics.Type{semantics.Int64Type, semantics.Float64Type} {

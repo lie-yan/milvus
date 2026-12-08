@@ -94,7 +94,6 @@ func TestDeclarationBindingErrors(t *testing.T) {
 	require.ErrorAs(t, err, &bindingError)
 	require.True(t, bindingError.Unsupported())
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-
 }
 
 // Candidate misses are cheap absence, while successful generic binding keeps the declaration's nullability.

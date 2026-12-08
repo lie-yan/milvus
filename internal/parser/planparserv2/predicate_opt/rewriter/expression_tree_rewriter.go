@@ -62,7 +62,17 @@ func (t *ExpressionTreeRewriter[C]) Rewrite(node expressions.Expression, context
 	}
 	replacement, present := result.Get()
 	if !present {
+		if node.ChildCount() == 0 {
+			// A leaf rule already declined; ordinary descent has no children to
+			// rewrite, so skip the DefaultRewrite frame on the hot path.
+			return node, nil
+		}
 		return t.DefaultRewrite(node, context)
+	}
+	if replacement == node {
+		// The rule claimed this occurrence without replacing it; skip the
+		// reflection and type checks on the hot traversal path.
+		return replacement, nil
 	}
 	// Package-owned expression implementations are pointers; reject typed nils before accessing Type.
 	if replacement == nil || reflect.ValueOf(replacement).IsNil() {

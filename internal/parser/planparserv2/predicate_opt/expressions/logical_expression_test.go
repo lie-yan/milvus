@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
@@ -110,6 +111,32 @@ func TestLogicalExportRefusal(t *testing.T) {
 	require.Equal(t, UnsupportedExpression, failure.Category())
 }
 
+// NOT(IS_NULL) over a plain column re-encodes as the native IS NOT NULL carrier.
+func TestLogicalExportNotIsNull(t *testing.T) {
+	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}
+	reference := NewReferenceExpression(column, semantics.Int64Type.WithNullability(true), "age")
+	isNull := NewSpecialFormExpression(IsNull, []Expression{reference})
+	expression := NewLogicalExpression(Not, []Expression{isNull})
+	exported, err := expression.ToExpr()
+	require.NoError(t, err)
+	null := exported.GetNullExpr()
+	require.NotNil(t, null)
+	require.Equal(t, planpb.NullExpr_IsNotNull, null.Op)
+	require.True(t, proto.Equal(column, null.ColumnInfo))
+	// Nested-path and element-level targets keep the generic NOT encoding refusal path.
+	for _, scoped := range []*planpb.ColumnInfo{
+		{FieldId: 100, DataType: schemapb.DataType_Int64, NestedPath: []string{"x"}},
+		{FieldId: 100, DataType: schemapb.DataType_Array, IsElementLevel: true},
+	} {
+		scopedRef := NewReferenceExpression(scoped, semantics.Int64Type, "scoped")
+		scopedNull := NewSpecialFormExpression(IsNull, []Expression{scopedRef})
+		_, err := NewLogicalExpression(Not, []Expression{scopedNull}).ToExpr()
+		var failure *ExpressionError
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, UnsupportedExpression, failure.Category())
+	}
+}
+
 // N-ary rebuilding retains all operands and exports an ordered binary native tree.
 func TestLogicalFlatOperands(t *testing.T) {
 	a := NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
@@ -166,9 +193,12 @@ func TestLogicalConstructionAssertions(t *testing.T) {
 		children []Expression
 	}{
 		{0, []Expression{boolean, boolean}},
-		{And, nil}, {Or, []Expression{boolean}},
-		{Not, nil}, {Not, []Expression{boolean, boolean}},
-		{And, []Expression{boolean, nil}}, {Not, []Expression{integer}},
+		{And, nil},
+		{Or, []Expression{boolean}},
+		{Not, nil},
+		{Not, []Expression{boolean, boolean}},
+		{And, []Expression{boolean, nil}},
+		{Not, []Expression{integer}},
 	} {
 		require.Panics(t, func() { NewLogicalExpression(test.op, test.children) })
 	}

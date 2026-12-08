@@ -32,14 +32,17 @@ type binding struct{ value *semantics.Value }
 func (b binding) Lookup(*expressions.ReferenceExpression) (utils.Optional[*semantics.Value], error) {
 	return utils.Some(b.value), nil
 }
+
 func literal(t *testing.T, v *semantics.Value) *expressions.LiteralExpression {
 	t.Helper()
 	e := expressions.NewLiteralExpression(v)
 	return e
 }
+
 func reference(typ *semantics.Type) *expressions.ReferenceExpression {
 	return expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 1, DataType: typ.Kind(), Nullable: typ.Nullable()}, typ, "x")
 }
+
 func summary(t *testing.T, typ, resultType *semantics.Type, set value_set.ValueSet, nullTruth semantics.TruthValue) *facts.PredicateSummary {
 	t.Helper()
 	empty := set.Difference(set)
@@ -49,6 +52,7 @@ func summary(t *testing.T, typ, resultType *semantics.Type, set value_set.ValueS
 	require.NoError(t, err)
 	return facts.NewPredicateSummary(reference(typ), ts, ns, literal(t, semantics.NewBool(resultType, true)))
 }
+
 func contextFor(typ *semantics.Type, ops []fu.OperatorType, calls *int) *fc.FunctionContext {
 	var ds []declarations.FunctionDeclaration
 	var registrations []fc.ImplementationRegistration

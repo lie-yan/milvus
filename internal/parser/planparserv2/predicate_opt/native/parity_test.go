@@ -41,8 +41,10 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64, IsPrimaryKey: true},
 		{FieldID: 101, Name: "x", DataType: schemapb.DataType_Int64, Nullable: true},
 		{FieldID: 102, Name: "f", DataType: schemapb.DataType_Double, Nullable: true},
-		{FieldID: 103, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true,
-			TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}}},
+		{
+			FieldID: 103, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true,
+			TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}},
+		},
 	}}
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	require.NoError(t, err)
@@ -128,7 +130,6 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 					negated := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: plan}}}
 					require.Equal(t, test.falseRows, retrieveNative(t, collection, segment, negated), "%s false", name)
 				}
-
 			})
 		}
 	}

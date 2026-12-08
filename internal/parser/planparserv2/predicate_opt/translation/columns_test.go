@@ -27,9 +27,11 @@ func referenceTranslator(t *testing.T, fields ...*schemapb.FieldSchema) *Transla
 
 // Preserve scalar widths, nullability, varchar bounds and owned native metadata.
 func TestTranslateReference(t *testing.T) {
-	for _, kind := range []schemapb.DataType{schemapb.DataType_Bool, schemapb.DataType_Int8,
+	for _, kind := range []schemapb.DataType{
+		schemapb.DataType_Bool, schemapb.DataType_Int8,
 		schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64,
-		schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar} {
+		schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar,
+	} {
 		t.Run(kind.String(), func(t *testing.T) {
 			field := &schemapb.FieldSchema{FieldID: 100, Name: "field", DataType: kind, Nullable: true}
 			var expected *semantics.Type
@@ -54,12 +56,15 @@ func TestTranslateReference(t *testing.T) {
 				require.True(t, proto.Equal(source, exported))
 			}
 			if assertions.Enabled {
-				incompatible := semantics.Int64Type
-				if kind == schemapb.DataType_Int64 {
+				var incompatible *semantics.Type
+				switch kind {
+				case schemapb.DataType_Int64:
 					incompatible = semantics.Int32Type
-				} else if kind == schemapb.DataType_VarChar {
+				case schemapb.DataType_VarChar:
 					bound := uint64(64)
 					incompatible = semantics.NewVarCharType(&bound, true)
+				default:
+					incompatible = semantics.Int64Type
 				}
 				require.Panics(t, func() { _, _ = translator.FromExpr(source, incompatible) })
 			}

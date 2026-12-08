@@ -34,6 +34,8 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/util/paramtable"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
@@ -166,6 +168,20 @@ type attemptReceipt struct {
 	Code            int32
 }
 
+// Parses without predicate optimization so the produced expression matches the
+// pre-optimization source that the proxy feeds to the optimizer probe. With the
+// feature enabled by default, ParseExpr otherwise returns the optimized plan.
+func (s *EmptyPipelineSuite) parseNativeExpr(helper *typeutil.SchemaHelper, source string) *planpb.Expr {
+	params := paramtable.Get()
+	key := params.ProxyCfg.EnablePredicateOptimization.Key
+	previous := params.ProxyCfg.EnablePredicateOptimization.GetValue()
+	s.Require().NoError(params.Save(key, "false"))
+	expr, err := planparserv2.ParseExpr(helper, source, nil)
+	s.Require().NoError(params.Save(key, previous))
+	s.Require().NoError(err)
+	return expr
+}
+
 // Select exact post-legacy expressions; one-shot receipts exclude unrelated requests.
 func (s *EmptyPipelineSuite) arm(schema *schemapb.CollectionSchema, action string, sources ...string) []string {
 	helper, err := typeutil.CreateSchemaHelper(schema)
@@ -179,8 +195,7 @@ func (s *EmptyPipelineSuite) arm(schema *schemapb.CollectionSchema, action strin
 		if strings.TrimSpace(source) == "" {
 			continue
 		}
-		expr, err := planparserv2.ParseExpr(helper, source, nil)
-		s.Require().NoError(err)
+		expr := s.parseNativeExpr(helper, source)
 		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(expr)
 		s.Require().NoError(err)
 		dir, err := os.MkdirTemp(s.controlDir, "attempt-")
