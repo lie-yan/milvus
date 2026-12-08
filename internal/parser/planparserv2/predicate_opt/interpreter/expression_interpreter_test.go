@@ -1,8 +1,10 @@
 package interpreter
 
 import (
-	"errors"
 	"testing"
+
+	"github.com/cockroachdb/errors"
+	"github.com/stretchr/testify/require"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -13,7 +15,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
-	"github.com/stretchr/testify/require"
 )
 
 type environmentFunc func(*expressions.ReferenceExpression) (utils.Optional[*semantics.Value], error)
@@ -29,16 +30,19 @@ var emptyEnvironment = environmentFunc(func(*expressions.ReferenceExpression) (u
 func reference(id int64, typ *semantics.Type) *expressions.ReferenceExpression {
 	return expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: id, DataType: typ.Kind(), Nullable: typ.Nullable()}, typ, "input")
 }
+
 func literal(t *testing.T, value *semantics.Value) *expressions.LiteralExpression {
 	t.Helper()
 	result := expressions.NewLiteralExpression(value)
 	return result
 }
+
 func logical(t *testing.T, op expressions.LogicalOperator, children ...expressions.Expression) *expressions.LogicalExpression {
 	t.Helper()
 	result := expressions.NewLogicalExpression(op, children)
 	return result
 }
+
 func contextFor(metadata *functions.FunctionMetadata, implementation fc.FunctionImplementation) *fc.FunctionContext {
 	name := fu.NewFunctionName("interpreter", "function")
 	declaration := functions.DeclarationFromMetadata(name, metadata)
@@ -48,6 +52,7 @@ func contextFor(metadata *functions.FunctionMetadata, implementation fc.Function
 	}
 	return fc.NewFunctionContext(fc.NewFunctionCatalog([]declarations.FunctionDeclaration{declaration}), registrations)
 }
+
 func call(t *testing.T, result *semantics.Type, implementation fc.FunctionImplementation, arguments ...expressions.Expression) *expressions.CallExpression {
 	t.Helper()
 	types := make([]*semantics.Type, len(arguments))
@@ -68,6 +73,7 @@ func call(t *testing.T, result *semantics.Type, implementation fc.FunctionImplem
 	require.NoError(t, err)
 	return node
 }
+
 func requireCategory(t *testing.T, err error, category ErrorCategory) {
 	t.Helper()
 	var failure *Error

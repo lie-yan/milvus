@@ -172,18 +172,14 @@ func TestTranslationComposition(t *testing.T) {
 	var lookup *functioncontext.CatalogError
 	require.ErrorAs(t, err, &lookup)
 	require.Equal(t, functioncontext.AmbiguousLookup, lookup.Category())
-	column.Reset()
-	membership.GetTermExpr().Values[0].Reset()
-	opaque.Reset()
 	require.Equal(t, int64(100), add.ChildAt(0).(*expressions.ReferenceExpression).FieldID())
 	require.Equal(t, int64(21), forms.ChildAt(0).ChildAt(1).(*expressions.LiteralExpression).Value().Integer())
 	exported, err := preserved.ToExpr()
 	require.NoError(t, err)
-	require.True(t, proto.Equal(opaqueSnapshot, exported))
-	proto.Clone(exported).(*planpb.Expr).Reset()
-	exported, err = preserved.ToExpr()
+	require.Same(t, opaque, exported)
+	again, err := preserved.ToExpr()
 	require.NoError(t, err)
-	require.True(t, proto.Equal(opaqueSnapshot, exported))
+	require.Same(t, opaque, again)
 }
 
 // Compose a generic arithmetic call around an opaque scalar and stop on unsupported descendants.
@@ -248,16 +244,14 @@ func TestOpaqueMigrationComposition(t *testing.T) {
 			}
 			require.True(t, preserved.ChildAt(0).Type().Equal(semantics.BoolTypeNullable))
 			require.Equal(t, name == "unregistered", preserved.ChildAt(1).Type().Nullable())
-			originalRegion := proto.Clone(disjunction)
-			exists.GetExistsExpr().Info.NestedPath[0] = "changed"
-			call.GetCallExpr().FunctionParameters[0].Reset()
 			exported, err := preserved.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(originalRegion, exported))
-			proto.Clone(exported).(*planpb.Expr).GetBinaryExpr().Right.GetCallExpr().FunctionParameters[1].Reset()
-			exported, err = preserved.ToExpr()
+			require.Same(t, exists, exported.GetBinaryExpr().Left)
+			require.Same(t, call, exported.GetBinaryExpr().Right)
+			again, err := preserved.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(originalRegion, exported))
+			require.Same(t, exists, again.GetBinaryExpr().Left)
+			require.Same(t, call, again.GetBinaryExpr().Right)
 			// The transparent comparison and preserved regions now export together.
 			exported, err = result.ToExpr()
 			require.NoError(t, err)

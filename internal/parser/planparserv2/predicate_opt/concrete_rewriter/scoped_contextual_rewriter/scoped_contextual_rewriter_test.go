@@ -1,6 +1,10 @@
 package scoped_contextual_rewriter
 
 import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/interpreter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
@@ -11,8 +15,6 @@ import (
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
-	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func scopedFixture(t *testing.T, nullable bool, evaluations *int) (*ScopedContextualRewriter, *expressions.CallExpression) {
@@ -97,7 +99,8 @@ func TestScopedAcceptance(t *testing.T) {
 	result, err := attempt.rewriteTentative(rule)
 	require.NoError(t, err)
 	require.Len(t, result.steps, 1)
-	require.NoError(t, attempt.validateResult(result))
+	_, err = attempt.validateResult(result)
+	require.NoError(t, err)
 	another, err := newRewriteAttempt(source, guard)
 	require.NoError(t, err)
 	foreign, _ := another.Get()
@@ -113,7 +116,7 @@ func TestScopedAcceptance(t *testing.T) {
 		bad := result
 		bad.steps = append([]rewriteStep(nil), result.steps...)
 		mutate(&bad)
-		err := attempt.validateResult(bad)
+		_, err := attempt.validateResult(bad)
 		var failure *rewriter.RewriteError
 		require.ErrorAs(t, err, &failure)
 	}

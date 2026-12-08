@@ -2622,13 +2622,14 @@ func TestLoadSequenceQueueEnabled(t *testing.T) {
 	require.NoError(t, pt.Remove(item.Key))
 	assert.True(t, item.GetAsBool())
 }
+
 func TestPredicateOptimizationConfigRefresh(t *testing.T) {
 	params := &ComponentParam{}
 	base := NewBaseTable(Files([]string{}), SkipRemote(true), SkipEnv(true))
 	require.NoError(t, base.Save("localStorage.path", t.TempDir()))
 	params.Init(base)
 	item := &params.ProxyCfg.EnablePredicateOptimization
-	require.False(t, item.GetAsBool())
+	require.True(t, item.GetAsBool())
 	for _, value := range []string{"true", "false", "true"} {
 		require.NoError(t, params.Save(item.Key, value))
 		require.Equal(t, value == "true", item.GetAsBool())

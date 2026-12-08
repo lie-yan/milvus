@@ -137,7 +137,7 @@ func TestExplainPlan_PredicateNodes(t *testing.T) {
 	}{
 		{"term", `Int64Field in [1, 2]`, NodeTerm, "", "Int64Field"},
 		{"unary_range", `Int64Field > 1`, NodeUnaryRange, "GreaterThan", "Int64Field"},
-		{"binary_range", `1 < Int64Field < 10`, NodeBinaryRange, "", "Int64Field"},
+		{"binary_range", `1 < Int64Field < 10`, NodeBinary, "LogicalAnd", ""},
 		{"binary_or", `Int64Field > 1 || VarCharField == "a"`, NodeBinary, "LogicalOr", ""},
 		{"compare", `Int8Field < Int16Field`, NodeCompare, "LessThan", "Int8Field"},
 		{"arith_compare", `Int64Field + 1 == 5`, NodeArithCompare, "Equal", "Int64Field"},
@@ -166,6 +166,17 @@ func TestExplainPlan_PredicateNodes(t *testing.T) {
 			if tc.wantField != "" {
 				require.NotNil(t, got.Predicates.Field)
 				assert.Equal(t, tc.wantField, got.Predicates.Field.Name)
+			}
+			if tc.name == "binary_range" {
+				// The predicate optimizer expands a numeric range into two comparisons.
+				require.NotNil(t, got.Predicates.Left)
+				require.NotNil(t, got.Predicates.Right)
+				assert.Equal(t, NodeUnaryRange, got.Predicates.Left.Node)
+				assert.Equal(t, "GreaterThan", got.Predicates.Left.Op)
+				assert.Equal(t, "Int64Field", got.Predicates.Left.Field.Name)
+				assert.Equal(t, NodeUnaryRange, got.Predicates.Right.Node)
+				assert.Equal(t, "LessThan", got.Predicates.Right.Op)
+				assert.Equal(t, "Int64Field", got.Predicates.Right.Field.Name)
 			}
 			assert.Equal(t, 0, got.UnknownNodeCount, tc.expr)
 		})
@@ -1412,7 +1423,6 @@ func TestExplainPlan_TextNodeDetails(t *testing.T) {
 	helper := newTestSchemaHelper(t)
 	cases := []struct{ expr, want string }{
 		{`Int64Field in [1, 2]`, "term Int64Field [1, 2]"},
-		{`1 < Int64Field < 10`, "binary_range Int64Field lower=1 inclusive=false upper=10 inclusive=false"},
 		{`Int64Field + 1 == 5`, "arith_compare Equal Int64Field arith=Add operand=1 5"},
 		{`Int8Field < Int16Field`, "compare LessThan Int8Field Int16Field"},
 		{`exists JSONField["key"]`, `exists JSONField["key"]`},
@@ -1428,6 +1438,14 @@ func TestExplainPlan_TextNodeDetails(t *testing.T) {
 			assert.Contains(t, got.Text(), "  "+tc.want+"\n", got.Text())
 		})
 	}
+
+	// The predicate optimizer expands a numeric range into two comparisons.
+	t.Run("1 < Int64Field < 10", func(t *testing.T) {
+		got := explainRetrieve(t, helper, `1 < Int64Field < 10`)
+		assert.Contains(t, got.Text(), "  binary LogicalAnd\n")
+		assert.Contains(t, got.Text(), "    unary_range GreaterThan Int64Field 1\n")
+		assert.Contains(t, got.Text(), "    unary_range LessThan Int64Field 10\n")
+	})
 
 	// Strings are quoted so element boundaries survive: ["a b", "c"] and
 	// ["a", "b c"] are different sets and must not read the same.

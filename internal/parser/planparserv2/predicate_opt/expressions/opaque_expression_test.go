@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -22,7 +21,6 @@ func TestOpaqueExpression(t *testing.T) {
 	require.Equal(t, OpaqueKind, opaque.Kind())
 	require.Equal(t, "sampling", opaque.DisplayName())
 	require.Empty(t, opaque.Children())
-	require.Zero(t, opaque.ChildCount())
 	rebuilt, err := opaque.WithChildren(nil)
 	require.NoError(t, err)
 	require.Same(t, opaque, rebuilt)
@@ -44,32 +42,21 @@ func TestOpaqueExpression(t *testing.T) {
 	}
 }
 
-// Verify source isolation and shared exports, including nested payloads, flags and unknown fields.
+// Verify source sharing and repeated exports; callers must treat the source as immutable.
 func TestOpaqueOwnership(t *testing.T) {
 	source := &planpb.Expr{IsTemplate: true, Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{
 		Op:    planpb.UnaryExpr_Not,
 		Child: &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{TemplateVariableName: "pending"}}},
 	}}}
-	source.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
-	source.GetUnaryExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x02})
-	expected := proto.Clone(source)
 	opaque := NewOpaqueExpression(source, semantics.BoolTypeNullable, "preserved subtree")
-	source.GetUnaryExpr().Child.GetValueExpr().TemplateVariableName = "mutated"
-	source.IsTemplate = false
-	source.ProtoReflect().SetUnknown(nil)
 	first, err := opaque.ToExpr()
 	require.NoError(t, err)
-	require.True(t, proto.Equal(expected, first))
+	require.Same(t, source, first)
 	second, err := opaque.ToExpr()
 	require.NoError(t, err)
 	require.Same(t, first, second)
-	require.True(t, proto.Equal(expected, second))
 	parent := NewLogicalExpression(Not, []Expression{opaque})
 	exportedParent, err := parent.ToExpr()
 	require.NoError(t, err)
 	require.Same(t, first, exportedParent.GetUnaryExpr().Child)
-	copy := proto.Clone(first).(*planpb.Expr)
-	copy.GetUnaryExpr().Child.Reset()
-	copy.GetUnaryExpr().ProtoReflect().SetUnknown(nil)
-	require.True(t, proto.Equal(expected, second))
 }

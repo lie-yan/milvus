@@ -1,6 +1,10 @@
 package scoped_contextual_rewriter
 
 import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
 	extraction "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/fact_extraction"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/scoped_reasoning"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
@@ -9,8 +13,6 @@ import (
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
-	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 // Discovery preserves shared occurrences and whole OR/NOT conjuncts; attempts own fresh, independent branch evidence.
@@ -111,26 +113,17 @@ func TestAttemptUnreachableNullBranch(t *testing.T) {
 	require.Zero(t, calls)
 }
 
-// Extending root and nested paths allocates once without aliasing parent or sibling storage.
-func TestOccurrencePathExtension(t *testing.T) {
-	for _, parent := range []occurrencePath{nil, make(occurrencePath, 2, 8)} {
-		if len(parent) > 0 {
-			parent[0], parent[1] = 1, 2
-		}
-		var child occurrencePath
-		allocs := testing.AllocsPerRun(100, func() { child = parent.extended(3) })
-		require.Equal(t, float64(1), allocs)
-		require.Len(t, child, len(parent)+1)
-		require.Equal(t, 3, child[len(parent)])
-		sibling := parent.extended(4)
-		child[len(parent)] = 9
-		require.Equal(t, 4, sibling[len(parent)])
-		if len(parent) > 0 {
-			parent[0] = 7
-			require.Equal(t, 1, child[0])
-			require.Equal(t, 1, sibling[0])
-			child[1] = 8
-			require.Equal(t, 2, parent[1])
-		}
-	}
+// Enumerated conjuncts own their paths despite sharing one depth-first buffer.
+func TestEnumerateConjunctsOwnsPaths(t *testing.T) {
+	yes := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	nested := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{yes, yes})
+	root := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{nested, yes})
+	conjuncts := enumerateConjuncts(root)
+	require.Len(t, conjuncts, 3)
+	require.Equal(t, occurrencePath{0, 0}, conjuncts[0].path)
+	require.Equal(t, occurrencePath{0, 1}, conjuncts[1].path)
+	require.Equal(t, occurrencePath{1}, conjuncts[2].path)
+	conjuncts[0].path[0] = 99
+	require.Equal(t, occurrencePath{0, 1}, conjuncts[1].path)
+	require.Equal(t, occurrencePath{1}, conjuncts[2].path)
 }

@@ -69,7 +69,6 @@ func TestLogicalFailures(t *testing.T) {
 	source := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: column}}}
 	if assertions.Enabled {
 		require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
-
 	}
 	if assertions.Enabled {
 		source.GetUnaryExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})

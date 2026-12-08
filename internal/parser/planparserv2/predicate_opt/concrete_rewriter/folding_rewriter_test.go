@@ -1,8 +1,10 @@
 package concrete_rewriter
 
 import (
-	"errors"
 	"testing"
+
+	"github.com/cockroachdb/errors"
+	"github.com/stretchr/testify/require"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/interpreter"
@@ -15,7 +17,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
-	"github.com/stretchr/testify/require"
 )
 
 type foldingEnvironment func(*expressions.ReferenceExpression) (utils.Optional[*semantics.Value], error)
@@ -50,6 +51,7 @@ func foldingCall(t *testing.T, typ *semantics.Type, implementation fc.FunctionIm
 	require.NoError(t, err)
 	return call
 }
+
 func foldingTree(preserve bool) *rewriter.ExpressionTreeRewriter[interpreter.Environment] {
 	return rewriter.NewExpressionTreeRewriter[interpreter.Environment](NewFoldingRewriter(interpreter.NewExpressionInterpreter(), preserve))
 }

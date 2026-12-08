@@ -103,11 +103,16 @@ func TestVarCharRanges(t *testing.T) {
 		inclusive bool
 		want      string
 	}{
-		{&zero, "", "", true, "(-∞,+∞)"}, {&zero, "", "", false, ""},
-		{&one, "", "\xff", true, "(-∞,+∞)"}, {&one, "a", "b", false, ""},
-		{&two, "a\xff", "b", false, ""}, {&two, "a", "a\x00", false, ""},
-		{&two, "a", "b", false, `("a","b")`}, {nil, "a", "a\x00", false, ""},
-		{&huge, "a", "b", true, `["a","b"]`}, {nil, "b", "a", true, ""},
+		{&zero, "", "", true, "(-∞,+∞)"},
+		{&zero, "", "", false, ""},
+		{&one, "", "\xff", true, "(-∞,+∞)"},
+		{&one, "a", "b", false, ""},
+		{&two, "a\xff", "b", false, ""},
+		{&two, "a", "a\x00", false, ""},
+		{&two, "a", "b", false, `("a","b")`},
+		{nil, "a", "a\x00", false, ""},
+		{&huge, "a", "b", true, `["a","b"]`},
+		{nil, "b", "a", true, ""},
 	} {
 		typ := semantics.NewVarCharType(tc.bound, false)
 		cut := func(s string) ranges.RangeEndpoint { return endpoint(t, semantics.NewVarChar(typ, s), tc.inclusive) }

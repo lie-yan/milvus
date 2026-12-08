@@ -1,7 +1,7 @@
 package context
 
 import (
-	"errors"
+	"github.com/cockroachdb/errors"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"

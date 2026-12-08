@@ -2,8 +2,9 @@
 package fact_extraction
 
 import (
-	"errors"
 	"math"
+
+	"github.com/cockroachdb/errors"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/facts"
@@ -24,13 +25,19 @@ type ScalarExtractor struct {
 	functionContext *fc.FunctionContext
 	// Attempt-local comparison-admission memo shared with the owning scoped rewriter.
 	comparisons *ComparisonAdmission
+	// Results memoized by immutable expression identity, valid for this extractor's lifetime.
+	memo map[expressions.Expression]AnalysisResult
 }
 
 // Shares the stable equality context used for IN evaluation and owns the attempt-local
 // comparison-admission memo that the scoped rewriter reads back for its admission checks.
 func NewScalarExtractor(functionContext *fc.FunctionContext) *ScalarExtractor {
 	assertions.True(functionContext != nil, "expected a constructed function context")
-	return &ScalarExtractor{functionContext: functionContext, comparisons: &ComparisonAdmission{}}
+	return &ScalarExtractor{
+		functionContext: functionContext,
+		comparisons:     &ComparisonAdmission{},
+		memo:            make(map[expressions.Expression]AnalysisResult),
+	}
 }
 
 // ComparisonAdmission returns the extractor's attempt-local comparison-admission memo.
@@ -44,16 +51,22 @@ func (e *ScalarExtractor) Extract(predicate expressions.Expression) AnalysisResu
 	assertions.True(e != nil && e.functionContext != nil, "expected a constructed scalar extractor")
 	assertions.True(predicate != nil, "expected a constructed predicate")
 	assertions.True(predicate.Type().Kind() == schemapb.DataType_Bool, "expected a Boolean predicate")
+	if result, present := e.memo[predicate]; present {
+		return result
+	}
+	var result AnalysisResult
 	switch node := predicate.(type) {
 	case *expressions.CallExpression:
-		return e.extractCall(node)
+		result = e.extractCall(node)
 	case *expressions.SpecialFormExpression:
-		return e.extractSpecialForm(node)
+		result = e.extractSpecialForm(node)
 	case *expressions.LogicalExpression:
-		return e.extractLogical(node)
+		result = e.extractLogical(node)
 	default:
-		return NewUnsupportedAnalysisResult(predicate, "predicate form is not supported")
+		result = NewUnsupportedAnalysisResult(predicate, "predicate form is not supported")
 	}
+	e.memo[predicate] = result
+	return result
 }
 
 // Dispatches admitted calls to their semantic extraction handler. Comparisons are currently the only supported call family.
@@ -171,9 +184,12 @@ func equalityEntriesInPlace(candidates []*semantics.Value) []*semantics.Value {
 
 // Builds parallel outcomes for admitted null-propagating atoms. Non-null inputs never yield NULL; nullable operand NULL inputs always do.
 func comparisonSummary(operand *expressions.ReferenceExpression, set value_set.ValueSet, source expressions.Expression) *facts.PredicateSummary {
-	empty := set.Difference(set)
 	trueSet, err := input_value_set.NewInputValueSet(operand.Type(), set, false)
 	assertions.True(err == nil, "admitted inputs must construct valid outcome regions")
+	// The NULL-outcome region has no non-null members; construct the empty
+	// region directly instead of differencing set with itself.
+	empty, err := finite.NewEquatableValueSet(operand.Type(), nil)
+	assertions.True(err == nil, "admitted scalar domains must construct an empty region")
 	nullSet, err := input_value_set.NewInputValueSet(operand.Type(), empty, operand.Type().Nullable())
 	assertions.True(err == nil, "admitted inputs must construct valid outcome regions")
 	return facts.NewPredicateSummary(operand, trueSet, nullSet, source)

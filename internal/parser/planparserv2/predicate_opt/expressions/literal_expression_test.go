@@ -19,7 +19,6 @@ func TestLiteralExpression(t *testing.T) {
 	require.Same(t, value.Type(), literal.Type())
 	require.Equal(t, LiteralKind, literal.Kind())
 	require.Empty(t, literal.Children())
-	require.Zero(t, literal.ChildCount())
 	rebuilt, err := literal.WithChildren(nil)
 	require.NoError(t, err)
 	require.Same(t, literal, rebuilt)
@@ -49,6 +48,21 @@ func TestLiteralExpression(t *testing.T) {
 		require.Panics(t, func() { literal.ChildAt(0) })
 		require.Panics(t, func() { NewLiteralExpression(nil) })
 	}
+}
+
+// Template-bound literals carry their template name and re-export it, without affecting identity.
+func TestTemplateLiteralExpression(t *testing.T) {
+	value := semantics.NewInteger(semantics.Int64Type, 7)
+	templated := NewTemplateLiteralExpression(value, "ids")
+	require.Same(t, value, templated.Value())
+	require.Equal(t, "ids", templated.TemplateVariableName())
+	require.Empty(t, NewLiteralExpression(value).TemplateVariableName())
+	// The template name is export/display metadata, excluded from value identity.
+	require.True(t, templated.Equal(NewLiteralExpression(value)))
+	exported, err := templated.ToExpr()
+	require.NoError(t, err)
+	require.Equal(t, "ids", exported.GetValueExpr().GetTemplateVariableName())
+	require.Equal(t, int64(7), exported.GetValueExpr().GetValue().GetInt64Val())
 }
 
 // Verify composite constants remain leaves and unsupported content is refused before native export.

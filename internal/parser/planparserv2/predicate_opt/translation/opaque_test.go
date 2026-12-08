@@ -31,7 +31,6 @@ func TestOpaqueFallback(t *testing.T) {
 		{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_GreaterThan, Value: value}}},
 		{Expr: &planpb.Expr_CompareExpr{CompareExpr: &planpb.CompareExpr{LeftColumnInfo: column, RightColumnInfo: column, Op: planpb.OpType_Equal}}},
 	} {
-		original := proto.Clone(source)
 		result, err := translator.FromExpr(source, nil)
 		require.NoError(t, err)
 		require.Equal(t, expressions.OpaqueKind, result.Kind())
@@ -47,14 +46,12 @@ func TestOpaqueFallback(t *testing.T) {
 		logical, err := translator.FromExpr(parent, nil)
 		require.NoError(t, err)
 		require.Equal(t, expressions.OpaqueKind, logical.ChildAt(0).Kind())
-		source.Reset()
 		exported, err := result.ToExpr()
 		require.NoError(t, err)
-		require.True(t, proto.Equal(original, exported))
-		proto.Clone(exported).(*planpb.Expr).Reset()
+		require.True(t, proto.Equal(source, exported))
 		again, err := result.ToExpr()
 		require.NoError(t, err)
-		require.True(t, proto.Equal(original, again))
+		require.Same(t, exported, again)
 	}
 }
 
@@ -131,7 +128,6 @@ func TestOpaqueJSONPredicates(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, expressions.OpaqueKind, result.Kind())
 			require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
-			require.Zero(t, result.ChildCount())
 			require.Empty(t, result.Children())
 			require.True(t, proto.Equal(original, source))
 			parent := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: source}}}
@@ -147,31 +143,22 @@ func TestOpaqueJSONPredicates(t *testing.T) {
 					node.TemplateVariableName = ""
 				}
 			}
-			source.IsTemplate = true
-			failed, err := translator.FromExpr(source, nil)
+			refused := proto.Clone(source).(*planpb.Expr)
+			refused.IsTemplate = true
+			failed, err := translator.FromExpr(refused, nil)
 			require.Nil(t, failed)
 			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-			source.IsTemplate = false
-			source.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
-			failed, err = translator.FromExpr(source, nil)
+			refused = proto.Clone(source).(*planpb.Expr)
+			refused.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+			failed, err = translator.FromExpr(refused, nil)
 			require.Nil(t, failed)
 			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-			if node := source.GetJsonContainsExpr(); node != nil {
-				node.ColumnInfo.Reset()
-				if len(node.Elements) != 0 {
-					node.Elements[0].Reset()
-				}
-			} else {
-				source.GetExistsExpr().Info.Reset()
-			}
-			source.Reset()
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(original, exported))
-			proto.Clone(exported).(*planpb.Expr).Reset()
-			exported, err = result.ToExpr()
+			require.Same(t, source, exported)
+			again, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(original, exported))
+			require.Same(t, source, again)
 		})
 	}
 }
@@ -198,28 +185,17 @@ func TestOpaqueSpatialAndTimestampPredicates(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			source := proto.Clone(test.source).(*planpb.Expr)
-			original := proto.Clone(source)
 			result, err := translator.FromExpr(source, nil)
 			require.NoError(t, err)
 			require.Equal(t, expressions.OpaqueKind, result.Kind())
 			require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
 			require.Zero(t, result.ChildCount())
-			require.True(t, proto.Equal(original, source))
-			if node := source.GetGisfunctionFilterExpr(); node != nil {
-				node.ColumnInfo.Reset()
-				node.WktString = "changed"
-				node.Distance = 0
-			} else {
-				source.GetTimestamptzArithCompareExpr().Interval.Reset()
-				source.GetTimestamptzArithCompareExpr().CompareValue.Reset()
-			}
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(original, exported))
-			proto.Clone(exported).(*planpb.Expr).Reset()
-			exported, err = result.ToExpr()
+			require.Same(t, source, exported)
+			again, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(original, exported))
+			require.Same(t, source, again)
 		})
 	}
 }
@@ -243,31 +219,17 @@ func TestOpaqueMembershipFilters(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			source := proto.Clone(test.source).(*planpb.Expr)
-			original := proto.Clone(source)
 			result, err := translator.FromExpr(source, nil)
 			require.NoError(t, err)
 			require.Equal(t, expressions.OpaqueKind, result.Kind())
 			require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
 			require.Zero(t, result.ChildCount())
-			require.True(t, proto.Equal(original, source))
-			mutate := func(expr *planpb.Expr) {
-				if node := expr.GetBloomFilterExpr(); node != nil {
-					node.FilterBlob[0] ^= 0xff
-					node.ColumnInfo.Reset()
-				} else {
-					node := expr.GetRoaringFilterExpr()
-					node.BitmapBlob[0] ^= 0xff
-					node.ColumnInfo.Reset()
-				}
-			}
-			mutate(source)
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(original, exported))
-			mutate(proto.Clone(exported).(*planpb.Expr))
-			exported, err = result.ToExpr()
+			require.Same(t, source, exported)
+			again, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(original, exported))
+			require.Same(t, source, again)
 		})
 	}
 }
@@ -288,7 +250,6 @@ func TestOpaqueMatchPredicate(t *testing.T) {
 					Op:         planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 10).GetGenericValue(),
 				}}},
 			}}}
-			original := proto.Clone(source)
 			for _, expected := range []*semantics.Type{nil, semantics.BoolType, semantics.BoolTypeNullable} {
 				result, err := translator.FromExpr(source, expected)
 				require.NoError(t, err)
@@ -300,16 +261,12 @@ func TestOpaqueMatchPredicate(t *testing.T) {
 			result, err := translator.FromExpr(parent, nil)
 			require.NoError(t, err)
 			require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
-			source.GetMatchExpr().Predicate.GetUnaryRangeExpr().ColumnInfo.Reset()
-			source.GetMatchExpr().Count = 99
-			source.GetMatchExpr().StructName = "changed"
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(original, exported.GetUnaryExpr().Child))
-			proto.Clone(exported).(*planpb.Expr).GetUnaryExpr().Child.GetMatchExpr().Predicate.Reset()
-			exported, err = result.ToExpr()
+			require.Same(t, source, exported.GetUnaryExpr().Child)
+			again, err := result.ToExpr()
 			require.NoError(t, err)
-			require.True(t, proto.Equal(original, exported.GetUnaryExpr().Child))
+			require.Same(t, source, again.GetUnaryExpr().Child)
 		})
 	}
 }

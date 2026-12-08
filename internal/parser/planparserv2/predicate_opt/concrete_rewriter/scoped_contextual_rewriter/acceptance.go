@@ -1,12 +1,13 @@
 package scoped_contextual_rewriter
 
 import (
+	"slices"
+
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/reconstruction"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/scoped_reasoning"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
-	"slices"
 )
 
 // Checks attempt associations and independently derived guard-outcome restrictions.
@@ -64,19 +65,30 @@ func (a *rewriteAttempt) checkAttempt() error {
 	return nil
 }
 
-// Validates a completed result against the already checked attempt.
-func (a *rewriteAttempt) validateResult(result rewriteResult) error {
+// Validates a completed result against the already checked attempt, returning the
+// result's structural size measured during this walk.
+func (a *rewriteAttempt) validateResult(result rewriteResult) (reconstruction.ExpressionSize, error) {
 	if result.owner != a || result.rule == nil || result.expression == nil || !result.expression.Type().Equal(a.source.Type()) {
-		return invalidAttempt("foreign or incomplete result")
+		return reconstruction.ExpressionSize{}, invalidAttempt("foreign or incomplete result")
 	}
 	if err := checkConjunct(result.expression, a.guard); err != nil {
-		return err
+		return reconstruction.ExpressionSize{}, err
 	}
 	cursor := 0
+	var size reconstruction.ExpressionSize
 	var check func(expressions.Expression, expressions.Expression, occurrencePath) error
 	check = func(before, after expressions.Expression, path occurrencePath) error {
 		if after == nil || !before.Type().Equal(after.Type()) {
 			return invalidAttempt("changed result Type")
+		}
+		size.NodeCount++
+		switch typed := after.(type) {
+		case *expressions.LiteralExpression:
+			size.LiteralOccurrences++
+		case *expressions.SpecialFormExpression:
+			if typed.Form() == expressions.In {
+				size.MembershipEntries += typed.ChildCount() - 1
+			}
 		}
 		if cursor < len(result.steps) && slices.Equal(result.steps[cursor].path, path) {
 			step := result.steps[cursor]
@@ -111,7 +123,7 @@ func (a *rewriteAttempt) validateResult(result rewriteResult) error {
 			return invalidAttempt("unproved structural change")
 		}
 		for i := 0; i < before.ChildCount(); i++ {
-			if err := check(before.ChildAt(i), after.ChildAt(i), path.extended(i)); err != nil {
+			if err := check(before.ChildAt(i), after.ChildAt(i), append(path, i)); err != nil {
 				return err
 			}
 		}
@@ -134,25 +146,26 @@ func (a *rewriteAttempt) validateResult(result rewriteResult) error {
 		}
 		return nil
 	}
-	if err := check(a.source, result.expression, nil); err != nil {
-		return err
+	if err := check(a.source, result.expression, make(occurrencePath, 0, pathBufferCapacity)); err != nil {
+		return reconstruction.ExpressionSize{}, err
 	}
 	if cursor != len(result.steps) {
-		return invalidAttempt("unconsumed proof evidence")
+		return reconstruction.ExpressionSize{}, invalidAttempt("unconsumed proof evidence")
 	}
-	return nil
+	return size, nil
 }
 
 // Accepts only results produced for the checked attempt by rewrite.
 func (a *rewriteAttempt) accept(result rewriteResult) (utils.Optional[expressions.Expression], error) {
 	absent := utils.Optional[expressions.Expression]{}
-	if err := a.validateResult(result); err != nil {
+	after, err := a.validateResult(result)
+	if err != nil {
 		return absent, err
 	}
 	if result.expression == a.source {
 		return absent, nil
 	}
-	before, after := reconstruction.MeasureExpression(a.source), reconstruction.MeasureExpression(result.expression)
+	before := reconstruction.MeasureExpression(a.source)
 	if after.NodeCount > before.NodeCount || (after.NodeCount == before.NodeCount && after.NodeCount-after.LiteralOccurrences >= before.NodeCount-before.LiteralOccurrences) {
 		return absent, nil
 	}

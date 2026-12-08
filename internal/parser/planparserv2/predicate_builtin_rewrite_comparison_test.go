@@ -160,8 +160,14 @@ func TestBuiltinExceptionalSemantics(t *testing.T) {
 		{scalar: inSemanticRow{null: true}},
 	}
 	floatRows := []rewriteSemanticRow{
-		{float: math.Inf(-1)}, {float: -1}, {float: math.Copysign(0, -1)},
-		{float: 0}, {float: 1}, {float: math.Inf(1)}, {float: math.NaN()}, {floatNull: true},
+		{float: math.Inf(-1)},
+		{float: -1},
+		{float: math.Copysign(0, -1)},
+		{float: 0},
+		{float: 1},
+		{float: math.Inf(1)},
+		{float: math.NaN()},
+		{floatNull: true},
 	}
 	tests := []struct {
 		name, text     string
@@ -530,10 +536,11 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 				require.NotSame(t, source, got)
 			} else {
 				require.Same(t, source, got)
-				if test.fault == "validation" {
+				switch test.fault {
+				case "validation":
 					require.ErrorIs(t, attemptErr, merr.ErrServiceInternal)
 					require.Equal(t, 1, validations)
-				} else if test.fault == "" {
+				case "":
 					require.ErrorIs(t, attemptErr, merr.ErrServiceUnimplemented)
 					require.Zero(t, validations)
 				}
@@ -587,8 +594,11 @@ func TestBuiltinServingScorerSwitchCapture(t *testing.T) {
 			defer patch.UnPatch()
 			score := &schemapb.FunctionScore{Functions: []*schemapb.FunctionSchema{{
 				Type: schemapb.FunctionType_Rerank,
-				Params: []*commonpb.KeyValuePair{{Key: "reranker", Value: "boost"},
-					{Key: "filter", Value: "Int64Field < 20"}, {Key: "weight", Value: "2"}},
+				Params: []*commonpb.KeyValuePair{
+					{Key: "reranker", Value: "boost"},
+					{Key: "filter", Value: "Int64Field < 20"},
+					{Key: "weight", Value: "2"},
+				},
 			}}}
 			observed := 0
 			plan, err := CreateSearchPlanArgs(helper, "Int64Field > 7", "FloatVectorField", &planpb.QueryInfo{GroupByFieldId: -1}, nil, score, &ParserVisitorArgs{OnParsedExpr: func(*planpb.Expr) {

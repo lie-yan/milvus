@@ -1,7 +1,6 @@
 package value_set_test
 
 import (
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"math"
 	"testing"
 
@@ -12,6 +11,7 @@ import (
 	equatable "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/ranges"
 	sorted "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/sorted_range_set"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
@@ -89,7 +89,7 @@ func checkAlgebra(t *testing.T, universe []*semantics.Value, regions []region) {
 					require.Equal(t, tc.want, got, "pair %d,%d value %s", i, j, v.String())
 				}
 				subset = subset && (!x || y)
-				disjoint = disjoint && !(x && y)
+				disjoint = disjoint && (!x || !y)
 				equal = equal && (x == y)
 			}
 			got := a.set.IsSubsetOf(b.set)

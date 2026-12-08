@@ -90,7 +90,11 @@ func TestSharedFunctionContextOwnershipAndUnavailableFunctions(t *testing.T) {
 	array := semantics.NewArrayType(semantics.Int64Type, false)
 	_, err = ctx.LookupBuiltInFunction(fu.BuiltInArrayContains, []*semantics.Type{array, semantics.Int64Type})
 	requireCatalogError(t, err, fc.UnsupportedLookup)
-	_, err = ctx.ArithmeticFunction(fu.Add, []*semantics.Type{semantics.Int64Type, semantics.Int64Type})
+	// Arithmetic is registered in the shared catalog; only mismatched domains remain unavailable.
+	handle, err = ctx.ArithmeticFunction(fu.Add, []*semantics.Type{semantics.Int64Type, semantics.Int64Type})
+	require.NoError(t, err)
+	require.True(t, ctx.IsArithmeticFunction(handle))
+	_, err = ctx.ArithmeticFunction(fu.Add, []*semantics.Type{semantics.NewVarCharType(nil, false), semantics.Int64Type})
 	requireCatalogError(t, err, fc.UnsupportedLookup)
 	handle, err = ctx.ComparisonFunction(fu.Equal, semantics.Int64Type, semantics.Int64Type)
 	require.NoError(t, err)

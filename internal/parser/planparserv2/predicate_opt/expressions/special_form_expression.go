@@ -177,6 +177,7 @@ func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 		return nil, unsupportedSpecialForm("IN target domain has no supported encoding")
 	}
 	values := make([]*planpb.GenericValue, len(e.arguments)-1)
+	templateVariableName := ""
 	for i, candidate := range e.arguments[1:] {
 		literal, ok := candidate.(*LiteralExpression)
 		if !ok {
@@ -186,9 +187,12 @@ func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 			return nil, unsupportedSpecialForm("NaN membership literal is unsupported")
 		}
 		values[i] = literal.Value().GetGenericValue()
+		if i == 0 {
+			templateVariableName = literal.TemplateVariableName()
+		}
 	}
 	slices.SortStableFunc(values, compareMembershipValues)
-	return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: values}}}, nil
+	return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: values, TemplateVariableName: templateVariableName}}}, nil
 }
 
 // Reports an encoding capability refusal independently of semantic validity.

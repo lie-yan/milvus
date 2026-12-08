@@ -39,8 +39,10 @@ func TestPredicateNativeElementPlacement(t *testing.T) {
 		Name:   "predicate_elements",
 		Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64, IsPrimaryKey: true}},
 		StructArrayFields: []*schemapb.StructArrayFieldSchema{{FieldID: 102, Name: "items", Fields: []*schemapb.FieldSchema{
-			{FieldID: 101, Name: "items[price]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64,
-				TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}}},
+			{
+				FieldID: 101, Name: "items[price]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64,
+				TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}},
+			},
 		}}},
 	}
 	helper, err := typeutil.CreateSchemaHelper(schema)
@@ -60,8 +62,10 @@ func TestPredicateNativeElementPlacement(t *testing.T) {
 		Record: &segcorepb.InsertRecord{NumRows: 3, FieldsData: []*schemapb.FieldData{
 			{FieldId: 100, Type: schemapb.DataType_Int64, Field: &schemapb.FieldData_Scalars{Scalars: long(30, 10, 20)}},
 			{FieldId: 101, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{
-				Data: &schemapb.ScalarField_ArrayData{ArrayData: &schemapb.ArrayArray{ElementType: schemapb.DataType_Int64,
-					Data: []*schemapb.ScalarField{long(60, 10, 80), long(10, 60, 70, 80), long(10, 20)}}},
+				Data: &schemapb.ScalarField_ArrayData{ArrayData: &schemapb.ArrayArray{
+					ElementType: schemapb.DataType_Int64,
+					Data:        []*schemapb.ScalarField{long(60, 10, 80), long(10, 60, 70, 80), long(10, 20)},
+				}},
 			}}},
 		}},
 	})

@@ -1,7 +1,6 @@
 package equatable_value_set
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -50,10 +49,14 @@ func newSet(typ *semantics.Type, elements valueArray, inclusion bool) *Equatable
 // Returns the shared non-null domain.
 func (s *EquatableValueSet) Type() *semantics.Type { s.assertConstructed(); return s.typ }
 
-// Returns an owned slice sharing immutable entries.
+// Returns an owned slice of freshly materialized entries sharing the set's Type.
 func (s *EquatableValueSet) Values() []*semantics.Value {
 	s.assertConstructed()
-	return slices.Clone(s.elements.values)
+	values := make([]*semantics.Value, 0, s.elements.count())
+	for i := 0; i < s.elements.count(); i++ {
+		values = append(values, s.elements.valueAt(s.typ, i))
+	}
+	return values
 }
 
 // Reports whether entries are inclusions rather than exclusions.
@@ -77,8 +80,8 @@ func (s *EquatableValueSet) Complement() value_set.ValueSet {
 // Display order is ascending, including Boolean entries, without changing storage.
 func (s *EquatableValueSet) String() string {
 	s.assertConstructed()
-	entries := s.elements.values
-	if !s.inclusion && len(entries) == 0 {
+	count := s.elements.count()
+	if !s.inclusion && count == 0 {
 		return "ALL"
 	}
 	var out strings.Builder
@@ -86,14 +89,14 @@ func (s *EquatableValueSet) String() string {
 		out.WriteString("ALL \\ ")
 	}
 	out.WriteByte('{')
-	if s.typ.Kind() == schemapb.DataType_Bool && len(entries) == 2 {
+	if s.typ.Kind() == schemapb.DataType_Bool && count == 2 {
 		out.WriteString("false, true")
 	} else {
-		for i, value := range entries {
+		for i := 0; i < count; i++ {
 			if i > 0 {
 				out.WriteString(", ")
 			}
-			out.WriteString(scalar.Format(value))
+			out.WriteString(scalar.Format(s.elements.valueAt(s.typ, i)))
 		}
 	}
 	out.WriteByte('}')
@@ -104,18 +107,18 @@ func (s *EquatableValueSet) String() string {
 func (s *EquatableValueSet) IsEmpty() bool {
 	s.assertConstructed()
 	if s.inclusion {
-		return len(s.elements.values) == 0
+		return s.elements.count() == 0
 	}
-	return coversUniverse(s.typ, uint64(len(s.elements.values)))
+	return coversUniverse(s.typ, uint64(s.elements.count()))
 }
 
 // Includes finite-universe coverage when checking inclusions for universality.
 func (s *EquatableValueSet) IsUniversal() bool {
 	s.assertConstructed()
 	if !s.inclusion {
-		return len(s.elements.values) == 0
+		return s.elements.count() == 0
 	}
-	return coversUniverse(s.typ, uint64(len(s.elements.values)))
+	return coversUniverse(s.typ, uint64(s.elements.count()))
 }
 
 // Constructs immutable finite inclusions, normalizing non-null Values and outer nullability.

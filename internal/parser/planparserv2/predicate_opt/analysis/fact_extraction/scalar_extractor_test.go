@@ -35,14 +35,17 @@ func testContext(typ *semantics.Type, operators []fu.OperatorType, calls *int) *
 	}
 	return fc.NewFunctionContext(fc.NewFunctionCatalog(ds), registrations)
 }
+
 func testRef(typ *semantics.Type, id int64) *expressions.ReferenceExpression {
 	return expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: id, DataType: typ.Kind(), Nullable: typ.Nullable()}, typ, "x")
 }
+
 func testLiteral(t *testing.T, v *semantics.Value) *expressions.LiteralExpression {
 	t.Helper()
 	x := expressions.NewLiteralExpression(v)
 	return x
 }
+
 func testCall(t *testing.T, c *fc.FunctionContext, op fu.OperatorType, a, b expressions.Expression) *expressions.CallExpression {
 	t.Helper()
 	h, err := c.ComparisonFunction(op, a.Type(), b.Type())
@@ -51,11 +54,13 @@ func testCall(t *testing.T, c *fc.FunctionContext, op fu.OperatorType, a, b expr
 	require.NoError(t, err)
 	return x
 }
+
 func testLogical(t *testing.T, op expressions.LogicalOperator, children ...expressions.Expression) *expressions.LogicalExpression {
 	t.Helper()
 	x := expressions.NewLogicalExpression(op, children)
 	return x
 }
+
 func summaryTruth(s *facts.PredicateSummary, v *semantics.Value) semantics.TruthValue {
 	if v.IsNull() {
 		truth, _ := s.NullTruth().Get()
@@ -222,9 +227,10 @@ func TestOutcomeComposition(t *testing.T) {
 		p, pt := makeOutcomes(a)
 		nt := pt
 		for i, v := range nt {
-			if v == semantics.False {
+			switch v {
+			case semantics.False:
 				nt[i] = semantics.True
-			} else if v == semantics.True {
+			case semantics.True:
 				nt[i] = semantics.False
 			}
 		}

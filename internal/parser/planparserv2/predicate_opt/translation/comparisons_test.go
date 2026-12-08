@@ -1,9 +1,9 @@
 package translation
 
 import (
-	"errors"
 	"testing"
 
+	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
@@ -145,8 +145,10 @@ func TestTranslateCompare(t *testing.T) {
 func TestCompareDomains(t *testing.T) {
 	for _, fields := range [][2]*schemapb.FieldSchema{
 		{{FieldID: 100, Name: "left", DataType: schemapb.DataType_Int32}, {FieldID: 101, Name: "right", DataType: schemapb.DataType_Int64}},
-		{{FieldID: 100, Name: "left", DataType: schemapb.DataType_VarChar, TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "8"}}},
-			{FieldID: 101, Name: "right", DataType: schemapb.DataType_VarChar, TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "16"}}}},
+		{
+			{FieldID: 100, Name: "left", DataType: schemapb.DataType_VarChar, TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "8"}}},
+			{FieldID: 101, Name: "right", DataType: schemapb.DataType_VarChar, TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "16"}}},
+		},
 	} {
 		translator := referenceTranslator(t, fields[:]...)
 		node := &planpb.CompareExpr{

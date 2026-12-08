@@ -19,6 +19,7 @@ import (
 func reference(typ *semantics.Type, id int64) *expressions.ReferenceExpression {
 	return expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: id, DataType: typ.Kind(), Nullable: typ.Nullable()}, typ, "x")
 }
+
 func region(t *testing.T, typ *semantics.Type, mask int) *inputs.InputValueSet {
 	t.Helper()
 	var entries []*semantics.Value
@@ -33,6 +34,7 @@ func region(t *testing.T, typ *semantics.Type, mask int) *inputs.InputValueSet {
 	require.NoError(t, err)
 	return result
 }
+
 func premiseOutcome(t *testing.T, p *scoped.Premise, v semantics.TruthValue) *scoped.PremiseOutcome {
 	t.Helper()
 	return scoped.NewPremiseOutcome(p, v)

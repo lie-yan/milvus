@@ -43,7 +43,7 @@ func TestValueScalars(t *testing.T) {
 		require.True(t, math.Signbit(negative.Float()))
 		nan := NewFloat(floating, math.NaN())
 		require.True(t, nan.Equal(NewFloat(floating, math.Float64frombits(0xfff0000000000001))))
-		require.True(t, nan.Equal(nan))
+		require.True(t, NewFloat(floating, math.NaN()).Equal(nan))
 	}
 	for _, n := range []float64{0.1, math.MaxFloat64, math.SmallestNonzeroFloat64} {
 		if assertions.Enabled {
@@ -277,5 +277,4 @@ func TestValueTypePreconditions(t *testing.T) {
 	for _, call := range nativeMisuse {
 		require.Panics(t, call)
 	}
-
 }

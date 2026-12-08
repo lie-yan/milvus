@@ -1,7 +1,7 @@
 package concrete_rewriter
 
 import (
-	"errors"
+	"github.com/cockroachdb/errors"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
@@ -163,7 +163,7 @@ func groupArrayExclusions(source expressions.Expression, operands []expressions.
 			retained = append(retained, child)
 		}
 	}
-	var result expressions.Expression = retained[0]
+	result := retained[0]
 	if len(retained) > 1 {
 		result = expressions.NewLogicalExpression(expressions.And, retained)
 	}

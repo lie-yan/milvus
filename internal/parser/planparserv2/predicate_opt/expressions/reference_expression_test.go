@@ -21,7 +21,6 @@ func TestReferenceExpression(t *testing.T) {
 	require.Equal(t, "age", reference.DisplayName())
 	require.Equal(t, ReferenceKind, reference.Kind())
 	require.Empty(t, reference.Children())
-	require.Zero(t, reference.ChildCount())
 	rebuilt, err := reference.WithChildren(nil)
 	require.NoError(t, err)
 	require.Same(t, reference, rebuilt)

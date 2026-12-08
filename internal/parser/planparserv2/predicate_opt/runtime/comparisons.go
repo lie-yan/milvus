@@ -14,9 +14,12 @@ func ScalarComparisonDeclarations() []declarations.FunctionDeclaration {
 		name string
 		op   functionutils.OperatorType
 	}{
-		{"eq", functionutils.Equal}, {"ne", functionutils.NotEqual},
-		{"lt", functionutils.LessThan}, {"le", functionutils.LessThanOrEqual},
-		{"gt", functionutils.GreaterThan}, {"ge", functionutils.GreaterThanOrEqual},
+		{"eq", functionutils.Equal},
+		{"ne", functionutils.NotEqual},
+		{"lt", functionutils.LessThan},
+		{"le", functionutils.LessThanOrEqual},
+		{"gt", functionutils.GreaterThan},
+		{"ge", functionutils.GreaterThanOrEqual},
 	}
 	text := declarations.NewParameterizedTypeSignature(
 		semantics.NewVarCharType(nil, false),

@@ -213,8 +213,17 @@ func (r touchstoneRow) environment(t *testing.T, f *touchstoneFixture) interpret
 		case 2:
 			values[i] = semantics.NewInteger(typ, r.brand)
 		default:
+			var source []int64
+			switch i {
+			case 3:
+				source = r.tags
+			case 4:
+				source = r.categories
+			default:
+				source = r.malls
+			}
 			var elements []*semantics.Value
-			for _, n := range [][]int64{r.tags, r.categories, r.malls}[i-3] {
+			for _, n := range source {
 				elements = append(elements, semantics.NewInteger(semantics.Int64Type, n))
 			}
 			values[i] = semantics.NewArray(typ, elements)

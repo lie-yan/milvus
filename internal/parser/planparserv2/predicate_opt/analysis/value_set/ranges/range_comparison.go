@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/internal/scalar"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"

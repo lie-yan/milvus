@@ -149,7 +149,9 @@ func TestTypePreconditions(t *testing.T) {
 	}
 	param := func(s string) *commonpb.KeyValuePair { return &commonpb.KeyValuePair{Key: "max_length", Value: s} }
 	for _, source := range []*schemapb.TypeSchema{
-		nil, {}, leaf(schemapb.DataType_Struct), leaf(schemapb.DataType_ArrayOfStruct),
+		nil,
+		{},
+		leaf(schemapb.DataType_Struct), leaf(schemapb.DataType_ArrayOfStruct),
 		{Kind: &schemapb.TypeSchema_ArrayElement{}},
 		leaf(schemapb.DataType_Int64, param("1")),
 		leaf(schemapb.DataType_VarChar, param("1"), param("1")),

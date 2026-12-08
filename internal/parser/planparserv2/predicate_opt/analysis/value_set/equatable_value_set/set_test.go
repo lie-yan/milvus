@@ -1,16 +1,17 @@
 package equatable_value_set_test
 
 import (
-	valueset "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
-	equatable "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
 	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis"
+	valueset "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
+	equatable "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/ranges"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/sorted_range_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
@@ -103,7 +104,7 @@ func TestOrderedAlgebra(t *testing.T) {
 				checkMembers(t, intersection, []*semantics.Value{v}, []bool{a && b})
 				checkMembers(t, difference, []*semantics.Value{v}, []bool{a && !b})
 				subset = subset && (!a || b)
-				disjoint = disjoint && !(a && b)
+				disjoint = disjoint && (!a || !b)
 				equal = equal && (a == b)
 			}
 			got := left.IsSubsetOf(right)
@@ -140,9 +141,9 @@ func TestNormalizationAndOwnership(t *testing.T) {
 	yes, no := semantics.NewBool(semantics.BoolType, true), semantics.NewBool(semantics.BoolType, false)
 	set, err := equatable.NewEquatableValueSet(semantics.BoolType, []*semantics.Value{yes, no, yes})
 	require.NoError(t, err)
-	require.Same(t, yes, set.Values()[0])
+	require.True(t, set.Values()[0].Equal(yes))
 	require.Equal(t, "{false, true}", set.String())
-	require.Same(t, yes, set.Values()[0])
+	require.True(t, set.Values()[0].Equal(yes))
 	for _, typ := range []*semantics.Type{semantics.Int8Type, semantics.Int16Type, semantics.Int32Type, semantics.Int64Type} {
 		set, err := equatable.NewEquatableValueSet(typ, []*semantics.Value{semantics.NewInteger(typ, 2), semantics.NewInteger(typ, -1), semantics.NewInteger(typ, 2)})
 		require.NoError(t, err)
@@ -166,7 +167,8 @@ func TestUniverseCoverage(t *testing.T) {
 		typ     *semantics.Type
 		entries []*semantics.Value
 	}{
-		{semantics.Int8Type, integers}, {text, bytes},
+		{semantics.Int8Type, integers},
+		{text, bytes},
 		{semantics.NewVarCharType(&zero, false), []*semantics.Value{semantics.NewVarChar(semantics.NewVarCharType(&zero, false), "")}},
 	} {
 		included, err := equatable.NewEquatableValueSet(tc.typ, tc.entries)
@@ -206,4 +208,37 @@ func TestInvalidDomains(t *testing.T) {
 		_, err = equatable.NewEquatableValueSet(typ, nil)
 		checkError(err, analysis.Unsupported)
 	}
+}
+
+// Filtering an inclusion set against a disjoint range region yields an empty set;
+// its typed payload must stay a concrete empty slice so later typed merges never
+// assert on a nil interface.
+func TestEmptyFilteredSetHasTypedPayload(t *testing.T) {
+	set, err := equatable.NewEquatableValueSet(semantics.Int64Type, []*semantics.Value{
+		semantics.NewInteger(semantics.Int64Type, 1),
+		semantics.NewInteger(semantics.Int64Type, 2),
+		semantics.NewInteger(semantics.Int64Type, 3),
+	})
+	require.NoError(t, err)
+
+	lower, err := ranges.NewRangeEndpoint(semantics.NewInteger(semantics.Int64Type, 10), true)
+	require.NoError(t, err)
+	upper, err := ranges.NewRangeEndpoint(semantics.NewInteger(semantics.Int64Type, 20), false)
+	require.NoError(t, err)
+	interval, err := ranges.NewRange(semantics.Int64Type, lower, upper)
+	require.NoError(t, err)
+	intervalSingleton, present := interval.Get()
+	require.True(t, present)
+	region, err := sorted_range_set.NewSortedRangeSet(semantics.Int64Type, []*ranges.Range{intervalSingleton}, false)
+	require.NoError(t, err)
+
+	filtered := set.Intersect(region)
+	require.True(t, filtered.IsEmpty())
+	require.True(t, filtered.Intersect(set).IsEmpty())
+	require.True(t, filtered.Difference(set).IsEmpty())
+	require.True(t, filtered.IsDisjointFrom(set))
+	require.True(t, filtered.IsSubsetOf(set))
+	require.False(t, set.IsSubsetOf(filtered))
+	require.False(t, filtered.EqualsTo(set))
+	require.False(t, filtered.Union(set).IsEmpty())
 }

@@ -9,7 +9,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	functioncontext "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
@@ -224,7 +223,6 @@ func TestPrettyPrintPreservesNativeBoundaries(t *testing.T) {
 ├ operand[1]: ReferenceExpression name="flag" field_id=101 nested_path=[] element_level=false : Bool!
 ├ operand[2]: OpaqueExpression name="native predicate" : Bool!
 └ operand[3]: OpaqueExpression name="native predicate" : Bool!`
-	require.Equal(t, want, PrettyPrint(root))
 	require.Equal(t, want, PrettyPrint(root))
 	for i, node := range nodes {
 		after, err := node.ToExpr()

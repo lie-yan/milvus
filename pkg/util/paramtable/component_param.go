@@ -2941,7 +2941,7 @@ func (p *proxyConfig) init(base *BaseTable) {
 	p.EnablePredicateOptimization = ParamItem{
 		Key:          "proxy.enablePredicateOptimization",
 		Version:      "3.0.6",
-		DefaultValue: "false",
+		DefaultValue: "true",
 		Doc:          "Run the built-in predicate optimizer on nonblank expressions reaching the shared parser. Failures retain the post-native predicate and emit a rate-limited warning. Refreshable; captured once per predicate parse.",
 		Export:       true,
 	}

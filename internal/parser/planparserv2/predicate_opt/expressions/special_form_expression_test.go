@@ -97,8 +97,13 @@ func TestSpecialFormTyping(t *testing.T) {
 		form SpecialForm
 		args []Expression
 	}{
-		{0, []Expression{integer}}, {In, []Expression{nil}}, {In, nil}, {IsNull, nil}, {IsNull, []Expression{integer, integer}},
-		{In, []Expression{integer, narrower}}, {In, []Expression{array, nullableElements}},
+		{0, []Expression{integer}},
+		{In, []Expression{nil}},
+		{In, nil},
+		{IsNull, nil},
+		{IsNull, []Expression{integer, integer}},
+		{In, []Expression{integer, narrower}},
+		{In, []Expression{array, nullableElements}},
 	} {
 		require.Panics(t, func() { NewSpecialFormExpression(test.form, test.args) })
 	}

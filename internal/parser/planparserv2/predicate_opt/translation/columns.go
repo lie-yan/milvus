@@ -55,7 +55,9 @@ func referenceType(field *schemapb.FieldSchema, expectedType *semantics.Type) (*
 	switch field.DataType {
 	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16,
 		schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double:
-		typ = semantics.NewScalarType(field.DataType, field.Nullable)
+		// Reuse the shared predefined descriptors; the hot comparison path
+		// constructs a reference type per comparison.
+		typ = semantics.PredefinedScalarType(field.DataType, field.Nullable)
 	case schemapb.DataType_VarChar:
 		// Preserve parameter precedence without appending into borrowed schema storage.
 		params := typeutil.NewKvPairs(slices.Concat(field.IndexParams, field.TypeParams))

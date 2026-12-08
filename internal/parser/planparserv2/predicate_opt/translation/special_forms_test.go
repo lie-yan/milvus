@@ -42,6 +42,30 @@ func TestTranslateTerm(t *testing.T) {
 	}
 }
 
+// Template-bound membership keeps the template name on its literals and re-exports it.
+func TestTranslateTermPreservesTemplateName(t *testing.T) {
+	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
+	source := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
+		ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64},
+		Values: []*planpb.GenericValue{
+			{Val: &planpb.GenericValue_Int64Val{Int64Val: 1}},
+			{Val: &planpb.GenericValue_Int64Val{Int64Val: 2}},
+		},
+		TemplateVariableName: "ids",
+	}}}
+	result, err := translator.FromExpr(source, nil)
+	require.NoError(t, err)
+	membership := result.(*expressions.SpecialFormExpression)
+	for i := 1; i < membership.ChildCount(); i++ {
+		literal := membership.ChildAt(i).(*expressions.LiteralExpression)
+		require.Equal(t, "ids", literal.TemplateVariableName())
+	}
+	exported, err := membership.ToExpr()
+	require.NoError(t, err)
+	require.Equal(t, "ids", exported.GetTermExpr().GetTemplateVariableName())
+	require.Len(t, exported.GetTermExpr().GetValues(), 2)
+}
+
 // NULL tests stay nonnullable and retain their operands even for nonnullable fields.
 func TestTranslateNull(t *testing.T) {
 	for _, nullable := range []bool{false, true} {

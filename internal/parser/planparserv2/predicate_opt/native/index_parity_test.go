@@ -33,9 +33,11 @@ func TestPredicateNativeScalarIndexParity(t *testing.T) {
 	paramtable.Init()
 	params := paramtable.Get()
 	root := t.TempDir()
-	settings := []*paramtable.ParamItem{&params.CommonCfg.StorageType, &params.LocalStorageCfg.Path,
+	settings := []*paramtable.ParamItem{
+		&params.CommonCfg.StorageType, &params.LocalStorageCfg.Path,
 		&params.ProxyCfg.EnablePredicateOptimization,
-		&params.CommonCfg.EnabledOptimizeExpr}
+		&params.CommonCfg.EnabledOptimizeExpr,
+	}
 	values := []string{"local", root, "false", "false"}
 	for i, setting := range settings {
 		old := setting.SwapTempValue(values[i])
@@ -97,16 +99,19 @@ func TestPredicateNativeScalarIndexParity(t *testing.T) {
 		indexSize += file.GetFileSize()
 	}
 	require.NotEmpty(t, indexPaths)
-	collection, err := segcore.CreateCCollection(&segcore.CreateCCollectionRequest{CollectionID: 802, Schema: schema,
+	collection, err := segcore.CreateCCollection(&segcore.CreateCCollectionRequest{
+		CollectionID: 802, Schema: schema,
 		IndexMeta: &segcorepb.CollectionIndexMeta{IndexMetas: []*segcorepb.FieldIndexMeta{{CollectionID: 802, FieldID: 101, IndexParams: indexParams}}},
 	})
 	require.NoError(t, err)
 	defer collection.Release()
 	loadInfo := &querypb.SegmentLoadInfo{
 		CollectionID: 802, PartitionID: 1, SegmentID: 802, NumOfRows: 8, BinlogPaths: loadedBinlogs,
-		IndexInfos: []*querypb.FieldIndexInfo{{FieldID: 101, BuildID: 802, IndexParams: indexParams,
+		IndexInfos: []*querypb.FieldIndexInfo{{
+			FieldID: 101, BuildID: 802, IndexParams: indexParams,
 			IndexFilePaths: indexPaths, IndexSize: indexSize, NumRows: 8,
-			CurrentIndexVersion: engine.CurrentIndexVersion, CurrentScalarIndexVersion: common.CurrentScalarIndexEngineVersion}},
+			CurrentIndexVersion: engine.CurrentIndexVersion, CurrentScalarIndexVersion: common.CurrentScalarIndexEngineVersion,
+		}},
 	}
 	segment, err := segcore.CreateCSegment(&segcore.CreateCSegmentRequest{
 		Collection: collection, SegmentID: 802, SegmentType: segcore.SegmentTypeSealed, LoadInfo: loadInfo,

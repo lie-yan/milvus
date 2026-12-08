@@ -17,8 +17,10 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-var integrationBenchmarkExpr *planpb.Expr
-var integrationBenchmarkPlan *planpb.PlanNode
+var (
+	integrationBenchmarkExpr *planpb.Expr
+	integrationBenchmarkPlan *planpb.PlanNode
+)
 
 func countBenchmarkContainsAll(expr *planpb.Expr) int {
 	if expr == nil {

@@ -1,6 +1,8 @@
 package scoped_contextual_rewriter
 
 import (
+	"slices"
+
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/scoped_reasoning"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
@@ -8,7 +10,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
-	"slices"
 )
 
 // Binds one conditional literal replacement to its original occurrence and proof.
@@ -51,25 +52,24 @@ func (a *rewriteAttempt) rewriteTentative(rule *ScopedContextualRewriter) (rewri
 	if err := a.checkAttempt(); err != nil {
 		return rewriteResult{}, err
 	}
-	result, err := a.visit(rule, a.source, nil)
+	steps := []rewriteStep{}
+	expression, err := a.visit(rule, a.source, make(occurrencePath, 0, pathBufferCapacity), &steps)
 	if err != nil {
 		return rewriteResult{}, err
 	}
-	result.owner = a
-	result.rule = rule
-	return result, nil
+	return rewriteResult{owner: a, rule: rule, expression: expression, steps: steps}, nil
 }
 
 // Visits original children in order, freezing the guard and protecting its ancestors from substitution.
-func (a *rewriteAttempt) visit(rule *ScopedContextualRewriter, source expressions.Expression, path occurrencePath) (rewriteResult, error) {
-	original := rewriteResult{expression: source}
+// Replacement steps accumulate in one shared slice, rolled back when an enclosing node rejects a change.
+func (a *rewriteAttempt) visit(rule *ScopedContextualRewriter, source expressions.Expression, path occurrencePath, steps *[]rewriteStep) (expressions.Expression, error) {
 	if a.guard.path.isPrefixOf(path) {
-		return original, nil
+		return source, nil
 	}
 	if a.guard.expression.Type().Nullable() {
 		group, logical := source.(*expressions.LogicalExpression)
 		if !logical || group.Operator() != expressions.And {
-			return a.proveNullableConjunct(rule, source, path)
+			return a.proveNullableConjunct(rule, source, path, steps)
 		}
 	}
 	if !a.guard.expression.Type().Nullable() && !path.isPrefixOf(a.guard.path) && source.Type().Kind() == schemapb.DataType_Bool {
@@ -80,47 +80,49 @@ func (a *rewriteAttempt) visit(rule *ScopedContextualRewriter, source expression
 				if truth != semantics.Null {
 					eligible, err := rule.canOmit(source)
 					if err != nil {
-						return rewriteResult{}, err
+						return nil, err
 					}
 					if eligible {
 						literal := expressions.NewLiteralExpression(semantics.NewBool(source.Type(), truth == semantics.True))
-						return rewriteResult{expression: literal, steps: []rewriteStep{{path: slices.Clone(path), source: source, literal: literal, proof: proof}}}, nil
+						*steps = append(*steps, rewriteStep{path: slices.Clone(path), source: source, literal: literal, proof: proof})
+						return literal, nil
 					}
 				}
 			}
 		}
 	}
+	before := len(*steps)
 	var children []expressions.Expression
-	var steps []rewriteStep
 	for i, count := 0, source.ChildCount(); i < count; i++ {
 		child := source.ChildAt(i)
-		result, err := a.visit(rule, child, path.extended(i))
+		rewritten, err := a.visit(rule, child, append(path, i), steps)
 		if err != nil {
-			return rewriteResult{}, err
+			return nil, err
 		}
-		if result.expression != child {
+		if rewritten != child {
 			if children == nil {
 				children = source.Children()
 			}
-			children[i] = result.expression
+			children[i] = rewritten
 		}
-		steps = append(steps, result.steps...)
 	}
 	if children == nil {
-		return original, nil
+		*steps = (*steps)[:before]
+		return source, nil
 	}
 	admitted, err := canChangeScopedChildren(rule.context, source, children)
 	if err != nil {
-		return rewriteResult{}, err
+		return nil, err
 	}
 	if !admitted {
-		return original, nil
+		*steps = (*steps)[:before]
+		return source, nil
 	}
 	rebuilt, err := source.WithChildren(children)
 	if err != nil {
-		return rewriteResult{}, err
+		return nil, err
 	}
-	return rewriteResult{expression: rebuilt, steps: steps}, nil
+	return rebuilt, nil
 }
 
 // Checks the scalar extraction subset for omission without executing any computations.
