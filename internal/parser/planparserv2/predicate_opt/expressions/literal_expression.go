@@ -89,7 +89,7 @@ func (e *LiteralExpression) Equal(other Expression) bool {
 // Returns typed diagnostic content, not serialization.
 func (e *LiteralExpression) String() string { return e.value.String() }
 
-// Encodes Boolean constants as predicates and builds other native literals on demand.
+// Encodes Boolean constants as predicates and borrows native values for other literals.
 func (e *LiteralExpression) ToExpr() (*planpb.Expr, error) {
 	if e.typ.Kind() == schemapb.DataType_Bool {
 		result := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
@@ -101,7 +101,7 @@ func (e *LiteralExpression) ToExpr() (*planpb.Expr, error) {
 	if !LiteralEncodable(e.value) {
 		return nil, unsupportedLiteral("literal has no supported native encoding")
 	}
-	return &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: e.value.ToGenericValue()}}}, nil
+	return &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: e.value.GetGenericValue()}}}, nil
 }
 
 // Reports an encoding capability refusal independently of semantic validity.

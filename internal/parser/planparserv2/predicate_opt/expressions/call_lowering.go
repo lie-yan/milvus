@@ -74,7 +74,7 @@ func (e *CallExpression) exportComparison(operator functionutils.OperatorType) (
 		if _, floating := operand.Type().FloatWidth(); floating && math.IsNaN(operand.Value().Float()) {
 			return nil, unsupportedCall("NaN comparison literal is unsupported")
 		}
-		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: op, Value: operand.Value().ToGenericValue()}}}, nil
+		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: op, Value: operand.Value().GetGenericValue()}}}, nil
 	default:
 		return nil, unsupportedCall("comparison operand has no supported native shape")
 	}
@@ -165,7 +165,7 @@ func (e *CallExpression) exportArithmeticComparison(comparison planpb.OpType, li
 			return nil, err
 		}
 		return &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{
-			ColumnInfo: column, ArithOp: planpb.ArithOpType_ArrayLength, Op: comparison, Value: literal.Value().ToGenericValue(),
+			ColumnInfo: column, ArithOp: planpb.ArithOpType_ArrayLength, Op: comparison, Value: literal.Value().GetGenericValue(),
 		}}}, nil
 	}
 	op, err := e.nativeArithmetic(operator)
@@ -185,12 +185,12 @@ func (e *CallExpression) exportArithmeticComparison(comparison planpb.OpType, li
 	if len(column.NestedPath) != 0 || column.IsElementLevel {
 		return nil, unsupportedCall("scoped arithmetic comparison is unsupported")
 	}
-	value := operand.Value().ToGenericValue()
+	value := operand.Value().GetGenericValue()
 	if _, integer := operand.Type().IntegerWidth(); integer && e.typ.Kind() == schemapb.DataType_Double {
 		value = &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: float64(operand.Value().Integer())}}
 	}
 	return &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{
-		ColumnInfo: column, ArithOp: op, RightOperand: value, Op: comparison, Value: literal.Value().ToGenericValue(),
+		ColumnInfo: column, ArithOp: op, RightOperand: value, Op: comparison, Value: literal.Value().GetGenericValue(),
 	}}}, nil
 }
 
@@ -234,7 +234,7 @@ func (e *CallExpression) arrayLengthColumn() (*planpb.ColumnInfo, error) {
 	return plainArrayColumn(e.arguments[0])
 }
 
-// Copies homogeneous scalar candidates, preserving their order and duplicates.
+// Exports homogeneous scalar candidates, preserving their order and duplicates.
 func (e *CallExpression) exportArrayContains(name functionutils.BuiltInFunctionName) (*planpb.Expr, error) {
 	assertions.True(len(e.arguments) == 2, "expected two containment operands")
 	column, err := plainArrayColumn(e.arguments[0])
@@ -279,7 +279,7 @@ func (e *CallExpression) exportArrayContains(name functionutils.BuiltInFunctionN
 		if _, real := value.Type().FloatWidth(); real && math.IsNaN(value.Float()) {
 			return nil, unsupportedCall("NaN containment candidate is unsupported")
 		}
-		node.Elements[i] = value.ToGenericValue()
+		node.Elements[i] = value.GetGenericValue()
 	}
 	return &planpb.Expr{Expr: &planpb.Expr_JsonContainsExpr{JsonContainsExpr: node}}, nil
 }

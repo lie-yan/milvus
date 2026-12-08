@@ -24,7 +24,7 @@ func TestValueScalars(t *testing.T) {
 			v := NewInteger(integerType, n)
 			require.Equal(t, n, v.Integer())
 			require.True(t, integerType.Equal(v.Type()))
-			raw := v.ToGenericValue()
+			raw := v.GetGenericValue()
 			require.True(t, v.Equal(ValueFromGenericValue(integerType, raw)))
 		}
 		if assertions.Enabled && width < 64 {
@@ -75,7 +75,7 @@ func TestValueScalars(t *testing.T) {
 	require.Equal(t, int64(-123), timestamp.UnixMicros())
 	require.False(t, timestamp.Equal(NewInteger(Int64Type, -123)))
 	for _, scalar := range []*Value{boolean, timestamp} {
-		raw := scalar.ToGenericValue()
+		raw := scalar.GetGenericValue()
 		require.True(t, scalar.Equal(ValueFromGenericValue(scalar.Type(), raw)))
 	}
 	require.Equal(t, "Int8!(1)", NewInteger(Int8Type, 1).String())
@@ -103,7 +103,7 @@ func TestValueNullability(t *testing.T) {
 	}
 	if assertions.Enabled {
 		for _, tpe := range []*Type{Int8TypeNullable, NewScalarType(schemapb.DataType_JSON, true), NewStructType(nil, true)} {
-			require.PanicsWithValue(t, "predicate_opt: ToGenericValue requires native content", func() { NewNull(tpe).ToGenericValue() })
+			require.PanicsWithValue(t, "predicate_opt: GetGenericValue requires native content", func() { NewNull(tpe).GetGenericValue() })
 		}
 	}
 	if assertions.Enabled {
@@ -164,11 +164,11 @@ func TestValueComposites(t *testing.T) {
 	require.Empty(t, emptyStruct.Fields())
 	if assertions.Enabled {
 		for _, v := range []*Value{extended, nested, record, structs, emptyStruct} {
-			require.PanicsWithValue(t, "predicate_opt: ToGenericValue requires native content", func() { v.ToGenericValue() })
+			require.PanicsWithValue(t, "predicate_opt: GetGenericValue requires native content", func() { v.GetGenericValue() })
 		}
 	}
 	emptyArray := NewArray(structsType, nil)
-	raw := emptyArray.ToGenericValue()
+	raw := emptyArray.GetGenericValue()
 	require.True(t, emptyArray.Equal(ValueFromGenericValue(structsType, raw)))
 	require.Zero(t, emptyArray.ElementCount())
 	if assertions.Enabled {
@@ -182,23 +182,41 @@ func TestValueNativeRoundTrip(t *testing.T) {
 	elementType := Int8TypeNullable
 	arrayType := NewArrayType(elementType, false)
 	array := NewArray(arrayType, []*Value{NewInteger(elementType, 7)})
-	raw := array.ToGenericValue()
+	raw := proto.Clone(array.GetGenericValue()).(*planpb.GenericValue)
 	raw.GetArrayVal().ElementType = schemapb.DataType_Int64
 	raw.GetArrayVal().SameType = false
 	imported := ValueFromGenericValue(arrayType, raw)
 	raw.GetArrayVal().Array[0].Val.(*planpb.GenericValue_Int64Val).Int64Val = 99
 	require.True(t, array.Equal(imported))
-	exported := imported.ToGenericValue()
+	exported := proto.Clone(imported.GetGenericValue()).(*planpb.GenericValue)
 	require.True(t, exported.GetArrayVal().SameType)
 	require.Equal(t, schemapb.DataType_Int8, exported.GetArrayVal().ElementType)
 	exported.GetArrayVal().Array[0].Val = &planpb.GenericValue_BoolVal{BoolVal: true}
 	require.True(t, array.Equal(imported))
 	nested := NewArray(NewArrayType(arrayType, false), []*Value{array, array})
-	native := nested.ToGenericValue()
+	native := nested.GetGenericValue()
 	require.True(t, nested.Equal(ValueFromGenericValue(nested.Type(), native)))
 	_, err := proto.Marshal(native)
 	require.NoError(t, err)
+}
 
+func TestGetGenericValueBorrowed(t *testing.T) {
+	values := []*Value{
+		NewBool(BoolType, false),
+		NewInteger(Int64Type, math.MinInt64),
+		NewTimestamptz(NewScalarType(schemapb.DataType_Timestamptz, false), -1),
+		NewFloat(Float64Type, math.Copysign(0, -1)),
+		NewFloat(Float64Type, math.NaN()),
+		NewVarChar(NewVarCharType(nil, false), "text"),
+		NewArray(NewArrayType(Int64Type, false), []*Value{NewInteger(Int64Type, 7)}),
+	}
+	for _, value := range values {
+		borrowed := value.GetGenericValue()
+		require.Same(t, borrowed, value.GetGenericValue())
+		owned := proto.Clone(borrowed).(*planpb.GenericValue)
+		owned.Reset()
+		require.NotNil(t, borrowed.Val)
+	}
 }
 
 // Verify missing and wrong-domain Types are constructor precondition failures in debug builds.

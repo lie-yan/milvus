@@ -30,11 +30,10 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Exercise successful fallback after an adapter abort and client cancellation during a paused translation.
+// Exercise successful fallback after validation failure and client cancellation during a paused attempt.
 func (s *EmptyPipelineSuite) verifyFailures(ctx context.Context, name string, schema *schemapb.CollectionSchema, search *milvuspb.SearchRequest) {
 	r := s.Require()
 	c := s.Cluster.MilvusClient
@@ -73,9 +72,8 @@ func (s *EmptyPipelineSuite) verifyFailures(ctx context.Context, name string, sc
 		s.setEnabled(ctx, true)
 		dirs = s.arm(schema, "unsafe", tc.source)
 		ids, scores := tc.call()
-		// The internal abort remains observable, but Apply retains the original predicate.
 		done := s.receipt(dirs[0], "completed")
-		r.True(done.Abort, tc.name)
+		r.Equal(outcomeFailed, done.Outcome, tc.name)
 		r.Equal(merr.Code(merr.ErrServiceInternal), done.Code, tc.name)
 		r.Equal(baselineIDs, ids, tc.name)
 		r.Equal(baselineScores, scores, tc.name)
@@ -89,8 +87,7 @@ func (s *EmptyPipelineSuite) verifyFailures(ctx context.Context, name string, sc
 		_, err := c.Query(requestCtx, &milvuspb.QueryRequest{CollectionName: name, Expr: "i > 7", OutputFields: []string{"pk"}})
 		finished <- err
 	}()
-	entered := s.receipt(dirs[0], "entered")
-	r.True(entered.IndependentContext)
+	s.receipt(dirs[0], "entered")
 	cancel()
 	select {
 	case err := <-finished:
@@ -102,12 +99,11 @@ func (s *EmptyPipelineSuite) verifyFailures(ctx context.Context, name string, sc
 	r.True(os.IsNotExist(err), "translation must still be paused when the client returns")
 	r.NoError(os.WriteFile(filepath.Join(dirs[0], "release"), nil, 0o600))
 	done := s.receipt(dirs[0], "completed")
-	r.False(done.Abort)
-	r.Equal(orchestration.OutcomeTranslated, done.Outcome)
+	r.Equal(outcomeTranslated, done.Outcome)
 	// The canceled attempt must not poison the next request.
 	dirs = s.arm(schema, "observe", "i > 7")
 	result, err := c.Query(ctx, &milvuspb.QueryRequest{CollectionName: name, Expr: "i > 7", OutputFields: []string{"count(*)"}})
 	r.NoError(merr.CheckRPCCall(result, err))
 	r.Equal([]int64{2040}, result.GetFieldsData()[0].GetScalars().GetLongData().GetData())
-	s.translated(dirs, true, orchestration.OutcomeTranslated)
+	s.translated(dirs, true, outcomeTranslated)
 }

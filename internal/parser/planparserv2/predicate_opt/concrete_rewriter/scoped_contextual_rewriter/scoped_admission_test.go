@@ -8,6 +8,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/interpreter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
@@ -17,6 +18,141 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
+
+func TestScopedMembershipAdmissionAllocation(t *testing.T) {
+	bound := uint64(64)
+	fieldType := semantics.NewVarCharType(&bound, true)
+	reference := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 1, DataType: fieldType.Kind(), Nullable: true}, fieldType, "text")
+	children := []expressions.Expression{reference}
+	for i := 0; i < 12; i++ {
+		typ := semantics.NewVarCharType(&bound, false)
+		children = append(children, expressions.NewLiteralExpression(semantics.NewVarChar(typ, "value")))
+	}
+	single := expressions.NewSpecialFormExpression(expressions.In, children[:2])
+	multiple := expressions.NewSpecialFormExpression(expressions.In, children)
+	rule := NewScopedContextualRewriter(runtime.SharedFunctionContext())
+	for _, node := range []*expressions.SpecialFormExpression{single, multiple} {
+		ok, err := rule.canOmit(node)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	var ok bool
+	var err error
+	one := testing.AllocsPerRun(30, func() { ok, err = rule.canOmit(single) })
+	require.NoError(t, err)
+	require.True(t, ok)
+	many := testing.AllocsPerRun(30, func() { ok, err = rule.canOmit(multiple) })
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.LessOrEqual(t, many, one+2, "homogeneous candidates should not require repeated equality binding")
+
+	replacement := expressions.NewLiteralExpression(semantics.NewVarChar(semantics.NewVarCharType(&bound, false), "other"))
+	singleChildren := single.Children()
+	singleChildren[1] = replacement
+	multipleChildren := multiple.Children()
+	multipleChildren[1] = replacement
+	for _, input := range []struct {
+		node     *expressions.SpecialFormExpression
+		children []expressions.Expression
+	}{{single, singleChildren}, {multiple, multipleChildren}} {
+		ok, err := canChangeScopedChildren(rule.context, input.node, input.children)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	one = testing.AllocsPerRun(30, func() { ok, err = canChangeScopedChildren(rule.context, single, singleChildren) })
+	require.NoError(t, err)
+	require.True(t, ok)
+	many = testing.AllocsPerRun(30, func() { ok, err = canChangeScopedChildren(rule.context, multiple, multipleChildren) })
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.LessOrEqual(t, many, one+2, "replacement admission should not rebind homogeneous candidates")
+}
+
+func TestComparisonAdmissionReuse(t *testing.T) {
+	bound := uint64(64)
+	fieldType := semantics.NewVarCharType(&bound, true)
+	reference := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 1, DataType: fieldType.Kind(), Nullable: true}, fieldType, "text")
+	literal := expressions.NewLiteralExpression(semantics.NewVarChar(semantics.NewVarCharType(&bound, false), "value"))
+	membership := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, literal})
+	rule := NewScopedContextualRewriter(runtime.SharedFunctionContext())
+	ok, err := rule.canOmit(membership)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	admission := rule.extractor.ComparisonAdmission()
+	var admitted bool
+	allocs := testing.AllocsPerRun(100, func() {
+		admitted, err = admission.Check(rule.context, fu.Equal, reference.Type(), literal.Type())
+	})
+	require.NoError(t, err)
+	require.True(t, admitted)
+	require.LessOrEqual(t, allocs, 1.0, "cached comparison admission must not rebind the same operator and Type pair")
+
+	// The memo generalizes across comparison operators: an ordered operator admits an Int64 pair
+	// while a second lookup of the same operator and Type pair stays cached.
+	admitted, err = admission.Check(rule.context, fu.LessThan, semantics.Int64Type, semantics.Int64Type)
+	require.NoError(t, err)
+	require.True(t, admitted)
+	allocs = testing.AllocsPerRun(100, func() {
+		admitted, err = admission.Check(rule.context, fu.LessThan, semantics.Int64Type, semantics.Int64Type)
+	})
+	require.NoError(t, err)
+	require.True(t, admitted)
+	require.LessOrEqual(t, allocs, 1.0, "cached comparison admission must generalize to ordered operators")
+}
+
+func TestScopedMembershipOmissionErrorsAndShape(t *testing.T) {
+	reference := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 1, DataType: semantics.Int64Type.Kind()}, semantics.Int64Type, "x")
+	one := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	two := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
+	membership := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, one, two})
+	metadata := functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.Int64Type, semantics.Int64Type}, semantics.BoolType),
+		"eq", utils.Optional[fu.BuiltInFunctionName]{}, utils.Some(fu.Equal), []fu.NullPolicy{fu.PropagateNull, fu.PropagateNull})
+	declaration := functions.DeclarationFromMetadata(fu.NewFunctionName("test", "eq"), metadata)
+	duplicate := declaration
+	duplicate.Name = fu.NewFunctionName("test", "other_eq")
+	changed := membership.Children()
+	changed[1] = two
+	for _, tc := range []struct {
+		declarations []declarations.FunctionDeclaration
+		category     fc.CatalogErrorCategory
+	}{
+		{nil, fc.UnsupportedLookup},
+		{[]declarations.FunctionDeclaration{declaration, duplicate}, fc.AmbiguousLookup},
+	} {
+		rule := NewScopedContextualRewriter(fc.NewFunctionContext(fc.NewFunctionCatalog(tc.declarations), nil))
+		ok, err := rule.canOmit(membership)
+		require.False(t, ok)
+		var failure *fc.CatalogError
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, tc.category, failure.Category())
+		ok, err = canChangeScopedChildren(rule.context, membership, changed)
+		require.False(t, ok)
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, tc.category, failure.Category())
+		require.ErrorContains(t, err, "IN candidate 0 equality")
+	}
+	unsupported := declaration
+	unsupported.NullPolicies = []fu.NullPolicy{fu.PropagateNull, fu.NullPolicyUnspecified}
+	rule := NewScopedContextualRewriter(fc.NewFunctionContext(fc.NewFunctionCatalog([]declarations.FunctionDeclaration{unsupported}), nil))
+	ok, err := rule.canOmit(membership)
+	require.NoError(t, err)
+	require.False(t, ok)
+	ok, err = canChangeScopedChildren(rule.context, membership, changed)
+	require.NoError(t, err)
+	require.False(t, ok)
+	rule = NewScopedContextualRewriter(fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil))
+	nullable := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 1))
+	for _, node := range []*expressions.SpecialFormExpression{
+		expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference}),
+		expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, one, nullable}),
+		expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, one, reference}),
+	} {
+		ok, err := rule.canOmit(node)
+		require.NoError(t, err)
+		require.False(t, ok)
+	}
+}
 
 func contextualCall(t *testing.T, operator utils.Optional[fu.OperatorType], builtin utils.Optional[fu.BuiltInFunctionName], result *semantics.Type, policies []fu.NullPolicy, calls *int, args ...expressions.Expression) *expressions.CallExpression {
 	t.Helper()

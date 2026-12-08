@@ -1,6 +1,6 @@
 # Predicate optimization in the Go expression pipeline
 
-Status: implemented behind a temporary, default-off switch; scoped correctness verification is available, broader rollout is not approved. This document describes the implementation at `8d57a8df87` and the subsequent readiness audit. No legacy rewrite rule is retired.
+**Historical design:** This document describes the framework adapter at `8d57a8df87` and its subsequent readiness audit, not the current implementation. The default-off serving switch now invokes the built-in optimizer, retaining the post-native source on any optimization failure. See the [cutover review](../../../internal/parser/planparserv2/predicate_opt/CUTOVER_REVIEW.md) for current rollout and rollback guidance. No legacy rewrite rule is retired.
 
 ## Problem and selected approach
 
@@ -8,7 +8,7 @@ Milvus currently parses and rewrites predicates in Go and exports `planpb.Expr` 
 
 The selected approach translates the existing Go rewrite result into `predicate-optimization` expressions, runs a fixed pass sequence and translates back. Alternatives are to port the framework directly to protobuf expressions, or replace existing rewriting immediately. Translation retains the framework's typed immutable graph and reusable rules, at the cost of extra planning allocations and time. Keeping existing rewriting active permits incremental migration with a known executable fallback. Smaller expression graphs alone do not establish lower query latency.
 
-The dependency is pinned in [go.mod](../../../go.mod) to `github.com/lie-yan/predicate-optimization v0.0.0-20261126142937-e6870174d759`. No protobuf or native executor protocol extension is required.
+At that revision, the dependency was pinned to `github.com/lie-yan/predicate-optimization v0.0.0-20261126142937-e6870174d759`. No protobuf or native executor protocol extension was required.
 
 ## Pipeline and activation
 
@@ -45,7 +45,7 @@ Unsupported descendants cause retention of the whole predicate. A result of unkn
 
 Export targets semantic equivalence and executable structure, not protobuf identity. Resolved template flags/names are discarded; ranges may become conjunctions; graph transformations may reorder or regroup supported forms. Bounds, field bindings and executable payloads remain required. No structural occurrence table is required to reconstruct the original syntax.
 
-Sources: [translation dispatch](../../../internal/parser/planparserv2/predicateadapter/translation/import.go), [schema view](../../../internal/parser/planparserv2/predicateadapter/schema/schema_view.go), [export](../../../internal/parser/planparserv2/predicateadapter/translation/export.go).
+Historical sources: adapter translation dispatch, schema view and export at revision `8d57a8df87`.
 
 ## Runtime, ownership and cancellation
 
@@ -55,11 +55,11 @@ Each attempt has its own translator, imported graph and field bindings. The call
 
 The production boundary uses `context.Background()` deliberately: translation runs synchronously to completion rather than threading request cancellation through all rules. The surrounding request machinery still handles request cancellation. The generic orchestration API recognizes cancellation/deadline failures as aborts; it does not silently retain after cancellation.
 
-Sources: [integration](../../../internal/parser/planparserv2/predicateadapter/integration/integration.go), [orchestration](../../../internal/parser/planparserv2/predicateadapter/orchestration/roundtrip.go), [runtime publication](../../../internal/parser/planparserv2/predicateadapter/runtime/runtime_publication.go).
+Historical sources: adapter integration, orchestration and runtime publication at revision `8d57a8df87`.
 
 ## Passes and outcomes
 
-The [fixed sequence](../../../internal/parser/planparserv2/predicateadapter/orchestration/rewrite.go) is scoped contextual rewriting, Boolean cleanup, logical flattening, array membership normalization and array exclusion grouping. `RoundTrip` remains an explicit zero-pass baseline; production uses `Optimize`.
+The fixed sequence was scoped contextual rewriting, Boolean cleanup, logical flattening, array membership normalization and array exclusion grouping. `RoundTrip` was an explicit zero-pass baseline; production used `Optimize`.
 
 | Outcome | Boundary behavior |
 | --- | --- |

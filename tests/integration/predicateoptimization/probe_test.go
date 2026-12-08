@@ -34,7 +34,6 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
@@ -58,16 +57,16 @@ func runObserved(m *testing.M) int {
 		panic(err)
 	}
 	defer os.RemoveAll(output)
-	original := filepath.Join(root, "internal/parser/planparserv2/predicateadapter/integration/integration.go")
+	original := filepath.Join(root, "internal/parser/planparserv2/predicate_opt/orchestration/integration.go")
 	// #nosec G703 -- Fixed source path under the trusted test checkout from MILVUS_WORK_DIR.
 	source, err := os.ReadFile(original)
 	if err != nil {
 		panic(err)
 	}
-	if strings.Count(string(source), "orchestration.Optimize(") != 1 {
-		panic("adapter observation seam changed")
+	if strings.Count(string(source), "Optimize(source, schema, validate)") != 1 {
+		panic("optimizer observation seam changed")
 	}
-	rewritten := strings.Replace(string(source), "orchestration.Optimize(", "probeRoundTrip(", 1)
+	rewritten := strings.Replace(string(source), "Optimize(source, schema, validate)", "probeOptimize(source, schema, validate)", 1)
 	rewritten = strings.Replace(rewritten, "import (", `import (
  "crypto/sha256"
  "encoding/json"
@@ -76,6 +75,7 @@ func runObserved(m *testing.M) int {
  "path/filepath"
  "time"
  "google.golang.org/protobuf/proto"
+ "github.com/milvus-io/milvus/pkg/v3/util/merr"
 `, 1) + probeSource
 	formatted, err := format.Source([]byte(rewritten))
 	if err != nil {
@@ -86,17 +86,17 @@ func runObserved(m *testing.M) int {
 	if err = os.WriteFile(replacement, formatted, 0o600); err != nil {
 		panic(err)
 	}
-	rewriteOriginal := filepath.Join(root, "internal/parser/planparserv2/predicateadapter/orchestration/roundtrip.go")
+	rewriteOriginal := filepath.Join(root, "internal/parser/planparserv2/predicate_opt/orchestration/rewrite.go")
 	// #nosec G703 -- Fixed source path under the trusted test checkout from MILVUS_WORK_DIR.
 	rewriteSource, err := os.ReadFile(rewriteOriginal)
 	if err != nil {
 		panic(err)
 	}
-	seam := "adapterruntime.SharedRuntime, rewrite, newTranslator)"
+	seam := "attempt(source, schema, validate, rewrite)"
 	if strings.Count(string(rewriteSource), seam) != 1 {
 		panic("rewrite observation seam changed")
 	}
-	rewriteText := strings.Replace(string(rewriteSource), seam, "adapterruntime.SharedRuntime, probeRewriter(input), newTranslator)", 1)
+	rewriteText := strings.Replace(string(rewriteSource), seam, "attempt(source, schema, validate, probeRewriter(source))", 1)
 	rewriteText = strings.Replace(rewriteText, "import (", `import (
  "crypto/sha256"
  "encoding/json"
@@ -152,13 +152,18 @@ type attemptControl struct {
 	Directory string
 	Action    string
 }
+type attemptOutcome string
+
+const (
+	outcomeTranslated attemptOutcome = "translated"
+	outcomeFailed     attemptOutcome = "failed"
+)
+
 type attemptReceipt struct {
-	SourceUnchanged    bool `json:"source_unchanged"`
-	PID                int
-	IndependentContext bool `json:"independent_context"`
-	Outcome            orchestration.Outcome
-	Abort              bool
-	Code               int32
+	SourceUnchanged bool `json:"source_unchanged"`
+	PID             int
+	Outcome         attemptOutcome
+	Code            int32
 }
 
 // Select exact post-legacy expressions; one-shot receipts exclude unrelated requests.
@@ -201,17 +206,15 @@ func (s *EmptyPipelineSuite) receipt(dir, name string) attemptReceipt {
 	return receipt
 }
 
-func (s *EmptyPipelineSuite) translated(dirs []string, enabled bool, outcomes ...orchestration.Outcome) {
+func (s *EmptyPipelineSuite) translated(dirs []string, enabled bool, outcomes ...attemptOutcome) {
 	for i, dir := range dirs {
 		if !enabled {
 			_, err := os.Stat(filepath.Join(dir, "claim"))
 			s.Require().True(os.IsNotExist(err))
 			continue
 		}
-		entered := s.receipt(dir, "entered")
-		s.Require().True(entered.IndependentContext)
+		s.receipt(dir, "entered")
 		done := s.receipt(dir, "completed")
-		s.Require().False(done.Abort)
 		if i >= len(outcomes) {
 			s.T().Fatalf("missing expected outcome for receipt %d (have %d)", i, len(outcomes))
 			return

@@ -1,22 +1,21 @@
 // This wrapper exists only in the temporary compiler overlay used by this suite.
-func probeRoundTrip(ctx context.Context, input orchestration.AttemptInput, validate func(*planpb.Expr) error) (orchestration.AttemptResult, error) {
-	path := os.Getenv("PREDICATE_TEST_CONTROL")
+func probeOptimize(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 	var controls map[string]struct {
 		Directory string
 		Action    string
 	}
-	raw, readErr := os.ReadFile(path)
-	encoded, marshalErr := proto.MarshalOptions{Deterministic: true}.Marshal(input.Original)
+	raw, readErr := os.ReadFile(os.Getenv("PREDICATE_TEST_CONTROL"))
+	encoded, marshalErr := proto.MarshalOptions{Deterministic: true}.Marshal(source)
 	if readErr != nil || marshalErr != nil || json.Unmarshal(raw, &controls) != nil {
-		return orchestration.Optimize(ctx, input, validate)
+		return Optimize(source, schema, validate)
 	}
 	selected, ok := controls[fmt.Sprintf("%x", sha256.Sum256(encoded))]
 	if !ok {
-		return orchestration.Optimize(ctx, input, validate)
+		return Optimize(source, schema, validate)
 	}
 	claim, err := os.OpenFile(filepath.Join(selected.Directory, "claim"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return orchestration.Optimize(ctx, input, validate)
+		return Optimize(source, schema, validate)
 	}
 	claim.Close()
 	publish := func(name string, value any) {
@@ -32,7 +31,7 @@ func probeRoundTrip(ctx context.Context, input orchestration.AttemptInput, valid
 			panic(err)
 		}
 	}
-	publish("entered.json", map[string]any{"pid": os.Getpid(), "independent_context": ctx.Done() == nil})
+	publish("entered.json", map[string]any{"pid": os.Getpid()})
 	if selected.Action == "pause" {
 		deadline := time.Now().Add(30 * time.Second)
 		for {
@@ -46,10 +45,19 @@ func probeRoundTrip(ctx context.Context, input orchestration.AttemptInput, valid
 		}
 	}
 	if selected.Action == "unsafe" {
-		input.Original = &planpb.Expr{}
+		validate = func(*planpb.Expr) error { return merr.ErrServiceInternal }
 	}
-	before := proto.Clone(input.Original)
-	result, err := orchestration.Optimize(ctx, input, validate)
-	publish("completed.json", map[string]any{"pid": os.Getpid(), "outcome": result.Outcome(), "abort": orchestration.IsAdapterAbort(err), "code": merr.Code(err), "source_unchanged": proto.Equal(before, input.Original)})
-	return result, err
+	before := proto.Clone(source)
+	var candidate *planpb.Expr
+	if selected.Action == "observe" {
+		candidate, err = RoundTrip(source, schema, validate)
+	} else {
+		candidate, err = Optimize(source, schema, validate)
+	}
+	outcome := "translated"
+	if err != nil {
+		outcome = "failed"
+	}
+	publish("completed.json", map[string]any{"pid": os.Getpid(), "outcome": outcome, "code": merr.Code(err), "source_unchanged": proto.Equal(before, source)})
+	return candidate, err
 }

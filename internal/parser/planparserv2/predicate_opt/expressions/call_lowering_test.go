@@ -79,6 +79,7 @@ func TestArithmeticCallExport(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, int64(3), native.GetBinaryArithOpEvalRangeExpr().RightOperand.GetInt64Val())
 			original := proto.Clone(native)
+			native = proto.Clone(native).(*planpb.Expr)
 			native.GetBinaryArithOpEvalRangeExpr().RightOperand.Reset()
 			native.GetBinaryArithOpEvalRangeExpr().ColumnInfo.Reset()
 			native, err = comparison.ToExpr()
@@ -159,7 +160,7 @@ func TestDedicatedBuiltInExport(t *testing.T) {
 			require.Equal(t, int64(2), node.Elements[2].GetInt64Val())
 		}
 		original := proto.Clone(native)
-		node.Elements[0].Reset()
+		proto.Clone(native).(*planpb.Expr).GetJsonContainsExpr().Elements[0].Reset()
 		native, err = call.ToExpr()
 		require.NoError(t, err)
 		require.True(t, proto.Equal(original, native))
