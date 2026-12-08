@@ -24,7 +24,6 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/common"
 	"github.com/milvus-io/milvus/pkg/v3/util/funcutil"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
@@ -33,6 +32,8 @@ import (
 )
 
 func (s *EmptyPipelineSuite) TestSegmentPruning() {
+	s.optimized = true
+	defer func() { s.optimized = false }()
 	ctx := s.Cluster.GetContext()
 	name := "fu_clustering_" + funcutil.GenRandomStr()
 	dim := 8
@@ -124,14 +125,14 @@ func (s *EmptyPipelineSuite) TestSegmentPruning() {
 				want = 0
 			}
 			s.Equal([]int64{want}, query.GetFieldsData()[0].GetScalars().GetLongData().GetData())
-			s.translated(dirs, enabled, orchestration.OutcomeTranslated)
+			s.translated(dirs, enabled, outcomeTranslated)
 			s.Require().Greater(s.executionFeatures(ctx)["segment_prune"], before, "query must actually prune: %s", expr)
 		}
 		dirs := s.arm(schema, "observe", search.Dsl)
 		before := s.executionFeatures(ctx)["segment_prune"]
 		found, err := s.Cluster.MilvusClient.Search(ctx, proto.Clone(search).(*milvuspb.SearchRequest))
 		s.Require().NoError(merr.CheckRPCCall(found, err))
-		s.translated(dirs, enabled, orchestration.OutcomeTranslated)
+		s.translated(dirs, enabled, outcomeTranslated)
 		s.Require().Greater(s.executionFeatures(ctx)["segment_prune"], before, "search must actually prune")
 		if !enabled {
 			baseline = proto.Clone(found.GetResults()).(*schemapb.SearchResultData)

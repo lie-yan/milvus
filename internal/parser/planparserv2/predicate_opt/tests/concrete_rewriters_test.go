@@ -66,7 +66,7 @@ func TestConcreteRewriteNativeRoundTrip(t *testing.T) {
 	not := func(child *planpb.Expr) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: child}}}
 	}
-	comparison := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue()}}}
+	comparison := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue()}}}
 	match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchExact, Count: 2, Predicate: yes}}}
 	source := and(and(comparison, yes), and(match, not(not(yes))))
 	snapshot := proto.Clone(source)

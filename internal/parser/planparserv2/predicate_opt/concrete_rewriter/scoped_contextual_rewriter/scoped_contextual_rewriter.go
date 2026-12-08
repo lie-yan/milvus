@@ -15,7 +15,7 @@ type ScopedContextualRewriter struct {
 	rewriter.BaseExpressionRewriter[struct{}]
 	// Stable equality service for IN; calls retain their own contexts.
 	context *fc.FunctionContext
-	// Shared immutable analysis service.
+	// Shared analysis service owning the attempt-local comparison-admission memo.
 	extractor *extraction.ScalarExtractor
 }
 
@@ -24,7 +24,10 @@ var _ rewriter.ExpressionRewriter[struct{}] = (*ScopedContextualRewriter)(nil)
 // Shares a context without executing functions or retaining mutable attempt state.
 func NewScopedContextualRewriter(context *fc.FunctionContext) *ScopedContextualRewriter {
 	assertions.True(context != nil, "expected a function context")
-	return &ScopedContextualRewriter{context: context, extractor: extraction.NewScalarExtractor(context)}
+	return &ScopedContextualRewriter{
+		context:   context,
+		extractor: extraction.NewScalarExtractor(context),
+	}
 }
 
 // Publishes the first accepted region in guard order; absence requests ordinary descent without scoped assumptions.
@@ -40,11 +43,7 @@ func (r *ScopedContextualRewriter) RewriteLogical(source *expressions.LogicalExp
 		if !present {
 			continue
 		}
-		result, err := attempt.rewrite(r)
-		if err != nil {
-			return absent, err
-		}
-		accepted, err := attempt.accept(result)
+		accepted, err := attempt.rewrite(r)
 		if err != nil {
 			return absent, err
 		}

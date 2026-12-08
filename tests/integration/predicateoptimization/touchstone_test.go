@@ -29,8 +29,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/tests/touchstone"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/tests/touchstone"
 	"github.com/milvus-io/milvus/pkg/v3/util/funcutil"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/metric"
@@ -144,7 +143,7 @@ func (s *EmptyPipelineSuite) touchstoneQuery(ctx context.Context, name string, s
 	dirs := s.arm(schema, action, query)
 	result, err := s.Cluster.MilvusClient.Query(ctx, &milvuspb.QueryRequest{CollectionName: name, Expr: query, OutputFields: []string{"pk"}, ConsistencyLevel: commonpb.ConsistencyLevel_Strong})
 	s.Require().NoError(merr.CheckRPCCall(result, err))
-	s.translated(dirs, enabled, orchestration.OutcomeTranslated)
+	s.translated(dirs, enabled, outcomeTranslated)
 	if enabled {
 		for _, dir := range dirs {
 			s.Require().True(s.receipt(dir, "completed").SourceUnchanged)

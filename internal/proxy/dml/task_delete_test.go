@@ -8,7 +8,6 @@ import (
 
 	"github.com/bytedance/mockey"
 	"github.com/cockroachdb/errors"
-	"github.com/lie-yan/predicate-optimization/expressions"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -25,9 +24,7 @@ import (
 	"github.com/milvus-io/milvus/internal/mocks"
 	"github.com/milvus-io/milvus/internal/mocks/distributed/mock_streaming"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2"
-	predopt "github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/integration"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/translation"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/internal/proxy/scheduler"
 	"github.com/milvus-io/milvus/internal/proxy/shardclient"
 	"github.com/milvus-io/milvus/internal/util/streamrpc"
@@ -1191,30 +1188,6 @@ func expectedNamespacePartitionID(namespace string, partitionNames []string, par
 	return partitionIDs[partitionNames[idx]]
 }
 
-func (s *DeleteRunnerSuite) TestPredicateOptimizationFailure() {
-	s.Run("translator failure remains a system error", func() {
-		params := paramtable.Get()
-		item := &params.ProxyCfg.EnablePredicateOptimization
-		previous := item.GetValue()
-		s.Require().NoError(params.Save(item.Key, "true"))
-		defer params.Save(item.Key, previous)
-		patch := mockey.Mock(translation.New).Return(nil, merr.ErrServiceUnavailable).Build()
-		defer patch.UnPatch()
-		s.mockCache.EXPECT().GetDatabaseInfo(mock.Anything, mock.Anything).Return(&databaseInfo{DBID: 0}, nil)
-		s.mockCache.EXPECT().GetCollectionID(mock.Anything, mock.Anything, mock.Anything).Return(s.collectionID, nil)
-		s.mockCache.EXPECT().GetCollectionInfo(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(deleteCollectionInfo(s.schema), nil)
-		dr := DeleteRunner{req: &milvuspb.DeleteRequest{CollectionName: s.collectionName, Expr: "pk > 7"}}
-		dr.metaCache = s.mockCache
-		err := dr.Init(context.Background())
-		s.Require().ErrorIs(err, merr.ErrServiceUnavailable)
-		s.True(predopt.IsFailure(err))
-		status := merr.Status(err)
-		s.Equal(merr.Code(merr.ErrServiceUnavailable), status.GetCode())
-		s.NotEqual("true", status.GetExtraInfo()[merr.InputErrorFlagKey])
-		s.True(status.GetRetriable())
-	})
-}
-
 func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 	params := paramtable.Get()
 	item := &params.ProxyCfg.EnablePredicateOptimization
@@ -1231,12 +1204,12 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 			s.mockCache.EXPECT().GetPartitionsIndex(mock.Anything, mock.Anything, mock.Anything).Return([]string{"part1", "part2"}, nil)
 			s.mockCache.EXPECT().GetPartitions(mock.Anything, mock.Anything, mock.Anything).Return(map[string]int64{"part1": 100, "part2": 101}, nil)
 			calls := 0
-			var run func(context.Context, orchestration.AttemptInput, func(*planpb.Expr) error) (orchestration.AttemptResult, error)
-			patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(ctx context.Context, in orchestration.AttemptInput, validate func(*planpb.Expr) error) (orchestration.AttemptResult, error) {
+			var run func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error)
+			patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 				calls++
-				result, err := run(ctx, in, validate)
-				s.Require().NoError(err)
-				s.Equal(orchestration.OutcomeTranslated, result.Outcome())
+				result, err := run(source, schema, validate)
+				s.Require().Error(err, "bound template is retained on refusal")
+				s.Nil(result)
 				return result, err
 			}).Build()
 			defer patch.UnPatch()
@@ -1246,10 +1219,6 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 			if enabled == "false" {
 				s.Zero(calls)
 				legacy = proto.Clone(dr.plan).(*planpb.PlanNode)
-				// Export drops resolved template bookkeeping; compare executable literals.
-				literal, err := planparserv2.CreateRetrievePlan(s.schema.SchemaHelper, "pk in [1, 2] and non_pk == 7", nil)
-				s.Require().NoError(err)
-				legacy.GetQuery().Predicates = literal.GetQuery().GetPredicates()
 				partitions = append([]int64(nil), dr.partitionIDs...)
 				s.Require().Len(partitions, 1)
 			} else {
@@ -1284,20 +1253,19 @@ func TestPredicateOptimizationDeleteRoutingAndSafety(t *testing.T) {
 		name, expr  string
 		blob        []byte
 		ids         []int64
-		unsupported bool
 		reject      string
 		becomesTrue bool
 	}{
 		{name: "pk equality", expr: "pk == 1", ids: []int64{1}},
 		{name: "pk set", expr: "pk in [1, 2, 3]", ids: []int64{1, 2, 3}},
 		{name: "general predicate", expr: "non_pk > 7"},
-		{name: "unsupported arithmetic", expr: "pk + 1 < 20", unsupported: true},
+		{name: "opaque arithmetic", expr: "pk + 1 < 20"},
 		{name: "empty", expr: " ", reject: "empty or always true"},
 		{name: "literal true", expr: "true", reject: "empty or always true"},
 		{name: "tautology", expr: "not (pk == 1 and pk == 2)", becomesTrue: true},
-		{name: "approximate membership", expr: "membership_match(pk, {filter}, type=bloom)", blob: bloom, unsupported: true, reject: "approximate bloom filter blob"},
-		{name: "nested approximate membership", expr: "pk == 1 and membership_match(pk, {filter}, type=bloom)", blob: bloom, unsupported: true, reject: "approximate bloom filter blob"},
-		{name: "exact membership", expr: "membership_match(pk, {filter}, type=roaring)", blob: roaring, unsupported: true},
+		{name: "approximate membership", expr: "membership_match(pk, {filter}, type=bloom)", blob: bloom, reject: "approximate bloom filter blob"},
+		{name: "nested approximate membership", expr: "pk == 1 and membership_match(pk, {filter}, type=bloom)", blob: bloom, reject: "approximate bloom filter blob"},
+		{name: "exact membership", expr: "membership_match(pk, {filter}, type=roaring)", blob: roaring},
 	} {
 		var original *planpb.Expr
 		for _, enabled := range []string{"false", "true"} {
@@ -1312,19 +1280,15 @@ func TestPredicateOptimizationDeleteRoutingAndSafety(t *testing.T) {
 					dr.req.ExprTemplateValues = map[string]*schemapb.TemplateValue{"filter": {Val: &schemapb.TemplateValue_BytesVal{BytesVal: tc.blob}}}
 				}
 				calls := 0
-				var run func(context.Context, orchestration.AttemptInput, func(*planpb.Expr) error) (orchestration.AttemptResult, error)
-				observer := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(ctx context.Context, in orchestration.AttemptInput, validate func(*planpb.Expr) error) (orchestration.AttemptResult, error) {
+				var run func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error)
+				observer := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(source *planpb.Expr, helper *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 					calls++
-					result, err := run(ctx, in, validate)
+					result, err := run(source, helper, validate)
 					require.NoError(t, err)
-					if tc.unsupported {
-						require.Equal(t, orchestration.OutcomeUnsupported, result.Outcome())
-					} else {
-						require.Equal(t, orchestration.OutcomeTranslated, result.Outcome())
-						if tc.becomesTrue {
-							require.Nil(t, in.Original.GetAlwaysTrueExpr())
-							require.NotNil(t, result.Candidate().GetAlwaysTrueExpr())
-						}
+					require.NotNil(t, result)
+					if tc.becomesTrue {
+						require.Nil(t, source.GetAlwaysTrueExpr())
+						require.NotNil(t, result.GetAlwaysTrueExpr())
 					}
 					return result, err
 				}).Build()
@@ -1375,20 +1339,15 @@ func TestPredicateOptimizationDeleteRoutingAndSafety(t *testing.T) {
 	}
 }
 
-// Distinguishes safe export retention from an abort before delete execution is set up.
-func (s *DeleteRunnerSuite) TestPredicateOptimizationExportFailure() {
+func (s *DeleteRunnerSuite) TestPredicateOptimizationFailureRetention() {
 	params := paramtable.Get()
 	item := &params.ProxyCfg.EnablePredicateOptimization
 	previous := item.GetValue()
 	s.Require().NoError(params.Save(item.Key, "true"))
 	defer params.Save(item.Key, previous)
 	for _, source := range []string{"pk in [1, 2]", "non_pk > 7"} {
-		for _, abort := range []bool{false, true} {
-			name := "retained/"
-			if abort {
-				name = "abort/"
-			}
-			s.Run(name+source, func() {
+		for _, fault := range []string{"error", "nil candidate"} {
+			s.Run(fault+"/"+source, func() {
 				r := s.Require()
 				schema := proto.Clone(s.schema.CollectionSchema).(*schemapb.CollectionSchema)
 				schema.Fields[1].IsPartitionKey = false
@@ -1396,53 +1355,20 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationExportFailure() {
 				s.mockCache.EXPECT().GetDatabaseInfo(mock.Anything, mock.Anything).Return(&databaseInfo{DBID: 0}, nil)
 				s.mockCache.EXPECT().GetCollectionID(mock.Anything, mock.Anything, mock.Anything).Return(s.collectionID, nil)
 				s.mockCache.EXPECT().GetCollectionInfo(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(deleteCollectionInfo(s.schema), nil)
-				var export func(*translation.Translator, context.Context, *translation.ImportResult, expressions.Expression) (*planpb.Expr, error)
-				fault := mockey.Mock((*translation.Translator).Export).Origin(&export).To(func(tr *translation.Translator, ctx context.Context, _ *translation.ImportResult, root expressions.Expression) (*planpb.Expr, error) {
-					if abort {
-						return nil, merr.ErrServiceUnavailable
-					}
-					return export(tr, ctx, nil, root) // Real classified TranslationDefect from checkOwner.
-				}).Build()
-				defer fault.UnPatch()
 				var original *planpb.Expr
 				attempts := 0
-				var optimize func(context.Context, orchestration.AttemptInput, func(*planpb.Expr) error) (orchestration.AttemptResult, error)
-				observer := mockey.Mock(orchestration.Optimize).Origin(&optimize).To(func(ctx context.Context, in orchestration.AttemptInput, validate func(*planpb.Expr) error) (orchestration.AttemptResult, error) {
+				observer := mockey.Mock(orchestration.Optimize).To(func(source *planpb.Expr, _ *typeutil.SchemaHelper, _ func(*planpb.Expr) error) (*planpb.Expr, error) {
 					attempts++
-					original = in.Original
-					before := proto.Clone(original)
-					result, err := optimize(ctx, in, func(candidate *planpb.Expr) error {
-						s.T().Fatal("failed export must not reach candidate validation")
-						return nil
-					})
-					r.True(proto.Equal(before, original))
-					r.Nil(result.Candidate())
-					if abort {
-						r.ErrorIs(err, merr.ErrServiceUnavailable)
-						r.True(orchestration.IsAdapterAbort(err))
-					} else {
-						r.NoError(err)
-						r.Equal(orchestration.OutcomeRetainedAfterFailure, result.Outcome())
-						r.Equal(orchestration.StageExport, result.Report().Stage)
-						r.ErrorIs(result.Report().Cause, merr.ErrServiceInternal)
+					original = source
+					if fault == "error" {
+						return nil, merr.ErrServiceUnavailable
 					}
-					return result, err
+					return nil, nil
 				}).Build()
 				defer observer.UnPatch()
 				dr := &DeleteRunner{metaCache: s.mockCache, req: &milvuspb.DeleteRequest{CollectionName: s.collectionName, Expr: source}}
 				err := dr.Init(context.Background())
 				r.Equal(1, attempts)
-				if abort {
-					r.ErrorIs(err, merr.ErrServiceUnavailable)
-					r.True(predopt.IsFailure(err))
-					r.Nil(dr.plan)
-					r.Nil(dr.result)
-					status := merr.Status(err) // Same projection used by Proxy.Delete on Init failure.
-					r.Equal(merr.Code(merr.ErrServiceUnavailable), status.GetCode())
-					r.NotEqual("true", status.GetExtraInfo()[merr.InputErrorFlagKey])
-					r.True(status.GetRetriable())
-					return
-				}
 				r.NoError(err)
 				r.Same(original, dr.plan.GetQuery().GetPredicates())
 				calls := 0

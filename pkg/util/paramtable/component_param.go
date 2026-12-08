@@ -2942,7 +2942,7 @@ func (p *proxyConfig) init(base *BaseTable) {
 		Key:          "proxy.enablePredicateOptimization",
 		Version:      "3.0.6",
 		DefaultValue: "false",
-		Doc:          "Temporary switch for predicate optimization on nonblank expressions reaching the shared parser. Refreshable; captured once per predicate parse. Remove after integration validation is complete.",
+		Doc:          "Run the built-in predicate optimizer on nonblank expressions reaching the shared parser. Failures retain the post-native predicate and emit a rate-limited warning. Refreshable; captured once per predicate parse.",
 		Export:       true,
 	}
 	p.EnablePredicateOptimization.Init(base.mgr)

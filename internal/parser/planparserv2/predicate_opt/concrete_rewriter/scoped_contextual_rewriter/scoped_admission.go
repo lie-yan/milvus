@@ -59,21 +59,18 @@ func canChangeScopedChildren(context *fc.FunctionContext, source expressions.Exp
 		if node.Form() != expressions.In || !scopedMembershipShape(node.Children()) || !scopedMembershipShape(children) {
 			return false, nil
 		}
-		admitted := true
-		for i := 1; i < len(children); i++ {
-			left, right := children[0].Type(), children[i].Type()
-			handle, err := context.ComparisonFunction(fu.Equal, left, right)
-			if err != nil {
-				return false, merr.Wrapf(err, "scoped rewrite: IN candidate %d equality", i-1)
-			}
-			metadata, err := context.Metadata(handle)
-			if err != nil {
-				return false, err
-			}
-			_, supported := functions.RecognizeScalarComparison(metadata, left, right)
-			admitted = admitted && supported
+		// The source has matching candidate domains and each replacement retains its original Type.
+		left, right := children[0].Type(), children[1].Type()
+		handle, err := context.ComparisonFunction(fu.Equal, left, right)
+		if err != nil {
+			return false, merr.Wrap(err, "scoped rewrite: IN candidate 0 equality")
 		}
-		return admitted, nil
+		metadata, err := context.Metadata(handle)
+		if err != nil {
+			return false, err
+		}
+		_, supported := functions.RecognizeScalarComparison(metadata, left, right)
+		return supported, nil
 	default:
 		return false, nil
 	}

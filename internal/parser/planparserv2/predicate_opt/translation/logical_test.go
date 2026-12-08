@@ -20,7 +20,7 @@ func TestTranslateLogical(t *testing.T) {
 	translator.functions = comparisonContext(functionutils.GreaterThan, semantics.Int64Type)
 	comparison := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
 		ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true},
-		Op:         planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue(),
+		Op:         planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue(),
 	}}}
 	constant := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
 	not := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: comparison}}}

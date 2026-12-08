@@ -33,7 +33,7 @@ func arithmeticSource(op planpb.ArithOpType, left, right *planpb.Expr) *planpb.E
 
 // Build a native literal without supplying a Type on its expression carrier.
 func arithmeticLiteral(value *semantics.Value) *planpb.Expr {
-	return &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: value.ToGenericValue()}}}
+	return &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: value.GetGenericValue()}}}
 }
 
 // Verify arithmetic operator identity, literal typing and ordered nested calls without folding.
@@ -159,7 +159,7 @@ func TestTranslateArithmeticComparison(t *testing.T) {
 				arithmeticDeclaration("comparison", functionutils.GreaterThan, typ, typ, semantics.BoolType),
 			})
 			translator.functions = functioncontext.NewFunctionContext(catalog, nil)
-			node := &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: fieldType.Kind(), Nullable: true}, ArithOp: test.native, RightOperand: operand.ToGenericValue(), Op: planpb.OpType_GreaterThan, Value: value.ToGenericValue()}
+			node := &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: fieldType.Kind(), Nullable: true}, ArithOp: test.native, RightOperand: operand.GetGenericValue(), Op: planpb.OpType_GreaterThan, Value: value.GetGenericValue()}
 			source := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: node}}
 			result, err := translator.FromExpr(source, semantics.BoolTypeNullable)
 			require.NoError(t, err)
@@ -183,7 +183,7 @@ func TestTranslateArithmeticComparison(t *testing.T) {
 // Missing either overload preserves the entire predicate; ambiguity and failed literal construction expose no partial call.
 func TestArithmeticComparisonFallback(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
-	node := &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, ArithOp: planpb.ArithOpType_Add, RightOperand: semantics.NewInteger(semantics.Int64Type, 1).ToGenericValue(), Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue()}
+	node := &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, ArithOp: planpb.ArithOpType_Add, RightOperand: semantics.NewInteger(semantics.Int64Type, 1).GetGenericValue(), Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue()}
 	source := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: node}}
 	arithmetic := arithmeticDeclaration("add", functionutils.Add, semantics.Int64Type, semantics.Int64Type, semantics.Int64Type)
 	comparison := arithmeticDeclaration("gt", functionutils.GreaterThan, semantics.Int64Type, semantics.Int64Type, semantics.BoolType)
@@ -213,7 +213,7 @@ func TestArithmeticComparisonFallback(t *testing.T) {
 // ArrayLength's specialized predicate has no right operand and is preserved only for an admitted plain-array scope.
 func TestArrayLengthComparisonFallback(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true})
-	node := &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true}, ArithOp: planpb.ArithOpType_ArrayLength, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 0).ToGenericValue()}
+	node := &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true}, ArithOp: planpb.ArithOpType_ArrayLength, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 0).GetGenericValue()}
 	source := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: node}}
 	result, err := translator.FromExpr(source, semantics.BoolTypeNullable)
 	require.NoError(t, err)

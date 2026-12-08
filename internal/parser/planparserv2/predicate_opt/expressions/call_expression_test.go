@@ -150,6 +150,7 @@ func TestComparisonCallExport(t *testing.T) {
 				native, err = replacement.ToExpr()
 				require.NoError(t, err)
 				require.Equal(t, int64(21), native.GetUnaryRangeExpr().Value.GetInt64Val())
+				native = proto.Clone(native).(*planpb.Expr)
 				native.GetUnaryRangeExpr().ColumnInfo.Reset()
 				native.GetUnaryRangeExpr().Value.Reset()
 				native, err = replacement.ToExpr()
@@ -193,7 +194,7 @@ func TestComparisonExportDomains(t *testing.T) {
 		call := exportTestCall(t, utils.Some(functionutils.Equal), utils.Some(test.builtin), reference, literal)
 		native, err := call.ToExpr()
 		require.NoError(t, err)
-		require.True(t, proto.Equal(test.value.ToGenericValue(), native.GetUnaryRangeExpr().Value))
+		require.True(t, proto.Equal(test.value.GetGenericValue(), native.GetUnaryRangeExpr().Value))
 	}
 	reference := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Double}, semantics.Float64Type, "field")
 	literal := NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, 1))

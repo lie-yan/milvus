@@ -13,7 +13,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/json"
 	planparserv2 "github.com/milvus-io/milvus/internal/parser/planparserv2/generated"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/integration"
+	builtinorchestration "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/internal/util/function/rerank"
 	"github.com/milvus-io/milvus/pkg/v3/common"
@@ -257,11 +257,13 @@ func parseExprInner(schema *typeutil.SchemaHelper, exprStr string, exprTemplateV
 		return nil, err
 	}
 	if predicateOptimizationEnabled && !isEmptyExpression(exprStr) {
-		return integration.Apply(schema, expr, validateElementFilterPlacement)
+		return builtinorchestration.Apply(expr, schema, validateElementFilterPlacement), nil
 	}
 	return expr, nil
 }
 
+// ParseExpr returns an expression whose submessages may be shared when predicate optimization is enabled.
+// Treat the result as immutable, or clone it before mutation.
 func ParseExpr(schema *typeutil.SchemaHelper, exprStr string, exprTemplateValues map[string]*schemapb.TemplateValue) (*planpb.Expr, error) {
 	return parseExprInner(schema, exprStr, exprTemplateValues, &ParserVisitorArgs{})
 }
@@ -289,6 +291,8 @@ func ParseIdentifier(schema *typeutil.SchemaHelper, identifier string, checkFunc
 	return parseIdentifierInner(schema, identifier, checkFunc, visitorArgs)
 }
 
+// CreateRetrievePlanArgs may return shared predicate submessages when predicate optimization is enabled.
+// Treat predicates as immutable, or clone the plan before mutation.
 func CreateRetrievePlanArgs(schema *typeutil.SchemaHelper, exprStr string, exprTemplateValues map[string]*schemapb.TemplateValue, visitorArgs *ParserVisitorArgs) (*planpb.PlanNode, error) {
 	expr, err := parseExprInner(schema, exprStr, exprTemplateValues, visitorArgs)
 	if err != nil {
@@ -310,11 +314,14 @@ func CreateRetrievePlanArgs(schema *typeutil.SchemaHelper, exprStr string, exprT
 	return planNode, nil
 }
 
+// CreateRetrievePlan has the same predicate ownership contract as CreateRetrievePlanArgs.
 func CreateRetrievePlan(schema *typeutil.SchemaHelper, exprStr string, exprTemplateValues map[string]*schemapb.TemplateValue) (*planpb.PlanNode, error) {
 	visitorArgs := &ParserVisitorArgs{}
 	return CreateRetrievePlanArgs(schema, exprStr, exprTemplateValues, visitorArgs)
 }
 
+// CreateSearchPlanArgs has the same predicate ownership contract as CreateRetrievePlanArgs,
+// including for scorer filters.
 func CreateSearchPlanArgs(schema *typeutil.SchemaHelper, exprStr string, vectorFieldName string, queryInfo *planpb.QueryInfo, exprTemplateValues map[string]*schemapb.TemplateValue, functionScorer *schemapb.FunctionScore, visitorArgs *ParserVisitorArgs) (*planpb.PlanNode, error) {
 	if visitorArgs == nil {
 		visitorArgs = &ParserVisitorArgs{}
@@ -476,6 +483,7 @@ func setBoostType(schema *typeutil.SchemaHelper, scorer *planpb.ScoreFunction, p
 	return nil
 }
 
+// CreateSearchScorer has the same filter ownership contract as ParseExpr.
 func CreateSearchScorer(schema *typeutil.SchemaHelper, function *schemapb.FunctionSchema, exprTemplateValues map[string]*schemapb.TemplateValue, visitorArgs *ParserVisitorArgs) (*planpb.ScoreFunction, error) {
 	rerankerName := rerank.GetRerankName(function)
 	switch rerankerName {
@@ -542,6 +550,7 @@ func ParseFunctionMode(s string) (planpb.FunctionMode, error) {
 	}
 }
 
+// CreateSearchScorers has the same filter ownership contract as ParseExpr.
 func CreateSearchScorers(schema *typeutil.SchemaHelper, functionScore *schemapb.FunctionScore, exprTemplateValues map[string]*schemapb.TemplateValue, visitorArgs *ParserVisitorArgs) ([]*planpb.ScoreFunction, *planpb.ScoreOption, error) {
 	scorers := []*planpb.ScoreFunction{}
 	for _, function := range functionScore.GetFunctions() {
@@ -581,6 +590,7 @@ func CreateSearchScorers(schema *typeutil.SchemaHelper, functionScore *schemapb.
 	return scorers, option, nil
 }
 
+// CreateSearchPlan has the same predicate and filter ownership contract as CreateSearchPlanArgs.
 func CreateSearchPlan(schema *typeutil.SchemaHelper, exprStr string, vectorFieldName string, queryInfo *planpb.QueryInfo, exprTemplateValues map[string]*schemapb.TemplateValue, functionScorer *schemapb.FunctionScore) (*planpb.PlanNode, error) {
 	visitorArgs := &ParserVisitorArgs{}
 	return CreateSearchPlanArgs(schema, exprStr, vectorFieldName, queryInfo, exprTemplateValues, functionScorer, visitorArgs)

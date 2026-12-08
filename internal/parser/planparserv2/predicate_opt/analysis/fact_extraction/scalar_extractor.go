@@ -2,6 +2,7 @@
 package fact_extraction
 
 import (
+	"errors"
 	"math"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -21,12 +22,20 @@ import (
 type ScalarExtractor struct {
 	// Shared equality context used for IN admission.
 	functionContext *fc.FunctionContext
+	// Attempt-local comparison-admission memo shared with the owning scoped rewriter.
+	comparisons *ComparisonAdmission
 }
 
-// Shares the stable equality context used for IN evaluation.
+// Shares the stable equality context used for IN evaluation and owns the attempt-local
+// comparison-admission memo that the scoped rewriter reads back for its admission checks.
 func NewScalarExtractor(functionContext *fc.FunctionContext) *ScalarExtractor {
 	assertions.True(functionContext != nil, "expected a constructed function context")
-	return &ScalarExtractor{functionContext: functionContext}
+	return &ScalarExtractor{functionContext: functionContext, comparisons: &ComparisonAdmission{}}
+}
+
+// ComparisonAdmission returns the extractor's attempt-local comparison-admission memo.
+func (e *ScalarExtractor) ComparisonAdmission() *ComparisonAdmission {
+	return e.comparisons
 }
 
 // Extracts admitted comparison, IN and logical forms from trusted immutable expressions without evaluation.
@@ -120,12 +129,23 @@ func (e *ScalarExtractor) extractMembership(node *expressions.SpecialFormExpress
 	}
 	// SpecialFormExpression construction establishes equal candidate Types
 	// apart from outer nullability; admission above requires all to be NonNull.
-	if !function_admission.CheckMembershipEquality(e.functionContext, operand.Type(), candidates[0].Type()) {
+	admitted, err := e.membershipEquality(operand.Type(), candidates[0].Type())
+	if err != nil {
+		var lookup *fc.CatalogError
+		assertions.True(errors.As(err, &lookup) && lookup.Unsupported(), "constructed equality lookup must only fail through refusal or ambiguity")
+		return NewUnsupportedAnalysisResult(node, "membership equality is not supported")
+	}
+	if !admitted {
 		return NewUnsupportedAnalysisResult(node, "membership equality is not supported")
 	}
 	set, err := finite.NewEquatableValueSet(operand.Type(), equalityEntriesInPlace(candidates))
 	assertions.True(err == nil, "admitted inputs must construct valid outcome regions")
 	return NewExactAnalysisResult(comparisonSummary(operand, set, node))
+}
+
+// membershipEquality routes equality admission through the attempt-local cache.
+func (e *ScalarExtractor) membershipEquality(left, right *semantics.Type) (bool, error) {
+	return e.comparisons.Check(e.functionContext, fu.Equal, left, right)
 }
 
 // Returns a literal's shared Value only when both its payload and declared Type are non-null; other candidates are unsupported without being folded or evaluated first.

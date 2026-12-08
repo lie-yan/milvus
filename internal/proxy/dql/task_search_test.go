@@ -42,7 +42,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/mocks"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/internal/proxy/metacache"
 	"github.com/milvus-io/milvus/internal/proxy/search_agg"
 	"github.com/milvus-io/milvus/internal/proxy/shardclient"
@@ -8171,16 +8171,15 @@ func TestPredicateOptimizationSearchCallers(t *testing.T) {
 	previous := item.GetValue()
 	t.Cleanup(func() { require.NoError(t, params.Save(item.Key, previous)) })
 	schema, _ := bloomPlanSizeIntegrationFixture(t)
-	translated, unsupported := orchestration.OutcomeTranslated, orchestration.OutcomeUnsupported
 	for _, tc := range []struct {
 		name, main, scorer string
-		outcomes           []orchestration.Outcome
+		accepted           []bool
 	}{
-		{"both translated", "pk > {threshold}", "pk < 20", []orchestration.Outcome{translated, translated}},
-		{"retained main", "pk + 1 > 7", "pk < 20", []orchestration.Outcome{unsupported, translated}},
-		{"retained scorer", "pk > 7", "pk + 1 < 20", []orchestration.Outcome{translated, unsupported}},
-		{"blank main", "", "pk < 20", []orchestration.Outcome{translated}},
-		{"no scorer", "pk > 7", "", []orchestration.Outcome{translated}},
+		{"template main", "pk > {threshold}", "pk < 20", []bool{false, true}},
+		{"opaque main", "pk + 1 > 7", "pk < 20", []bool{true, true}},
+		{"opaque scorer", "pk > 7", "pk + 1 < 20", []bool{true, true}},
+		{"blank main", "", "pk < 20", []bool{true}},
+		{"no scorer", "pk > 7", "", []bool{true}},
 		{"blank without scorer", "", "", nil},
 	} {
 		for _, hybrid := range []bool{false, true} {
@@ -8189,14 +8188,18 @@ func TestPredicateOptimizationSearchCallers(t *testing.T) {
 				for _, enabled := range []bool{false, true} {
 					t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
 						require.NoError(t, params.Save(item.Key, strconv.FormatBool(enabled)))
-						var observed []orchestration.Outcome
-						var run func(context.Context, orchestration.AttemptInput, func(*planpb.Expr) error) (orchestration.AttemptResult, error)
-						patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(ctx context.Context, in orchestration.AttemptInput, validate func(*planpb.Expr) error) (orchestration.AttemptResult, error) {
-							before := proto.Clone(in.Original)
-							result, err := run(ctx, in, validate)
-							require.NoError(t, err)
-							require.True(t, proto.Equal(before, in.Original))
-							observed = append(observed, result.Outcome())
+						var observed []bool
+						var run func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error)
+						patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(source *planpb.Expr, helper *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
+							before := proto.Clone(source)
+							result, err := run(source, helper, validate)
+							require.True(t, proto.Equal(before, source))
+							if err != nil {
+								require.Nil(t, result)
+							} else {
+								require.NotNil(t, result)
+							}
+							observed = append(observed, err == nil)
 							return result, err
 						}).Build()
 						defer patch.UnPatch()
@@ -8207,16 +8210,16 @@ func TestPredicateOptimizationSearchCallers(t *testing.T) {
 						}
 						task := &SearchTask{ctx: context.Background(), collectionName: schema.GetName(), schema: schema, request: request, SearchRequest: &internalpb.SearchRequest{CollectionID: 1, DslType: commonpb.DslType_BoolExprV1, IsAdvanced: hybrid}, tr: timerecord.NewTimeRecorder("predicate-search")}
 						var serialized [][]byte
-						expected := append([]orchestration.Outcome(nil), tc.outcomes...)
+						expected := append([]bool(nil), tc.accepted...)
 						if hybrid {
 							request.SearchParams = []*commonpb.KeyValuePair{{Key: LimitKey, Value: "10"}}
 							request.SubReqs = []*milvuspb.SubSearchRequest{
 								{Nq: 1, Dsl: tc.main, SearchParams: bloomPlanSizeSearchParams(), ExprTemplateValues: values},
 								{Nq: 1, Dsl: "pk + 1 > 9", SearchParams: bloomPlanSizeSearchParams(), ExprTemplateValues: values},
 							}
-							expected = append(expected, unsupported)
+							expected = append(expected, true)
 							if tc.scorer != "" {
-								expected = append(expected, tc.outcomes[len(tc.outcomes)-1])
+								expected = append(expected, tc.accepted[len(tc.accepted)-1])
 							}
 							require.NoError(t, task.initAdvancedSearchRequest(task.ctx))
 							for _, sub := range task.SubReqs {
@@ -8244,12 +8247,6 @@ func TestPredicateOptimizationSearchCallers(t *testing.T) {
 							require.Len(t, plans, len(legacy))
 							for i := range plans {
 								expected := proto.Clone(legacy[i]).(*planpb.PlanNode)
-								if i == 0 && tc.main == "pk > {threshold}" {
-									// Executable export drops resolved template bookkeeping.
-									predicate := expected.GetVectorAnns().GetPredicates()
-									predicate.IsTemplate = false
-									predicate.GetUnaryRangeExpr().TemplateVariableName = ""
-								}
 								require.True(t, proto.Equal(expected, plans[i]), "these stable predicates must preserve executable main/scorer plans")
 							}
 						}

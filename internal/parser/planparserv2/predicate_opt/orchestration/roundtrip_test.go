@@ -1,0 +1,128 @@
+package orchestration
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
+	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
+)
+
+func TestRoundTripOwnershipAndRetry(t *testing.T) {
+	schema := &schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
+		{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64, Nullable: true},
+		{FieldID: 101, Name: "doc", DataType: schemapb.DataType_JSON},
+	}}
+	helper, err := typeutil.CreateSchemaHelper(schema)
+	require.NoError(t, err)
+	comparison := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
+		ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true},
+		Op:         planpb.OpType_GreaterThan, Value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 3}},
+	}}}
+	opaque := &planpb.Expr{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{
+		Info: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_JSON, NestedPath: []string{"key"}},
+	}}}
+	source := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{
+		Op: planpb.BinaryExpr_LogicalAnd, Left: comparison, Right: opaque,
+	}}}
+	before, schemaBefore := proto.Clone(source), proto.Clone(schema)
+	rejection := errors.New("validation failed")
+	var retained *planpb.Expr
+	failed, err := RoundTrip(source, helper, func(candidate *planpb.Expr) error {
+		retained = candidate
+		return rejection
+	})
+	require.Nil(t, failed)
+	require.ErrorIs(t, err, rejection)
+	require.True(t, proto.Equal(before, source))
+	require.True(t, proto.Equal(schemaBefore, schema))
+
+	var validated *planpb.Expr
+	candidate, err := RoundTrip(source, helper, func(expr *planpb.Expr) error {
+		validated = expr
+		return nil
+	})
+	require.NoError(t, err)
+	require.True(t, proto.Equal(before, candidate))
+	require.NotSame(t, source, candidate)
+	require.Same(t, validated, candidate)
+	again, err := RoundTrip(source, helper, func(*planpb.Expr) error { return nil })
+	require.NoError(t, err)
+	require.True(t, proto.Equal(before, source))
+	require.True(t, proto.Equal(schemaBefore, schema))
+	source.GetBinaryExpr().Left.GetUnaryRangeExpr().Value.GetVal().(*planpb.GenericValue_Int64Val).Int64Val = 9
+	source.GetBinaryExpr().Right.GetExistsExpr().Info.NestedPath[0] = "other"
+	require.True(t, proto.Equal(before, retained))
+	require.True(t, proto.Equal(before, candidate))
+	require.True(t, proto.Equal(before, again))
+}
+
+func TestRoundTripFailureStages(t *testing.T) {
+	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{})
+	require.NoError(t, err)
+	valid := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
+	for _, input := range []struct {
+		source   *planpb.Expr
+		schema   *typeutil.SchemaHelper
+		validate func(*planpb.Expr) error
+	}{
+		{nil, helper, func(*planpb.Expr) error { return nil }},
+		{valid, nil, func(*planpb.Expr) error { return nil }},
+		{valid, helper, nil},
+	} {
+		candidate, err := RoundTrip(input.source, input.schema, input.validate)
+		require.Nil(t, candidate)
+		require.ErrorIs(t, err, merr.ErrServiceInternal)
+	}
+
+	called := false
+	unsupported := &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}}
+	candidate, err := RoundTrip(unsupported, helper, func(*planpb.Expr) error { called = true; return nil })
+	require.Nil(t, candidate)
+	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	require.ErrorContains(t, err, "import")
+	require.False(t, called)
+
+	literal := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	unexportable := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{literal, literal})
+	candidate, err = exportAndValidate(unexportable, func(*planpb.Expr) error { called = true; return nil })
+	require.Nil(t, candidate)
+	var exportErr *expressions.ExpressionError
+	require.ErrorAs(t, err, &exportErr)
+	require.Equal(t, expressions.UnsupportedExpression, exportErr.Category())
+	require.ErrorContains(t, err, "export")
+	require.False(t, called)
+}
+
+func TestExportSharesBorrowedLiteralOccurrences(t *testing.T) {
+	value := semantics.NewInteger(semantics.Int64Type, 7)
+	literal := expressions.NewLiteralExpression(value)
+	reference := expressions.NewReferenceExpression(
+		&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64},
+		semantics.Int64Type, "age",
+	)
+	root := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, literal, literal})
+	var validated *planpb.Expr
+	candidate, err := exportAndValidate(root, func(expr *planpb.Expr) error {
+		validated = expr
+		return nil
+	})
+	require.NoError(t, err)
+	values := candidate.GetTermExpr().Values
+	require.Len(t, values, 2)
+	require.Same(t, validated, candidate)
+	require.Same(t, values[0], values[1])
+	require.Same(t, value.GetGenericValue(), values[0])
+	copy := proto.Clone(candidate).(*planpb.Expr)
+	copy.GetTermExpr().Values[0].Val.(*planpb.GenericValue_Int64Val).Int64Val = 9
+	require.Equal(t, int64(7), copy.GetTermExpr().Values[1].GetInt64Val())
+	require.Equal(t, int64(7), values[0].GetInt64Val())
+	require.Equal(t, int64(7), value.Integer())
+}

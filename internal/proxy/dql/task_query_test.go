@@ -37,8 +37,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/mocks"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
-	adapterruntime "github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/runtime"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/internal/proxy/metacache"
 	"github.com/milvus-io/milvus/internal/proxy/shardclient"
 	"github.com/milvus-io/milvus/internal/types"
@@ -2191,29 +2190,26 @@ func TestPredicateOptimizationRetrieveCallers(t *testing.T) {
 			t.Run(caller+"/"+input, func(t *testing.T) {
 				values := map[string]*schemapb.TemplateValue{"threshold": {Val: &schemapb.TemplateValue_Int64Val{Int64Val: 7}}}
 				var legacy *planpb.PlanNode
-				for _, mode := range []string{"off", "translated", "runtime unavailable"} {
+				for _, mode := range []string{"off", "optimized", "failure"} {
 					t.Run(mode, func(t *testing.T) {
 						enabled := mode != "off"
 						require.NoError(t, params.Save(item.Key, strconv.FormatBool(enabled)))
-						if mode == "runtime unavailable" {
-							patch := mockey.Mock(adapterruntime.SharedRuntime).Return(nil, merr.ErrServiceUnavailable).Build()
-							defer patch.UnPatch()
-						}
 						calls := 0
-						var run func(context.Context, orchestration.AttemptInput, func(*planpb.Expr) error) (orchestration.AttemptResult, error)
-						patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(ctx context.Context, in orchestration.AttemptInput, validate func(*planpb.Expr) error) (orchestration.AttemptResult, error) {
+						var run func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error)
+						patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 							calls++
-							before := proto.Clone(in.Original)
-							result, err := run(ctx, in, validate)
-							require.NoError(t, err)
-							require.True(t, proto.Equal(before, in.Original))
-							if mode == "runtime unavailable" {
-								require.Equal(t, orchestration.OutcomeRuntimeUnavailable, result.Outcome())
-							} else if input == "pk + 1 > 7" {
-								require.Equal(t, orchestration.OutcomeUnsupported, result.Outcome())
+							before := proto.Clone(source)
+							if mode == "failure" {
+								return nil, merr.ErrServiceUnavailable
+							}
+							result, err := run(source, schema, validate)
+							require.True(t, proto.Equal(before, source))
+							if input == "pk > {threshold}" {
+								require.Error(t, err)
+								require.Nil(t, result)
 							} else {
-								require.Equal(t, orchestration.OutcomeTranslated, result.Outcome())
-								require.NotSame(t, in.Original, result.Candidate())
+								require.NoError(t, err)
+								require.NotSame(t, source, result)
 							}
 							return result, err
 						}).Build()
@@ -2248,12 +2244,6 @@ func TestPredicateOptimizationRetrieveCallers(t *testing.T) {
 							legacy = proto.Clone(plan).(*planpb.PlanNode)
 						} else {
 							expected := proto.Clone(legacy).(*planpb.PlanNode)
-							if mode == "translated" && input == "pk > {threshold}" && caller != "prebuilt" {
-								// Executable export drops resolved template bookkeeping.
-								predicate := expected.GetQuery().GetPredicates()
-								predicate.IsTemplate = false
-								predicate.GetUnaryRangeExpr().TemplateVariableName = ""
-							}
 							require.True(t, proto.Equal(expected, plan), "these stable predicates must preserve the complete executable retrieve plan")
 						}
 						bytes, _, err := MarshalPlanWithMembershipFilterSizeLimit(plan, 0)
@@ -2285,13 +2275,12 @@ func TestPredicateOptimizationRetrieveCancellation(t *testing.T) {
 	schema := mustNewSchemaInfo(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64, IsPrimaryKey: true}}})
 	requestCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var run func(context.Context, orchestration.AttemptInput, func(*planpb.Expr) error) (orchestration.AttemptResult, error)
-	patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(ctx context.Context, in orchestration.AttemptInput, validate func(*planpb.Expr) error) (orchestration.AttemptResult, error) {
+	var run func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error)
+	patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 		cancel()
-		require.Nil(t, ctx.Done())
-		result, err := run(ctx, in, validate)
+		result, err := run(source, schema, validate)
 		require.NoError(t, err)
-		require.Equal(t, orchestration.OutcomeTranslated, result.Outcome())
+		require.NotNil(t, result)
 		return result, err
 	}).Build()
 	defer patch.UnPatch()

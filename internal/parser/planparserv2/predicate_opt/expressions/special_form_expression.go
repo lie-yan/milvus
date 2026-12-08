@@ -185,7 +185,7 @@ func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 		if _, floating := literal.Type().FloatWidth(); floating && math.IsNaN(literal.Value().Float()) {
 			return nil, unsupportedSpecialForm("NaN membership literal is unsupported")
 		}
-		values[i] = literal.Value().ToGenericValue()
+		values[i] = literal.Value().GetGenericValue()
 	}
 	slices.SortStableFunc(values, compareMembershipValues)
 	return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: values}}}, nil

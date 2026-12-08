@@ -56,7 +56,7 @@ func TestTranslateUnaryRange(t *testing.T) {
 			}
 			translator := referenceTranslator(t, field)
 			translator.functions = comparisonContext(test.operator, test.value.Type())
-			node := &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: field.DataType, Nullable: true}, Op: test.native, Value: test.value.ToGenericValue()}
+			node := &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: field.DataType, Nullable: true}, Op: test.native, Value: proto.Clone(test.value.GetGenericValue()).(*planpb.GenericValue)}
 			source := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: node}}
 			result, err := translator.FromExpr(source, semantics.BoolTypeNullable)
 			require.NoError(t, err)
@@ -84,7 +84,7 @@ func TestTranslateUnaryRange(t *testing.T) {
 // Preserve missing-overload comparisons while retaining capability errors and trusted metadata assertions.
 func TestUnaryRangeRefusals(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
-	node := &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue()}
+	node := &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue()}
 	result, err := translator.translateUnaryRange(node, nil)
 	require.NoError(t, err)
 	require.Equal(t, expressions.OpaqueKind, result.Kind())
@@ -108,7 +108,7 @@ func TestUnaryRangeRefusals(t *testing.T) {
 	translator = referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "flag", DataType: schemapb.DataType_Bool})
 	translator.functions = comparisonContext(functionutils.GreaterThan, semantics.BoolType)
 	node.ColumnInfo.DataType = schemapb.DataType_Bool
-	node.Value = semantics.NewBool(semantics.BoolType, true).ToGenericValue()
+	node.Value = semantics.NewBool(semantics.BoolType, true).GetGenericValue()
 	result, err = translator.translateUnaryRange(node, nil)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)

@@ -34,7 +34,6 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/util/funcutil"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/metric"
@@ -203,11 +202,7 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 				dirs := s.arm(schema, "observe", tc.expr)
 				result, err := c.Query(ctx, &milvuspb.QueryRequest{CollectionName: name, Expr: tc.expr, OutputFields: []string{"pk"}, ConsistencyLevel: commonpb.ConsistencyLevel_Strong})
 				r.NoError(merr.CheckRPCCall(result, err), "indexed=%v enabled=%v expr=%s", indexed, enabled, tc.expr)
-				outcome := orchestration.OutcomeTranslated
-				if tc.expr == "i + 1 < 20" {
-					outcome = orchestration.OutcomeUnsupported
-				}
-				s.translated(dirs, enabled, outcome)
+				s.translated(dirs, enabled, outcomeTranslated)
 				if tc.expr == "i == 8" {
 					after := s.executionFeatures(ctx)
 					feature := "filter_exec_path=brute_force"
@@ -222,13 +217,13 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 				dirs = s.arm(schema, "observe", tc.expr)
 				count, err := c.Query(ctx, &milvuspb.QueryRequest{CollectionName: name, Expr: tc.expr, OutputFields: []string{"count(*)"}, ConsistencyLevel: commonpb.ConsistencyLevel_Strong})
 				r.NoError(merr.CheckRPCCall(count, err))
-				s.translated(dirs, enabled, outcome)
+				s.translated(dirs, enabled, outcomeTranslated)
 				r.Equal(int64(len(expected)), count.GetFieldsData()[0].GetScalars().GetLongData().GetData()[0])
 			}
 			dirs := s.arm(schema, "observe", search.Dsl)
 			found, err := c.Search(ctx, proto.Clone(search).(*milvuspb.SearchRequest))
 			r.NoError(merr.CheckRPCCall(found, err))
-			s.translated(dirs, enabled, orchestration.OutcomeTranslated)
+			s.translated(dirs, enabled, outcomeTranslated)
 			r.Equal([]int64{8, 9, 10, 11, 12}, found.GetResults().GetIds().GetIntId().GetData())
 			if !enabled {
 				baselineSearch = proto.Clone(found.GetResults()).(*schemapb.SearchResultData)
@@ -243,16 +238,12 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 				dirs = s.arm(schema, "observe", pair.main, pair.scorer)
 				result, err := c.Search(ctx, request)
 				r.NoError(merr.CheckRPCCall(result, err))
-				var outcomes []orchestration.Outcome
+				var outcomes []attemptOutcome
 				for _, source := range []string{pair.main, pair.scorer} {
 					if source == "" {
 						continue
 					}
-					outcome := orchestration.OutcomeTranslated
-					if strings.Contains(source, "+") {
-						outcome = orchestration.OutcomeUnsupported
-					}
-					outcomes = append(outcomes, outcome)
+					outcomes = append(outcomes, outcomeTranslated)
 				}
 				s.translated(dirs, enabled, outcomes...)
 				key := pair.main + "/" + pair.scorer
@@ -271,7 +262,7 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 			dirs = s.arm(schema, "observe", search.Dsl, retained.Dsl)
 			hybrid, err := c.HybridSearch(ctx, &milvuspb.HybridSearchRequest{CollectionName: name, Requests: []*milvuspb.SearchRequest{proto.Clone(search).(*milvuspb.SearchRequest), retained}, RankParams: []*commonpb.KeyValuePair{{Key: "strategy", Value: "rrf"}, {Key: "params", Value: `{"k":60}`}, {Key: "limit", Value: "5"}}})
 			r.NoError(merr.CheckRPCCall(hybrid, err))
-			s.translated(dirs, enabled, orchestration.OutcomeTranslated, orchestration.OutcomeUnsupported)
+			s.translated(dirs, enabled, outcomeTranslated, outcomeTranslated)
 			r.Equal([]int64{8, 9, 10, 11, 12}, hybrid.GetResults().GetIds().GetIntId().GetData())
 			if !enabled {
 				baselineHybrid = proto.Clone(hybrid.GetResults()).(*schemapb.SearchResultData)

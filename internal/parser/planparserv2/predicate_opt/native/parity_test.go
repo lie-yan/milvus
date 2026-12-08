@@ -1,0 +1,162 @@
+package native
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2"
+	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
+	"github.com/milvus-io/milvus/internal/util/initcore"
+	"github.com/milvus-io/milvus/internal/util/segcore"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/proto/segcorepb"
+	"github.com/milvus-io/milvus/pkg/v3/util/paramtable"
+	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
+)
+
+func TestPredicateNativeGrowingParity(t *testing.T) {
+	paramtable.Init()
+	initcore.InitExecExpressionFunctionFactory()
+	require.NoError(t, initcore.InitLocalChunkManager(filepath.Join(paramtable.Get().LocalStorageCfg.Path.GetValue(), typeutil.QueryNodeRole)))
+	require.NoError(t, initcore.InitMmapManager(paramtable.Get(), 1))
+	require.NoError(t, initcore.InitTieredStorage(paramtable.Get()))
+	params := paramtable.Get()
+	serving, native := &params.ProxyCfg.EnablePredicateOptimization, &params.CommonCfg.EnabledOptimizeExpr
+	servingBefore, nativeBefore := serving.GetValue(), native.GetValue()
+	require.NoError(t, params.Save(serving.Key, "false"))
+	t.Cleanup(func() {
+		require.NoError(t, params.Save(serving.Key, servingBefore))
+		require.NoError(t, params.Save(native.Key, nativeBefore))
+	})
+	schema := &schemapb.CollectionSchema{Name: "predicate_native", Fields: []*schemapb.FieldSchema{
+		{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64, IsPrimaryKey: true},
+		{FieldID: 101, Name: "x", DataType: schemapb.DataType_Int64, Nullable: true},
+		{FieldID: 102, Name: "f", DataType: schemapb.DataType_Double, Nullable: true},
+		{FieldID: 103, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true,
+			TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}}},
+	}}
+	helper, err := typeutil.CreateSchemaHelper(schema)
+	require.NoError(t, err)
+	collection, err := segcore.CreateCCollection(&segcore.CreateCCollectionRequest{CollectionID: 801, Schema: schema})
+	require.NoError(t, err)
+	defer collection.Release()
+	segment, err := segcore.CreateCSegment(&segcore.CreateCSegmentRequest{Collection: collection, SegmentID: 801, SegmentType: segcore.SegmentTypeGrowing})
+	require.NoError(t, err)
+	defer segment.Release()
+	long := func(values ...int64) *schemapb.ScalarField {
+		return &schemapb.ScalarField{Data: &schemapb.ScalarField_LongData{LongData: &schemapb.LongArray{Data: values}}}
+	}
+	x := long(math.MinInt64, 0, 1, 2, 9007199254740992, 9007199254740993, math.MaxInt64, 0)
+	x.ValidData = []bool{true, true, true, true, true, true, true, false}
+	f := &schemapb.ScalarField{
+		ValidData: []bool{true, true, true, true, true, true, true, false},
+		Data: &schemapb.ScalarField_DoubleData{DoubleData: &schemapb.DoubleArray{Data: []float64{
+			math.Inf(-1), -1, math.Copysign(0, -1), 0, 1, math.Inf(1), math.NaN(), 0,
+		}}},
+	}
+	items := &schemapb.ScalarField{
+		ValidData: []bool{true, true, true, true, true, true, false, true},
+		Data: &schemapb.ScalarField_ArrayData{ArrayData: &schemapb.ArrayArray{ElementType: schemapb.DataType_Int64, Data: []*schemapb.ScalarField{
+			long(1), long(), long(2), long(1, 2, 2), long(1), long(), long(), long(1),
+		}}},
+	}
+	ctx := context.Background()
+	_, err = segment.Insert(ctx, &segcore.InsertRequest{
+		RowIDs: []int64{0, 1, 2, 3, 4, 5, 6, 7}, Timestamps: []uint64{1, 1, 1, 1, 1, 1, 1, 1},
+		Record: &segcorepb.InsertRecord{NumRows: 8, FieldsData: []*schemapb.FieldData{
+			{FieldId: 100, Type: schemapb.DataType_Int64, Field: &schemapb.FieldData_Scalars{Scalars: long(0, 1, 2, 3, 4, 5, 6, 7)}},
+			{FieldId: 101, Type: schemapb.DataType_Int64, Field: &schemapb.FieldData_Scalars{Scalars: x}},
+			{FieldId: 102, Type: schemapb.DataType_Double, Field: &schemapb.FieldData_Scalars{Scalars: f}},
+			{FieldId: 103, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: items}},
+		}},
+	})
+	require.NoError(t, err)
+	validate := func(predicate *planpb.Expr) error {
+		plan, err := newNativePlan(collection, predicate)
+		if err == nil {
+			plan.Delete()
+		}
+		return err
+	}
+	tests := []struct {
+		name, text          string
+		trueRows, falseRows []int64
+	}{
+		{"membership", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
+		{"nullable guard", "x is null or x > 1", []int64{3, 4, 5, 6, 7}, []int64{0, 1, 2}},
+		{"nullable array", "array_contains_any(items, [1, 2]) and x > 1", []int64{3, 4}, []int64{0, 1, 2, 5}},
+		{"opaque contains all", "array_contains_all(items, [1, 2]) and x > 1", []int64{3}, []int64{0, 1, 2, 4, 5, 7}},
+		{"large integers", "x > 9007199254740992 and x != 9223372036854775807", []int64{5}, []int64{0, 1, 2, 3, 4, 6}},
+		{"float excluded middle", "f > 0.0 or f <= 0.0", []int64{0, 1, 2, 3, 4, 5}, []int64{6}},
+		{"float zero", "f >= 0.0 and f <= 0.0", []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
+		{"float redundant bounds", "f > -1.0 and f > 0.0", []int64{4, 5}, []int64{0, 1, 2, 3, 6}},
+	}
+	for _, nativeEnabled := range []bool{false, true} {
+		require.NoError(t, params.Save(native.Key, fmt.Sprint(nativeEnabled)))
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s/native=%t", test.name, nativeEnabled), func(t *testing.T) {
+				source, err := planparserv2.ParseExpr(helper, test.text, nil)
+				require.NoError(t, err)
+				before := proto.Clone(source)
+				plans := map[string]*planpb.Expr{"original": source}
+				candidate, err := builtin.Optimize(source, helper, validate)
+				require.NoError(t, err)
+				require.NotNil(t, candidate)
+				if !nativeEnabled && test.name == "float redundant bounds" {
+					require.False(t, proto.Equal(source, candidate))
+				}
+				plans["built-in"] = candidate
+				oldServing := serving.SwapTempValue("true")
+				t.Cleanup(func() { serving.SwapTempValue(oldServing) })
+				served, err := planparserv2.ParseExpr(helper, test.text, nil)
+				require.NoError(t, err)
+				require.True(t, proto.Equal(candidate, served))
+				plans["parser serving"] = served
+				require.True(t, proto.Equal(before, source))
+				for name, plan := range plans {
+					require.Equal(t, test.trueRows, retrieveNative(t, collection, segment, plan), "%s true", name)
+					// NULL rows must match neither the predicate nor its negation.
+					negated := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: plan}}}
+					require.Equal(t, test.falseRows, retrieveNative(t, collection, segment, negated), "%s false", name)
+				}
+
+			})
+		}
+	}
+}
+
+func newNativePlan(collection *segcore.CCollection, predicate *planpb.Expr) (*segcore.RetrievePlan, error) {
+	wire, err := proto.Marshal(&planpb.PlanNode{
+		Node:           &planpb.PlanNode_Query{Query: &planpb.QueryPlanNode{Predicates: predicate, Limit: 100}},
+		OutputFieldIds: []int64{100},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return segcore.NewRetrievePlan(collection, wire, typeutil.MaxTimestamp, 100, 0, 0, 0)
+}
+
+func retrieveNative(t *testing.T, collection *segcore.CCollection, segment segcore.CSegment, predicate *planpb.Expr) []int64 {
+	t.Helper()
+	plan, err := newNativePlan(collection, predicate)
+	require.NoError(t, err)
+	defer plan.Delete()
+	require.NoError(t, plan.EnableCandidateMode())
+	result, err := segment.Retrieve(context.Background(), plan)
+	require.NoError(t, err)
+	defer result.Release()
+	data, err := result.GetResult()
+	require.NoError(t, err)
+	offsets := slices.Clone(data.GetOffset())
+	slices.Sort(offsets)
+	return offsets
+}

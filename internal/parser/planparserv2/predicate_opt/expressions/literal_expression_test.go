@@ -8,9 +8,10 @@ import (
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
-// Verify exact typing, leaf rebuilding, structural identity and independently mutable exports.
+// Verify exact typing, leaf rebuilding, structural identity and native exports.
 func TestLiteralExpression(t *testing.T) {
 	value := semantics.NewInteger(semantics.Int64TypeNullable, 18)
 	literal := NewLiteralExpression(value)
@@ -35,7 +36,8 @@ func TestLiteralExpression(t *testing.T) {
 	require.False(t, literal.Equal(differentValue))
 	first, err := literal.ToExpr()
 	require.NoError(t, err)
-	first.GetValueExpr().Value = semantics.NewInteger(semantics.Int64Type, 99).ToGenericValue()
+	first = proto.Clone(first).(*planpb.Expr)
+	first.GetValueExpr().Value = semantics.NewInteger(semantics.Int64Type, 99).GetGenericValue()
 	second, err := literal.ToExpr()
 	require.NoError(t, err)
 	require.Equal(t, int64(18), second.GetValueExpr().Value.GetInt64Val())

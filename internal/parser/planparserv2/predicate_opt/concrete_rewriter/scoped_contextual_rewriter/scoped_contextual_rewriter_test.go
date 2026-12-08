@@ -94,13 +94,10 @@ func TestScopedAcceptance(t *testing.T) {
 	value, err := newRewriteAttempt(source, guard)
 	require.NoError(t, err)
 	attempt, _ := value.Get()
-	result, err := attempt.rewrite(rule)
+	result, err := attempt.rewriteTentative(rule)
 	require.NoError(t, err)
 	require.Len(t, result.steps, 1)
-	accepted, err := attempt.accept(result)
-	require.NoError(t, err)
-	_, present := accepted.Get()
-	require.True(t, present)
+	require.NoError(t, attempt.validateResult(result))
 	another, err := newRewriteAttempt(source, guard)
 	require.NoError(t, err)
 	foreign, _ := another.Get()
@@ -116,16 +113,56 @@ func TestScopedAcceptance(t *testing.T) {
 		bad := result
 		bad.steps = append([]rewriteStep(nil), result.steps...)
 		mutate(&bad)
-		candidate, err := attempt.accept(bad)
-		_, present := candidate.Get()
-		require.False(t, present)
+		err := attempt.validateResult(bad)
 		var failure *rewriter.RewriteError
 		require.ErrorAs(t, err, &failure)
 	}
 	retry, err := attempt.rewrite(rule)
 	require.NoError(t, err)
-	_, err = attempt.accept(retry)
+	_, present := retry.Get()
+	require.True(t, present)
+	require.Zero(t, evaluations)
+}
+
+func TestAttemptRewriteResult(t *testing.T) {
+	evaluations := 0
+	rule, g := scopedFixture(t, false, &evaluations)
+	for _, test := range []struct {
+		name    string
+		target  expressions.Expression
+		present bool
+	}{
+		{"accepted", g, true},
+		{"unchanged", foldingCall(t, semantics.BoolType, nil, g), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{g, test.target})
+			candidate, err := newRewriteAttempt(source, selectGuards(rule.extractor, source)[0])
+			require.NoError(t, err)
+			attempt, present := candidate.Get()
+			require.True(t, present)
+			result, err := attempt.rewrite(rule)
+			require.NoError(t, err)
+			_, present = result.Get()
+			require.Equal(t, test.present, present)
+		})
+	}
+	var invalid *rewriteAttempt
+	result, err := invalid.rewrite(rule)
+	require.Error(t, err)
+	_, present := result.Get()
+	require.False(t, present)
+	source := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{g, g})
+	candidate, err := newRewriteAttempt(source, selectGuards(rule.extractor, source)[0])
 	require.NoError(t, err)
+	attempt, present := candidate.Get()
+	require.True(t, present)
+	attempt.guard.path = occurrencePath{2}
+	result, err = attempt.rewrite(rule)
+	var failure *rewriter.RewriteError
+	require.ErrorAs(t, err, &failure)
+	_, present = result.Get()
+	require.False(t, present)
 	require.Zero(t, evaluations)
 }
 

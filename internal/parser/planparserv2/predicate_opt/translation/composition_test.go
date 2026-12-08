@@ -28,7 +28,7 @@ func TestTranslationComposition(t *testing.T) {
 	translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog(entries), nil)
 	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}
 	value := func(n int64) *planpb.GenericValue {
-		return semantics.NewInteger(semantics.Int64Type, n).ToGenericValue()
+		return &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: n}}
 	}
 	binary := func(op planpb.BinaryExpr_BinaryOp, left, right *planpb.Expr) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: op, Left: left, Right: right}}}
@@ -223,7 +223,7 @@ func TestOpaqueMigrationComposition(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			comparison := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
 				ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64},
-				Op:         planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue(),
+				Op:         planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue(),
 			}}}
 			exists := &planpb.Expr{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: &planpb.ColumnInfo{
 				FieldId: 101, DataType: schemapb.DataType_JSON, NestedPath: []string{"key"},

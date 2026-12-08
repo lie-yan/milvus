@@ -34,7 +34,7 @@ func TestTranslateBinaryRange(t *testing.T) {
 		lower := arithmeticDeclaration("lower", test.lowerOp, semantics.Int64Type, semantics.Int64Type, semantics.BoolType)
 		upper := arithmeticDeclaration("upper", test.upperOp, semantics.Int64Type, semantics.Int64Type, semantics.BoolType)
 		translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{lower, upper}), nil)
-		node := &planpb.BinaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, LowerInclusive: test.lowerInclusive, UpperInclusive: test.upperInclusive, LowerValue: semantics.NewInteger(semantics.Int64Type, test.lower).ToGenericValue(), UpperValue: semantics.NewInteger(semantics.Int64Type, test.upper).ToGenericValue()}
+		node := &planpb.BinaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, LowerInclusive: test.lowerInclusive, UpperInclusive: test.upperInclusive, LowerValue: semantics.NewInteger(semantics.Int64Type, test.lower).GetGenericValue(), UpperValue: semantics.NewInteger(semantics.Int64Type, test.upper).GetGenericValue()}
 		source := &planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: node}}
 		result, err := translator.FromExpr(source, semantics.BoolTypeNullable)
 		require.NoError(t, err)
@@ -58,7 +58,7 @@ func TestTranslateBinaryRange(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, proto.Equal(source, exported))
 		if assertions.Enabled {
-			node.LowerValue = semantics.NewInteger(semantics.Int64Type, 9).ToGenericValue()
+			node.LowerValue = semantics.NewInteger(semantics.Int64Type, 9).GetGenericValue()
 			require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
 		}
 	}
@@ -70,10 +70,10 @@ func TestRangeBoundFallback(t *testing.T) {
 		typ          *semantics.Type
 		lower, upper *planpb.GenericValue
 	}{
-		{semantics.Float32Type, semantics.NewInteger(semantics.Int64Type, 1).ToGenericValue(), semantics.NewFloat(semantics.Float64Type, 2).ToGenericValue()},
-		{semantics.Float32Type, semantics.NewFloat(semantics.Float64Type, 0.1).ToGenericValue(), semantics.NewFloat(semantics.Float64Type, 2).ToGenericValue()},
-		{semantics.Float64Type, &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: math.Float64frombits(0x7ff8000000000001)}}, semantics.NewFloat(semantics.Float64Type, 2).ToGenericValue()},
-		{semantics.Int8Type, semantics.NewInteger(semantics.Int64Type, -200).ToGenericValue(), semantics.NewInteger(semantics.Int64Type, 200).ToGenericValue()},
+		{semantics.Float32Type, semantics.NewInteger(semantics.Int64Type, 1).GetGenericValue(), semantics.NewFloat(semantics.Float64Type, 2).GetGenericValue()},
+		{semantics.Float32Type, semantics.NewFloat(semantics.Float64Type, 0.1).GetGenericValue(), semantics.NewFloat(semantics.Float64Type, 2).GetGenericValue()},
+		{semantics.Float64Type, &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: math.Float64frombits(0x7ff8000000000001)}}, semantics.NewFloat(semantics.Float64Type, 2).GetGenericValue()},
+		{semantics.Int8Type, semantics.NewInteger(semantics.Int64Type, -200).GetGenericValue(), semantics.NewInteger(semantics.Int64Type, 200).GetGenericValue()},
 	} {
 		translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "value", DataType: test.typ.Kind()})
 		source := &planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: test.typ.Kind()}, LowerValue: test.lower, UpperValue: test.upper}}}
@@ -98,7 +98,7 @@ func TestFloatingRange(t *testing.T) {
 		arithmeticDeclaration("lower", functionutils.GreaterThan, semantics.Float32Type, semantics.Float32Type, semantics.BoolType),
 		arithmeticDeclaration("upper", functionutils.LessThan, semantics.Float32Type, semantics.Float32Type, semantics.BoolType),
 	}), nil)
-	source := &planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Float}, LowerValue: semantics.NewFloat(semantics.Float64Type, 1.5).ToGenericValue(), UpperValue: semantics.NewFloat(semantics.Float64Type, 2.5).ToGenericValue()}}}
+	source := &planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Float}, LowerValue: semantics.NewFloat(semantics.Float64Type, 1.5).GetGenericValue(), UpperValue: semantics.NewFloat(semantics.Float64Type, 2.5).GetGenericValue()}}}
 	result, err := translator.FromExpr(source, semantics.BoolType)
 	require.NoError(t, err)
 	require.Equal(t, expressions.LogicalKind, result.Kind())

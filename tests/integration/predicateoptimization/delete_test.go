@@ -29,8 +29,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/client/v3/membership/sbbf"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/orchestration"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicateadapter/tests/touchstone"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/tests/touchstone"
 	"github.com/milvus-io/milvus/pkg/v3/util/funcutil"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/metric"
@@ -55,12 +54,12 @@ func (s *EmptyPipelineSuite) TestOptimizedDeleteParity() {
 	for _, tc := range []struct {
 		name, expr string
 		matches    func(touchstone.Case) bool
-		outcome    orchestration.Outcome
+		outcome    attemptOutcome
 	}{
-		{"primary_keys", "pk in [1, 2]", func(c touchstone.Case) bool { return c.Row.PK == 1 || c.Row.PK == 2 }, orchestration.OutcomeTranslated},
-		{"nullable", "is_review == 8795001", func(c touchstone.Case) bool { return c.Row.Review != nil && *c.Row.Review == 8795001 }, orchestration.OutcomeTranslated},
-		{"touchstone", touchstone.Query, func(c touchstone.Case) bool { return c.Expected == "TRUE" }, orchestration.OutcomeTranslated},
-		{"unsupported", "pk + 1 < 5", func(c touchstone.Case) bool { return c.Row.PK+1 < 5 }, orchestration.OutcomeUnsupported},
+		{"primary_keys", "pk in [1, 2]", func(c touchstone.Case) bool { return c.Row.PK == 1 || c.Row.PK == 2 }, outcomeTranslated},
+		{"nullable", "is_review == 8795001", func(c touchstone.Case) bool { return c.Row.Review != nil && *c.Row.Review == 8795001 }, outcomeTranslated},
+		{"touchstone", touchstone.Query, func(c touchstone.Case) bool { return c.Expected == "TRUE" }, outcomeTranslated},
+		{"opaque", "pk + 1 < 5", func(c touchstone.Case) bool { return c.Row.PK+1 < 5 }, outcomeTranslated},
 	} {
 		for _, enabled := range []bool{false, true} {
 			s.Run(tc.name+"/enabled="+strconv.FormatBool(enabled), func() {
@@ -118,7 +117,7 @@ func (s *EmptyPipelineSuite) TestOptimizedDeleteParity() {
 						r.NoError(err)
 						r.False(merr.Ok(result.GetStatus()))
 						r.Contains(result.GetStatus().GetReason(), "empty or always true")
-						s.translated(dirs, true, orchestration.OutcomeTranslated)
+						s.translated(dirs, true, outcomeTranslated)
 						r.Equal(all, readIDs())
 					}
 				}

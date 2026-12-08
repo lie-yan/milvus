@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -331,9 +329,10 @@ func ValueFromGenericValue(typ *Type, source *planpb.GenericValue) *Value {
 	}
 }
 
-// Clones an existing native payload without preserving wrapper-only Type declarations.
+// GetGenericValue returns the borrowed native payload, without wrapper-only Type declarations.
+// The returned message and its descendants must not be mutated.
 // Requires native content; callers ensure UTF-8 and consumer compatibility before serialization.
-func (v *Value) ToGenericValue() *planpb.GenericValue {
-	assertions.True(v.value != nil, "ToGenericValue requires native content")
-	return proto.Clone(v.value).(*planpb.GenericValue)
+func (v *Value) GetGenericValue() *planpb.GenericValue {
+	assertions.True(v.value != nil, "GetGenericValue requires native content")
+	return v.value
 }

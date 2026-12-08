@@ -64,17 +64,13 @@ func (a *rewriteAttempt) checkAttempt() error {
 	return nil
 }
 
-// Validates the complete construction and all evidence before applying the structural improvement gate.
-func (a *rewriteAttempt) accept(result rewriteResult) (utils.Optional[expressions.Expression], error) {
-	absent := utils.Optional[expressions.Expression]{}
-	if err := a.checkAttempt(); err != nil {
-		return absent, err
-	}
+// Validates a completed result against the already checked attempt.
+func (a *rewriteAttempt) validateResult(result rewriteResult) error {
 	if result.owner != a || result.rule == nil || result.expression == nil || !result.expression.Type().Equal(a.source.Type()) {
-		return absent, invalidAttempt("foreign or incomplete result")
+		return invalidAttempt("foreign or incomplete result")
 	}
 	if err := checkConjunct(result.expression, a.guard); err != nil {
-		return absent, err
+		return err
 	}
 	cursor := 0
 	var check func(expressions.Expression, expressions.Expression, occurrencePath) error
@@ -139,10 +135,19 @@ func (a *rewriteAttempt) accept(result rewriteResult) (utils.Optional[expression
 		return nil
 	}
 	if err := check(a.source, result.expression, nil); err != nil {
-		return absent, err
+		return err
 	}
 	if cursor != len(result.steps) {
-		return absent, invalidAttempt("unconsumed proof evidence")
+		return invalidAttempt("unconsumed proof evidence")
+	}
+	return nil
+}
+
+// Accepts only results produced for the checked attempt by rewrite.
+func (a *rewriteAttempt) accept(result rewriteResult) (utils.Optional[expressions.Expression], error) {
+	absent := utils.Optional[expressions.Expression]{}
+	if err := a.validateResult(result); err != nil {
+		return absent, err
 	}
 	if result.expression == a.source {
 		return absent, nil

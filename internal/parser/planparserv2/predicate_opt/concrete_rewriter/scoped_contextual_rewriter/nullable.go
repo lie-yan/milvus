@@ -52,9 +52,6 @@ func (a *rewriteAttempt) proveNullableConjunct(rule *ScopedContextualRewriter, s
 	literal := expressions.NewLiteralExpression(semantics.NewBool(source.Type(), true))
 	certificate := &conjunctCertificate{a, slices.Clone(path), source, proof, nullProof}
 	step := rewriteStep{path: slices.Clone(path), source: source, literal: literal, proof: proof, certificate: certificate}
-	if err := a.checkCertificate(step); err != nil {
-		return rewriteResult{}, err
-	}
 	return rewriteResult{expression: literal, steps: []rewriteStep{step}}, nil
 }
 

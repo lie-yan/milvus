@@ -157,7 +157,7 @@ func TestScopedNativeHandoff(t *testing.T) {
 	ctx := scopedCompositionContext(&evaluations)
 	translator := compositionTranslator(t, ctx, &schemapb.FieldSchema{FieldID: 100, Name: "x", DataType: schemapb.DataType_Int64, Nullable: true})
 	comparison := func(n int64) *planpb.Expr {
-		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, n).ToGenericValue()}}}
+		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, n).GetGenericValue()}}}
 	}
 	and := func(left, right *planpb.Expr) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: left, Right: right}}}

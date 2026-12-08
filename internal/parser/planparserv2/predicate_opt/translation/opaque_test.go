@@ -25,9 +25,9 @@ import (
 func TestOpaqueFallback(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64, Nullable: true})
 	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}
-	value := semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue()
+	value := semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue()
 	for _, source := range []*planpb.Expr{
-		{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{ColumnInfo: column, LowerValue: value, UpperValue: semantics.NewInteger(semantics.Int64Type, 21).ToGenericValue(), LowerInclusive: true}}},
+		{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{ColumnInfo: column, LowerValue: value, UpperValue: semantics.NewInteger(semantics.Int64Type, 21).GetGenericValue(), LowerInclusive: true}}},
 		{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_GreaterThan, Value: value}}},
 		{Expr: &planpb.Expr_CompareExpr{CompareExpr: &planpb.CompareExpr{LeftColumnInfo: column, RightColumnInfo: column, Op: planpb.OpType_Equal}}},
 	} {
@@ -61,7 +61,7 @@ func TestOpaqueFallback(t *testing.T) {
 // A supplied Type alone cannot admit deferred sampling, scoped references or unknown typing metadata.
 func TestOpaqueFallbackRefusals(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
-	rangeExpr := &planpb.BinaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, NestedPath: []string{"x"}}, LowerValue: semantics.NewInteger(semantics.Int64Type, 1).ToGenericValue(), UpperValue: semantics.NewInteger(semantics.Int64Type, 2).ToGenericValue()}
+	rangeExpr := &planpb.BinaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, NestedPath: []string{"x"}}, LowerValue: semantics.NewInteger(semantics.Int64Type, 1).GetGenericValue(), UpperValue: semantics.NewInteger(semantics.Int64Type, 2).GetGenericValue()}
 	for _, source := range []*planpb.Expr{
 		{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}},
 		{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: rangeExpr}},
@@ -86,7 +86,7 @@ func TestOpaqueFallbackPreservesCatalogFailure(t *testing.T) {
 	})
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
 	translator.functions = functioncontext.NewFunctionContext(catalog, nil)
-	source := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, Op: planpb.OpType_Equal, Value: semantics.NewInteger(semantics.Int64Type, 18).ToGenericValue()}}}
+	source := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, Op: planpb.OpType_Equal, Value: semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue()}}}
 	result, err := translator.FromExpr(source, nil)
 	require.Nil(t, result)
 	var lookup *functioncontext.CatalogError
@@ -99,7 +99,7 @@ func TestOpaqueFallbackPreservesCatalogFailure(t *testing.T) {
 func TestOpaqueJSONPredicates(t *testing.T) {
 	translator := referenceTranslator(t)
 	path := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_JSON, NestedPath: []string{"a"}}
-	integer := semantics.NewInteger(semantics.Int64Type, 1).ToGenericValue()
+	integer := semantics.NewInteger(semantics.Int64Type, 1).GetGenericValue()
 	text := &planpb.GenericValue{Val: &planpb.GenericValue_StringVal{StringVal: "x"}}
 	for _, test := range []struct {
 		name   string
@@ -285,7 +285,7 @@ func TestOpaqueMatchPredicate(t *testing.T) {
 				StructName: "items", MatchType: mode, Count: count,
 				Predicate: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
 					ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true},
-					Op:         planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 10).ToGenericValue(),
+					Op:         planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 10).GetGenericValue(),
 				}}},
 			}}}
 			original := proto.Clone(source)
