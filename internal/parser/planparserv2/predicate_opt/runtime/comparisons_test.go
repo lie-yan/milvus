@@ -34,8 +34,8 @@ func TestScalarComparisonContracts(t *testing.T) {
 		{semantics.Int64Type, true},
 		{semantics.Float32Type, true},
 		{semantics.Float64Type, true},
-		{semantics.NewVarCharType(&bound, false), false},
-		{semantics.NewVarCharType(nil, false), false},
+		{semantics.NewVarCharType(&bound, false), true},
+		{semantics.NewVarCharType(nil, false), true},
 	}
 	operators := []fu.OperatorType{fu.Equal, fu.NotEqual, fu.LessThan, fu.LessThanOrEqual, fu.GreaterThan, fu.GreaterThanOrEqual}
 	for _, domain := range domains {
@@ -146,7 +146,7 @@ func TestScalarComparisonNativeRoundTrip(t *testing.T) {
 		{&schemapb.FieldSchema{FieldID: 100, Name: "i64", DataType: schemapb.DataType_Int64, Nullable: true}, semantics.NewInteger(semantics.Int64Type, 1), true},
 		{&schemapb.FieldSchema{FieldID: 100, Name: "f32", DataType: schemapb.DataType_Float, Nullable: true}, semantics.NewFloat(semantics.Float32Type, 1.5), true},
 		{&schemapb.FieldSchema{FieldID: 100, Name: "f64", DataType: schemapb.DataType_Double, Nullable: true}, semantics.NewFloat(semantics.Float64Type, 1.5), true},
-		{&schemapb.FieldSchema{FieldID: 100, Name: "text", DataType: schemapb.DataType_VarChar, Nullable: true, TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "16"}}}, semantics.NewVarChar(semantics.NewVarCharType(&bound, false), "text"), false},
+		{&schemapb.FieldSchema{FieldID: 100, Name: "text", DataType: schemapb.DataType_VarChar, Nullable: true, TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "16"}}}, semantics.NewVarChar(semantics.NewVarCharType(&bound, false), "text"), true},
 	} {
 		t.Run(test.field.Name, func(t *testing.T) {
 			helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{test.field}})
