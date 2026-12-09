@@ -1456,8 +1456,12 @@ func TestExplainPlan_TextNodeDetails(t *testing.T) {
 		assert.Contains(t, b.Text(), `  term VarCharField ["a", "b c"]`+"\n")
 		assert.NotEqual(t, a.Text(), b.Text())
 
+		// The predicate optimizer expands a VARCHAR range into two comparisons,
+		// quoting both bounds so element boundaries survive.
 		got := explainRetrieve(t, helper, `"a" < VarCharField <= "b c"`)
-		assert.Contains(t, got.Text(), `  binary_range VarCharField lower="a" inclusive=false upper="b c" inclusive=true`+"\n")
+		assert.Contains(t, got.Text(), "  binary LogicalAnd\n")
+		assert.Contains(t, got.Text(), `    unary_range GreaterThan VarCharField "a"`+"\n")
+		assert.Contains(t, got.Text(), `    unary_range LessEqual VarCharField "b c"`+"\n")
 	})
 
 	t.Run("dwithin distance", func(t *testing.T) {

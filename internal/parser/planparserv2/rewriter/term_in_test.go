@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -707,14 +708,52 @@ func TestRewrite_Or_EqualsMergeToInThenDropRedundantIn(t *testing.T) {
 	require.Equal(t, int64(3), notEqual.GetValue().GetInt64Val())
 }
 
-func TestRewrite_And_Equal_String_Contradiction_CurrentLimitation(t *testing.T) {
+func TestRewrite_And_Equal_And_Equal_Contradiction(t *testing.T) {
+	helper := buildSchemaHelperForRewriteT(t)
+	expr, err := parser.ParseExpr(helper, `Int64Field == 1 and Int64Field == 2`, nil)
+	require.NoError(t, err)
+	require.NotNil(t, expr)
+	require.True(t, rewriter.IsAlwaysFalseExpr(expr), "contradictory equalities must fold to false")
+}
+
+func TestRewrite_And_Equal_ThreeWay_Contradiction(t *testing.T) {
+	helper := buildSchemaHelperForRewriteT(t)
+	expr, err := parser.ParseExpr(helper, `Int64Field == 1 and Int64Field == 2 and Int64Field == 3`, nil)
+	require.NoError(t, err)
+	require.NotNil(t, expr)
+	require.True(t, rewriter.IsAlwaysFalseExpr(expr), "contradictory equalities must fold to false")
+}
+
+func TestRewrite_And_Range_And_Equal_Contradiction(t *testing.T) {
+	helper := buildSchemaHelperForRewriteT(t)
+	expr, err := parser.ParseExpr(helper, `Int64Field > 10 and Int64Field == 5`, nil)
+	require.NoError(t, err)
+	require.NotNil(t, expr)
+	require.True(t, rewriter.IsAlwaysFalseExpr(expr), "equality outside the range must fold to false")
+}
+
+func TestRewrite_And_Range_And_Equal_NonContradiction(t *testing.T) {
+	helper := buildSchemaHelperForRewriteT(t)
+	expr, err := parser.ParseExpr(helper, `Int64Field > 10 and Int64Field == 15`, nil)
+	require.NoError(t, err)
+	require.NotNil(t, expr)
+	ue := expr.GetUnaryRangeExpr()
+	require.NotNil(t, ue, "equality inside the range must narrow to x == 15")
+	require.Equal(t, planpb.OpType_Equal, ue.GetOp())
+	require.Equal(t, int64(15), ue.GetValue().GetInt64Val())
+}
+
+// Contradictory equalities on the same VARCHAR column fold to false once the
+// column is typed as genuinely unbounded (absent max_length), matching the
+// integer behavior.
+func TestRewrite_And_Equal_String_Contradiction(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `VarCharField == "apple" and VarCharField == "banana"`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	be := expr.GetBinaryExpr()
-	require.NotNil(t, be, "should remain as AND (not optimized)")
-	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
+	want, err := parser.ParseExpr(helper, "false", nil)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(want, expr), "contradictory equalities must fold to false")
 }
 
 func buildSchemaWithTimestamptz(t *testing.T) *typeutil.SchemaHelper {
