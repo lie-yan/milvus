@@ -69,9 +69,9 @@ func (t *Translator) bindComparisonCall(operator functionutils.OperatorType, lef
 	if !left.Type().EqualIgnoringOuterNullability(right.Type()) {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: comparison requires matching operand domains")
 	}
-	if (left.Type().Kind() == schemapb.DataType_Bool || left.Type().Kind() == schemapb.DataType_VarChar) &&
+	if left.Type().Kind() == schemapb.DataType_Bool &&
 		operator != functionutils.Equal && operator != functionutils.NotEqual {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: ordered Bool/VarChar comparison is unsupported")
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: ordered Bool comparison is unsupported")
 	}
 	if assertions.Enabled {
 		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected comparison result Type consistent with operands")

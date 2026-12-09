@@ -268,12 +268,9 @@ func TestRewriteOrRangeUnionLargeParserChain(t *testing.T) {
 	}
 	expr, err := parser.ParseExpr(buildSchemaHelperForRewriteT(t), strings.Join(parts, " OR "), nil)
 	require.NoError(t, err)
-	merged := expr.GetBinaryRangeExpr()
-	require.NotNil(t, merged)
-	require.Equal(t, int64(0), merged.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(2*count-1), merged.GetUpperValue().GetInt64Val())
-	require.True(t, merged.GetLowerInclusive())
-	require.True(t, merged.GetUpperInclusive())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 0},
+		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: 2*count - 1})
 }
 
 // Integer domains have no values between v and v+1, so [a,v] and [v+1,b]
@@ -409,16 +406,22 @@ func TestRewriteOrRangeUnionSplitUnitRanges(t *testing.T) {
 	}
 	expr, err := parser.ParseExpr(buildSchemaHelperForRewriteT(t), strings.Join(parts, " or "), nil)
 	require.NoError(t, err)
-	merged := expr.GetBinaryRangeExpr()
-	require.NotNil(t, merged, "got %d leaves", len(orUnionLeaves(expr)))
-	require.Equal(t, int64(1), merged.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(count), merged.GetUpperValue().GetInt64Val())
-	require.True(t, merged.GetLowerInclusive())
-	require.True(t, merged.GetUpperInclusive())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 1},
+		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: count})
 
-	// Removing one subrange leaves a gap, so two ranges remain.
+	// Removing one subrange leaves a gap, so the union stays split into two
+	// disconnected intervals.
 	gapped := append(append([]string{}, parts[:499]...), parts[500:]...)
 	expr, err = parser.ParseExpr(buildSchemaHelperForRewriteT(t), strings.Join(gapped, " or "), nil)
 	require.NoError(t, err)
-	require.Len(t, orUnionLeaves(expr), 2)
+	be := expr.GetBinaryExpr()
+	require.NotNil(t, be, "gapped unit ranges must not merge into one interval")
+	require.Equal(t, planpb.BinaryExpr_LogicalOr, be.GetOp())
+	assertAndUnaryRange(t, be.GetLeft(),
+		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 1},
+		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: 499})
+	assertAndUnaryRange(t, be.GetRight(),
+		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 501},
+		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: 1000})
 }

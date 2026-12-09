@@ -1170,24 +1170,6 @@ func TestDeleteRunner_Run(t *testing.T) {
 	})
 }
 
-func namespaceEnabledSchema(fields ...*schemapb.FieldSchema) *schemapb.CollectionSchema {
-	return &schemapb.CollectionSchema{
-		Name: "test_collection",
-		Fields: append(fields, &schemapb.FieldSchema{
-			FieldID:        999,
-			Name:           common.NamespaceFieldName,
-			IsPartitionKey: true,
-			DataType:       schemapb.DataType_VarChar,
-		}),
-		EnableNamespace: true,
-	}
-}
-
-func expectedNamespacePartitionID(namespace string, partitionNames []string, partitionIDs map[string]int64) int64 {
-	idx := typeutil.HashString2Uint32(namespace) % uint32(len(partitionNames))
-	return partitionIDs[partitionNames[idx]]
-}
-
 func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 	params := paramtable.Get()
 	item := &params.ProxyCfg.EnablePredicateOptimization

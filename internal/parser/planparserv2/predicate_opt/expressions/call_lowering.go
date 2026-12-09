@@ -22,10 +22,11 @@ func (e *CallExpression) exportComparison(operator functionutils.OperatorType) (
 	}
 	switch typ.Kind() {
 	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double:
-	case schemapb.DataType_Bool, schemapb.DataType_VarChar:
+	case schemapb.DataType_Bool:
 		if operator != functionutils.Equal && operator != functionutils.NotEqual {
-			return nil, unsupportedCall("ordered Bool/VarChar comparison is unsupported")
+			return nil, unsupportedCall("ordered Bool comparison is unsupported")
 		}
+	case schemapb.DataType_VarChar:
 	default:
 		return nil, unsupportedCall("comparison domain has no native mapping")
 	}

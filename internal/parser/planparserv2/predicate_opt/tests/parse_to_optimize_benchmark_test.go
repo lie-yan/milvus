@@ -10,6 +10,7 @@ import (
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2"
 	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
+	merge "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/domain_merge_rewriter"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/scoped_contextual_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
@@ -29,7 +30,7 @@ var (
 )
 
 // Measures the served parse-to-optimized-result path end to end, then breaks the
-// optimizer phase into translation, the five rewrite passes and validated export.
+// optimizer phase into translation, the seven rewrite passes and validated export.
 func BenchmarkPredicateParseToOptimize(b *testing.B) {
 	paramtable.Init()
 	params := paramtable.Get()
@@ -68,6 +69,8 @@ func BenchmarkPredicateParseToOptimize(b *testing.B) {
 				{"Contextual", rewriter.NewExpressionTreeRewriter[struct{}](scoped.NewScopedContextualRewriter(context))},
 				{"Cleanup", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewBooleanCleanupRewriter(context))},
 				{"Flattening", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewLogicalFlatteningRewriter())},
+				{"DomainMerge", rewriter.NewExpressionTreeRewriter[struct{}](merge.NewDomainMergeRewriter(context))},
+				{"Cleanup2", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewBooleanCleanupRewriter(context))},
 				{"Normalization", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewArrayMembershipNormalizationRewriter())},
 				{"Grouping", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewArrayExclusionGroupingRewriter())},
 			}

@@ -3,6 +3,7 @@ package translation
 import (
 	"math"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -25,8 +26,9 @@ func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *sem
 	}
 	_, integer := reference.Type().IntegerWidth()
 	_, floating := reference.Type().FloatWidth()
-	if !integer && !floating {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: range requires a known numeric domain")
+	textual := reference.Type().Kind() == schemapb.DataType_VarChar
+	if !integer && !floating && !textual {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: range requires a known numeric or VARCHAR domain")
 	}
 	typ := semantics.BoolType.WithNullability(reference.Type().Nullable())
 	if assertions.Enabled {
@@ -40,10 +42,13 @@ func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *sem
 	}
 	if assertions.Enabled {
 		var ordered, equal bool
-		if integer {
+		switch {
+		case integer:
 			ordered, equal = node.LowerValue.GetInt64Val() <= node.UpperValue.GetInt64Val(), node.LowerValue.GetInt64Val() == node.UpperValue.GetInt64Val()
-		} else {
+		case floating:
 			ordered, equal = node.LowerValue.GetFloatVal() <= node.UpperValue.GetFloatVal(), node.LowerValue.GetFloatVal() == node.UpperValue.GetFloatVal()
+		default:
+			ordered, equal = node.LowerValue.GetStringVal() <= node.UpperValue.GetStringVal(), node.LowerValue.GetStringVal() == node.UpperValue.GetStringVal()
 		}
 		assertions.True(ordered && (!equal || (node.LowerInclusive && node.UpperInclusive)), "expected ordered range endpoints")
 	}
@@ -85,6 +90,11 @@ func rangeBoundRepresentable(value *planpb.GenericValue, typ *semantics.Type) bo
 		}
 		limit := int64(1) << (width - 1)
 		return payload.Int64Val >= -limit && payload.Int64Val < limit
+	}
+	if typ.Kind() == schemapb.DataType_VarChar {
+		_, ok := value.Val.(*planpb.GenericValue_StringVal)
+		assertions.True(ok, "expected a VARCHAR range bound")
+		return true
 	}
 	if _, integer := value.Val.(*planpb.GenericValue_Int64Val); integer {
 		return false

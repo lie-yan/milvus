@@ -129,12 +129,9 @@ func TestRewrite_Range_AND_ToBinaryRange(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field > 10 and Int64Field < 50`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, false, bre.GetLowerInclusive())
-	require.Equal(t, false, bre.GetUpperInclusive())
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(50), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 10},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 50})
 }
 
 func TestRewrite_Range_AND_ToBinaryRange_Inclusive(t *testing.T) {
@@ -142,12 +139,9 @@ func TestRewrite_Range_AND_ToBinaryRange_Inclusive(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field >= 10 and Int64Field <= 50`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, true, bre.GetLowerInclusive())
-	require.Equal(t, true, bre.GetUpperInclusive())
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(50), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 10},
+		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: 50})
 }
 
 func TestRewrite_Range_OR_MixedDirection_NoMerge(t *testing.T) {
@@ -179,22 +173,9 @@ func TestRewrite_Range_AND_ToBinaryRange_Float_Mixed(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `FloatField > 10 and FloatField < 20.5`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.False(t, bre.GetLowerInclusive())
-	require.False(t, bre.GetUpperInclusive())
-	// lower may be encoded as int or float; assert either encoding equals 10
-	lv := bre.GetLowerValue()
-	switch lv.GetVal().(type) {
-	case *planpb.GenericValue_Int64Val:
-		require.Equal(t, int64(10), lv.GetInt64Val())
-	case *planpb.GenericValue_FloatVal:
-		require.InDelta(t, 10.0, lv.GetFloatVal(), 1e-9)
-	default:
-		t.Fatalf("unexpected lower value type")
-	}
-	// upper is float literal 20.5
-	require.InDelta(t, 20.5, bre.GetUpperValue().GetFloatVal(), 1e-9)
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundFloat, fV: 10.0},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundFloat, fV: 20.5})
 }
 
 func TestRewrite_Range_OR_Weaken_Float_Mixed(t *testing.T) {
@@ -485,16 +466,11 @@ func TestRewrite_Range_AND_InvalidRange_EqualBoundsOneExclusive(t *testing.T) {
 // Test valid BinaryRangeExpr: lower == upper with both inclusive → valid
 func TestRewrite_Range_AND_ValidRange_EqualBoundsBothInclusive(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// Int64Field >= 50 AND Int64Field <= 50 → (50 <= x <= 50), which is valid (x == 50)
+	// Int64Field >= 50 AND Int64Field <= 50 → x == 50
 	expr, err := parser.ParseExpr(helper, `Int64Field >= 50 and Int64Field <= 50`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre, "should create valid binary range for x == 50")
-	require.Equal(t, true, bre.GetLowerInclusive())
-	require.Equal(t, true, bre.GetUpperInclusive())
-	require.Equal(t, int64(50), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(50), bre.GetUpperValue().GetInt64Val())
+	assertUnaryBound(t, expr, &unaryBound{op: planpb.OpType_Equal, kind: boundInt, intV: 50})
 }
 
 // Test invalid BinaryRangeExpr with float: lower > upper → false

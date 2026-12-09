@@ -2228,7 +2228,11 @@ func TestPredicateOptimizationRetrieveCallers(t *testing.T) {
 							}
 							task := &QueryTask{schema: schema, RetrieveRequest: &internalpb.RetrieveRequest{}, queryParams: &queryParams{}, internalTask: caller == "internal", request: &milvuspb.QueryRequest{Expr: input, ExprTemplateValues: values, OutputFields: outputs}}
 							if caller == "prebuilt" {
-								task.plan = &planpb.PlanNode{Node: &planpb.PlanNode_Query{Query: &planpb.QueryPlanNode{Predicates: nonPartitionKeyPredicate(100, schemapb.DataType_Int64)}}}
+								task.plan = &planpb.PlanNode{Node: &planpb.PlanNode_Query{Query: &planpb.QueryPlanNode{Predicates: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
+									ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64},
+									Op:         planpb.OpType_GreaterThan,
+									Value:      &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 0}},
+								}}}}}}
 								task.request.Expr = "invalid syntax ("
 							}
 							err = task.createPlan(context.Background())

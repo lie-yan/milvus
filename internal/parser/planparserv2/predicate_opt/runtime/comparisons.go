@@ -37,7 +37,7 @@ func ScalarComparisonDeclarations() []declarations.FunctionDeclaration {
 		{"i64", declarations.NewConcreteTypeSignature(semantics.Int64Type), true},
 		{"f32", declarations.NewConcreteTypeSignature(semantics.Float32Type), true},
 		{"f64", declarations.NewConcreteTypeSignature(semantics.Float64Type), true},
-		{"varchar", text, false},
+		{"varchar", text, true},
 	}
 	result := make([]declarations.FunctionDeclaration, 0, 40)
 	for _, domain := range domains {

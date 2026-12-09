@@ -62,11 +62,16 @@ func referenceType(field *schemapb.FieldSchema, expectedType *semantics.Type) (*
 		// Preserve parameter precedence without appending into borrowed schema storage.
 		params := typeutil.NewKvPairs(slices.Concat(field.IndexParams, field.TypeParams))
 		bound, err := params.Get("max_length")
-		assertions.True(err == nil, "expected a varchar schema bound")
-		maxLength, err := strconv.ParseInt(bound, 10, 64)
-		assertions.True(err == nil && maxLength > 0, "expected a positive varchar schema bound")
-		maxBytes := uint64(maxLength)
-		typ = semantics.NewVarCharType(&maxBytes, field.Nullable)
+		if err != nil {
+			// An absent max_length describes a genuinely unbounded VARCHAR;
+			// do not collapse it to a zero-byte bound.
+			typ = semantics.NewVarCharType(nil, field.Nullable)
+		} else {
+			maxLength, err := strconv.ParseInt(bound, 10, 64)
+			assertions.True(err == nil && maxLength > 0, "expected a positive varchar schema bound")
+			maxBytes := uint64(maxLength)
+			typ = semantics.NewVarCharType(&maxBytes, field.Nullable)
+		}
 	default:
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported reference domain %s", field.DataType)
 	}

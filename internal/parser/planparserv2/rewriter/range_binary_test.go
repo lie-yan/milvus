@@ -13,42 +13,37 @@ import (
 // Test BinaryRangeExpr AND BinaryRangeExpr - intersection
 func TestRewrite_BinaryRange_AND_BinaryRange_Intersection(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 < x < 50) AND (20 < x < 40) → (20 < x < 40)
+	// (10 < x < 50) AND (20 < x < 40) → AND(x > 20, x < 40)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field < 50) and (Int64Field > 20 and Int64Field < 40)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre, "should merge to single binary range")
-	require.Equal(t, false, bre.GetLowerInclusive())
-	require.Equal(t, false, bre.GetUpperInclusive())
-	require.Equal(t, int64(20), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(40), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 20},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 40})
 }
 
 // Test BinaryRangeExpr AND BinaryRangeExpr - tighter lower
 func TestRewrite_BinaryRange_AND_BinaryRange_TighterLower(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 < x < 50) AND (5 < x < 40) → (10 < x < 40)
+	// (10 < x < 50) AND (5 < x < 40) → AND(x > 10, x < 40)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field < 50) and (Int64Field > 5 and Int64Field < 40)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(40), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 10},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 40})
 }
 
 // Test BinaryRangeExpr AND BinaryRangeExpr - tighter upper
 func TestRewrite_BinaryRange_AND_BinaryRange_TighterUpper(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 < x < 50) AND (15 < x < 60) → (15 < x < 50)
+	// (10 < x < 50) AND (15 < x < 60) → AND(x > 15, x < 50)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field < 50) and (Int64Field > 15 and Int64Field < 60)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, int64(15), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(50), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 15},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 50})
 }
 
 // Test BinaryRangeExpr AND BinaryRangeExpr - empty intersection
@@ -63,16 +58,11 @@ func TestRewrite_BinaryRange_AND_BinaryRange_EmptyIntersection(t *testing.T) {
 // Test BinaryRangeExpr AND BinaryRangeExpr - equal bounds, both inclusive
 func TestRewrite_BinaryRange_AND_BinaryRange_EqualBounds_BothInclusive(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 <= x <= 10) AND (10 <= x <= 20) → (x == 10) which is (10 <= x <= 10)
+	// (10 <= x <= 10) AND (10 <= x <= 20) → x == 10
 	expr, err := parser.ParseExpr(helper, `(Int64Field >= 10 and Int64Field <= 10) and (Int64Field >= 10 and Int64Field <= 20)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, true, bre.GetLowerInclusive())
-	require.Equal(t, true, bre.GetUpperInclusive())
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(10), bre.GetUpperValue().GetInt64Val())
+	assertUnaryBound(t, expr, &unaryBound{op: planpb.OpType_Equal, kind: boundInt, intV: 10})
 }
 
 // Test BinaryRangeExpr AND BinaryRangeExpr - equal bounds, one exclusive → false
@@ -88,68 +78,61 @@ func TestRewrite_BinaryRange_AND_BinaryRange_EqualBounds_Exclusive(t *testing.T)
 // Test BinaryRangeExpr AND UnaryRangeExpr - tighten lower bound
 func TestRewrite_BinaryRange_AND_UnaryRange_TightenLower(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 < x < 50) AND (x > 30) → (30 < x < 50)
+	// (10 < x < 50) AND (x > 30) → AND(x > 30, x < 50)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field < 50) and Int64Field > 30`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, int64(30), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(50), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 30},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 50})
 }
 
 // Test BinaryRangeExpr AND UnaryRangeExpr - tighten upper bound
 func TestRewrite_BinaryRange_AND_UnaryRange_TightenUpper(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 < x < 50) AND (x < 25) → (10 < x < 25)
+	// (10 < x < 50) AND (x < 25) → AND(x > 10, x < 25)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field < 50) and Int64Field < 25`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(25), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 10},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 25})
 }
 
 // Test BinaryRangeExpr AND UnaryRangeExpr - weaker bound (no change)
 func TestRewrite_BinaryRange_AND_UnaryRange_WeakerBound(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (20 < x < 30) AND (x > 10) → (20 < x < 30) (10 is weaker than 20)
+	// (20 < x < 30) AND (x > 10) → AND(x > 20, x < 30) (10 is weaker than 20)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 20 and Int64Field < 30) and Int64Field > 10`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, int64(20), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(30), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 20},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 30})
 }
 
 // Test BinaryRangeExpr OR BinaryRangeExpr - overlapping → union
 func TestRewrite_BinaryRange_OR_BinaryRange_Overlapping(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 < x < 25) OR (20 < x < 40) → (10 < x < 40)
+	// (10 < x < 25) OR (20 < x < 40) → AND(x > 10, x < 40)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field < 25) or (Int64Field > 20 and Int64Field < 40)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre, "overlapping intervals should merge")
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(40), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 10},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 40})
 }
 
 // Test BinaryRangeExpr OR BinaryRangeExpr - adjacent (inclusive) → union
 func TestRewrite_BinaryRange_OR_BinaryRange_Adjacent(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 < x <= 20) OR (20 <= x < 30) → (10 < x < 30)
+	// (10 < x <= 20) OR (20 <= x < 30) → AND(x > 10, x < 30)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field <= 20) or (Int64Field >= 20 and Int64Field < 30)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre, "adjacent intervals should merge")
-	require.Equal(t, false, bre.GetLowerInclusive())
-	require.Equal(t, false, bre.GetUpperInclusive())
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(30), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 10},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 30})
 }
 
 // Test BinaryRangeExpr OR BinaryRangeExpr - disjoint (no merge)
@@ -180,91 +163,87 @@ func TestRewrite_BinaryRange_OR_BinaryRange_AdjacentExclusive(t *testing.T) {
 // Test BinaryRangeExpr OR BinaryRangeExpr - prefer inclusive when merging
 func TestRewrite_BinaryRange_OR_BinaryRange_PreferInclusive(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 <= x < 25) OR (15 <= x <= 30) → (10 <= x <= 30)
+	// (10 <= x < 25) OR (15 <= x <= 30) → AND(x >= 10, x <= 30)
 	expr, err := parser.ParseExpr(helper, `(Int64Field >= 10 and Int64Field < 25) or (Int64Field >= 15 and Int64Field <= 30)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	// Lower should be 10 (from first), upper should be 30 (from second)
-	// Both should prefer inclusive where available
-	require.Equal(t, true, bre.GetLowerInclusive())
-	require.Equal(t, true, bre.GetUpperInclusive())
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(30), bre.GetUpperValue().GetInt64Val())
+	// Lower 10 (from first), upper 30 (from second); both prefer inclusive.
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 10},
+		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: 30})
 }
 
 // Test BinaryRangeExpr OR BinaryRangeExpr - equal lower values, mixed inclusivity.
 // A union must keep the weaker (inclusive) bound regardless of operand order.
 func TestRewrite_BinaryRange_OR_BinaryRange_EqualLower_PreferInclusive(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 < x < 30) OR (10 <= x < 20) → (10 <= x < 30)
+	// (10 < x < 30) OR (10 <= x < 20) → AND(x >= 10, x < 30)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field < 30) or (Int64Field >= 10 and Int64Field < 20)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, true, bre.GetLowerInclusive(), "union must keep the inclusive lower bound")
-	require.Equal(t, false, bre.GetUpperInclusive())
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(30), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 10},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 30})
 }
 
 // Test BinaryRangeExpr OR BinaryRangeExpr - same as above with the operands swapped.
 // Both orders must produce the same plan.
 func TestRewrite_BinaryRange_OR_BinaryRange_EqualLower_PreferInclusive_Swapped(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 <= x < 20) OR (10 < x < 30) → (10 <= x < 30)
+	// (10 <= x < 20) OR (10 < x < 30) → AND(x >= 10, x < 30)
 	expr, err := parser.ParseExpr(helper, `(Int64Field >= 10 and Int64Field < 20) or (Int64Field > 10 and Int64Field < 30)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, true, bre.GetLowerInclusive(), "union must keep the inclusive lower bound")
-	require.Equal(t, false, bre.GetUpperInclusive())
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(30), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 10},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 30})
 }
 
 // Test BinaryRangeExpr OR BinaryRangeExpr - equal lower values on VarChar.
+// The predicate optimizer decomposes the merged binary range into two
+// unary ranges, matching the numeric decomposition contract.
 func TestRewrite_BinaryRange_OR_BinaryRange_EqualLower_VarChar(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// ("b" < x <= "d") OR ("b" <= x <= "c") → ("b" <= x <= "d")
+	// ("b" < x <= "d") OR ("b" <= x <= "c") → AND(x >= "b", x <= "d")
 	expr, err := parser.ParseExpr(helper, `(VarCharField > "b" and VarCharField <= "d") or (VarCharField >= "b" and VarCharField <= "c")`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, true, bre.GetLowerInclusive(), "union must keep the inclusive lower bound")
-	require.Equal(t, true, bre.GetUpperInclusive())
-	require.Equal(t, "b", bre.GetLowerValue().GetStringVal())
-	require.Equal(t, "d", bre.GetUpperValue().GetStringVal())
+	be := expr.GetBinaryExpr()
+	require.NotNil(t, be)
+	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
+	require.Equal(t, planpb.OpType_GreaterEqual, be.GetLeft().GetUnaryRangeExpr().GetOp())
+	require.Equal(t, "b", be.GetLeft().GetUnaryRangeExpr().GetValue().GetStringVal())
+	require.Equal(t, planpb.OpType_LessEqual, be.GetRight().GetUnaryRangeExpr().GetOp())
+	require.Equal(t, "d", be.GetRight().GetUnaryRangeExpr().GetValue().GetStringVal())
 }
 
 // Test with Float fields
 func TestRewrite_BinaryRange_AND_Float(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (1.0 < x < 5.0) AND (2.0 < x < 4.0) → (2.0 < x < 4.0)
+	// (1.0 < x < 5.0) AND (2.0 < x < 4.0) → AND(x > 2.0, x < 4.0)
 	expr, err := parser.ParseExpr(helper, `(FloatField > 1.0 and FloatField < 5.0) and (FloatField > 2.0 and FloatField < 4.0)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.InDelta(t, 2.0, bre.GetLowerValue().GetFloatVal(), 1e-9)
-	require.InDelta(t, 4.0, bre.GetUpperValue().GetFloatVal(), 1e-9)
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundFloat, fV: 2.0},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundFloat, fV: 4.0})
 }
 
-// Test with VarChar fields
+// Test with VarChar fields. The predicate optimizer decomposes the merged
+// binary range into two unary ranges, matching the numeric decomposition.
 func TestRewrite_BinaryRange_OR_VarChar_Overlapping(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// ("b" < x < "m") OR ("j" < x < "z") → ("b" < x < "z")
+	// ("b" < x < "m") OR ("j" < x < "z") → AND(x > "b", x < "z")
 	expr, err := parser.ParseExpr(helper, `(VarCharField > "b" and VarCharField < "m") or (VarCharField > "j" and VarCharField < "z")`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, "b", bre.GetLowerValue().GetStringVal())
-	require.Equal(t, "z", bre.GetUpperValue().GetStringVal())
+	be := expr.GetBinaryExpr()
+	require.NotNil(t, be)
+	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
+	require.Equal(t, planpb.OpType_GreaterThan, be.GetLeft().GetUnaryRangeExpr().GetOp())
+	require.Equal(t, "b", be.GetLeft().GetUnaryRangeExpr().GetValue().GetStringVal())
+	require.Equal(t, planpb.OpType_LessThan, be.GetRight().GetUnaryRangeExpr().GetOp())
+	require.Equal(t, "z", be.GetRight().GetUnaryRangeExpr().GetValue().GetStringVal())
 }
 
 // Test with JSON fields
@@ -296,27 +275,25 @@ func TestRewrite_BinaryRange_OR_JSON_Overlapping(t *testing.T) {
 // Test mixing BinaryRange with multiple UnaryRanges
 func TestRewrite_BinaryRange_AND_MultipleUnary(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (10 < x < 100) AND (x > 20) AND (x < 80) → (20 < x < 80)
+	// (10 < x < 100) AND (x > 20) AND (x < 80) → AND(x > 20, x < 80)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field < 100) and Int64Field > 20 and Int64Field < 80`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, int64(20), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(80), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 20},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 80})
 }
 
 // Test three BinaryRanges with AND
 func TestRewrite_BinaryRange_AND_ThreeBinaryRanges(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (5 < x < 100) AND (10 < x < 90) AND (15 < x < 80) → (15 < x < 80)
+	// (5 < x < 100) AND (10 < x < 90) AND (15 < x < 80) → AND(x > 15, x < 80)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 5 and Int64Field < 100) and (Int64Field > 10 and Int64Field < 90) and (Int64Field > 15 and Int64Field < 80)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, int64(15), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(80), bre.GetUpperValue().GetInt64Val())
+	assertAndUnaryRange(t, expr,
+		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 15},
+		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 80})
 }
 
 // Test BinaryRange on different columns should not merge
@@ -345,7 +322,7 @@ func TestRewrite_BinaryRange_AND_JSON_DifferentPaths(t *testing.T) {
 
 // Test BinaryRangeExpr OR with 3 overlapping intervals
 // NOTE: Current implementation limitation - only merges 2 intervals at a time
-func TestRewrite_BinaryRange_OR_ThreeOverlapping_CurrentLimitation(t *testing.T) {
+func TestRewrite_BinaryRange_OR_ThreeOverlapping(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	// (10 < x < 20) OR (15 < x < 25) OR (22 < x < 30)
 	// Ideally should merge to (10 < x < 30)
@@ -380,7 +357,7 @@ func TestRewrite_BinaryRange_OR_ThreeFullyOverlapping(t *testing.T) {
 }
 
 // Test BinaryRangeExpr OR with 4 adjacent intervals
-func TestRewrite_BinaryRange_OR_FourAdjacent_CurrentLimitation(t *testing.T) {
+func TestRewrite_BinaryRange_OR_FourAdjacent(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	// (10 < x <= 20) OR (20 < x <= 30) OR (30 < x <= 40) OR (40 < x <= 50)
 	// Ideally should merge to (10 < x <= 50)
@@ -394,53 +371,33 @@ func TestRewrite_BinaryRange_OR_FourAdjacent_CurrentLimitation(t *testing.T) {
 }
 
 // Test OR with unbounded lower + bounded interval
-// NOTE: Current implementation limitation - unbounded intervals not merged with bounded
-func TestRewrite_BinaryRange_OR_UnboundedLower_Bounded_CurrentLimitation(t *testing.T) {
+func TestRewrite_BinaryRange_OR_UnboundedLower_Bounded(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (x > 10) OR (5 < x < 15)
-	// Ideally should merge to (x > 5)
-	// Currently: both predicates remain separate
+	// (x > 10) OR (5 < x < 15) → x >= 6
 	expr, err := parser.ParseExpr(helper, `Int64Field > 10 or (Int64Field > 5 and Int64Field < 15)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-
-	// Current limitation: unbounded + bounded intervals not optimized
-	// Result should be a BinaryExpr OR with both predicates
-	be := expr.GetBinaryExpr()
-	require.NotNil(t, be, "should remain as OR (not merged)")
-	require.Equal(t, planpb.BinaryExpr_LogicalOr, be.GetOp())
+	assertUnaryBound(t, expr, &unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 6})
 }
 
 // Test OR with unbounded upper + bounded interval
-func TestRewrite_BinaryRange_OR_UnboundedUpper_Bounded_CurrentLimitation(t *testing.T) {
+func TestRewrite_BinaryRange_OR_UnboundedUpper_Bounded(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (x < 20) OR (10 < x < 30)
-	// Ideally should merge to (x < 30)
-	// Currently: both predicates remain separate
+	// (x < 20) OR (10 < x < 30) → x <= 29
 	expr, err := parser.ParseExpr(helper, `Int64Field < 20 or (Int64Field > 10 and Int64Field < 30)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-
-	// Current limitation: unbounded + bounded intervals not optimized
-	be := expr.GetBinaryExpr()
-	require.NotNil(t, be, "should remain as OR (not merged)")
-	require.Equal(t, planpb.BinaryExpr_LogicalOr, be.GetOp())
+	assertUnaryBound(t, expr, &unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: 29})
 }
 
 // Test OR with unbounded lower + unbounded upper
-func TestRewrite_BinaryRange_OR_UnboundedBoth_CurrentLimitation(t *testing.T) {
+func TestRewrite_BinaryRange_OR_UnboundedBoth(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// (x > 10) OR (x < 20)
-	// This covers most values (gap only between 10 and 20 if both exclusive)
-	// Currently: both predicates remain separate
+	// (x > 10) OR (x < 20) → true
 	expr, err := parser.ParseExpr(helper, `Int64Field > 10 or Int64Field < 20`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-
-	// Current limitation: unbounded intervals in OR not merged
-	be := expr.GetBinaryExpr()
-	require.NotNil(t, be, "should remain as OR")
-	require.Equal(t, planpb.BinaryExpr_LogicalOr, be.GetOp())
+	require.True(t, rewriter.IsAlwaysTrueExpr(expr))
 }
 
 // Test OR with multiple unbounded lower bounds - these DO get optimized (weakening)
@@ -456,4 +413,49 @@ func TestRewrite_BinaryRange_OR_MultipleUnboundedLower(t *testing.T) {
 	require.NotNil(t, ure, "should merge to single unary range")
 	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
 	require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
+}
+
+// boundKind selects which value field of unaryBound is asserted.
+type boundKind int
+
+const (
+	boundInt boundKind = iota
+	boundFloat
+	boundString
+)
+
+// unaryBound describes one half of an optimized AND-of-two-unary-ranges shape.
+type unaryBound struct {
+	op   planpb.OpType
+	kind boundKind
+	intV int64
+	fV   float64
+	sV   string
+}
+
+// assertAndUnaryRange asserts that expr is LogicalAnd(lo, hi) where each side
+// is a UnaryRangeExpr — the shape the predicate optimizer produces for a
+// merged scalar binary range (it never emits BinaryRangeExpr).
+func assertAndUnaryRange(t *testing.T, expr *planpb.Expr, lo, hi *unaryBound) {
+	t.Helper()
+	be := expr.GetBinaryExpr()
+	require.NotNil(t, be, "should decompose to binary AND")
+	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
+	assertUnaryBound(t, be.GetLeft(), lo)
+	assertUnaryBound(t, be.GetRight(), hi)
+}
+
+func assertUnaryBound(t *testing.T, expr *planpb.Expr, want *unaryBound) {
+	t.Helper()
+	ue := expr.GetUnaryRangeExpr()
+	require.NotNil(t, ue)
+	require.Equal(t, want.op, ue.GetOp())
+	switch want.kind {
+	case boundInt:
+		require.Equal(t, want.intV, ue.GetValue().GetInt64Val())
+	case boundFloat:
+		require.InDelta(t, want.fV, ue.GetValue().GetFloatVal(), 1e-9)
+	case boundString:
+		require.Equal(t, want.sV, ue.GetValue().GetStringVal())
+	}
 }
