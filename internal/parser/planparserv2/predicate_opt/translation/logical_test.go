@@ -59,7 +59,6 @@ func TestLogicalFailures(t *testing.T) {
 	for _, source := range []*planpb.Expr{
 		{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_UnaryOp(99)}}},
 		{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_BinaryOp(99)}}},
-		{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}}}}},
 	} {
 		result, err := translator.FromExpr(source, nil)
 		require.Nil(t, result)
@@ -70,10 +69,7 @@ func TestLogicalFailures(t *testing.T) {
 	if assertions.Enabled {
 		require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
 	}
-	if assertions.Enabled {
-		source.GetUnaryExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
-		require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
-	}
+
 }
 
 // Boolean use contexts accept both nullabilities without changing a reference or logical result Type.

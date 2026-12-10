@@ -42,8 +42,8 @@ func TestTranslateTerm(t *testing.T) {
 	}
 }
 
-// Template-bound membership keeps the template name on its literals and re-exports it.
-func TestTranslateTermPreservesTemplateName(t *testing.T) {
+// Bound membership uses the typed path regardless of its template name.
+func TestTranslateBoundTemplateTerm(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
 	source := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
 		ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64},
@@ -55,14 +55,13 @@ func TestTranslateTermPreservesTemplateName(t *testing.T) {
 	}}}
 	result, err := translator.FromExpr(source, nil)
 	require.NoError(t, err)
-	membership := result.(*expressions.SpecialFormExpression)
-	for i := 1; i < membership.ChildCount(); i++ {
-		literal := membership.ChildAt(i).(*expressions.LiteralExpression)
-		require.Equal(t, "ids", literal.TemplateVariableName())
-	}
-	exported, err := membership.ToExpr()
+	require.IsType(t, &expressions.SpecialFormExpression{}, result)
+	require.Len(t, result.Children(), 3)
+	exported, err := result.ToExpr()
 	require.NoError(t, err)
-	require.Equal(t, "ids", exported.GetTermExpr().GetTemplateVariableName())
+	for i, value := range source.GetTermExpr().Values {
+		require.Equal(t, value.GetInt64Val(), exported.GetTermExpr().Values[i].GetInt64Val())
+	}
 	require.Len(t, exported.GetTermExpr().GetValues(), 2)
 }
 
@@ -109,7 +108,7 @@ func TestSpecialFormRefusals(t *testing.T) {
 		require.Nil(t, result)
 		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	}
-	if assertions.Enabled {
-		require.Panics(t, func() { _, _ = translator.translateTerm(&planpb.TermExpr{TemplateVariableName: "values"}, nil) })
-	}
+	result, err := translator.translateTerm(&planpb.TermExpr{TemplateVariableName: "values"}, nil)
+	require.Nil(t, result)
+	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 }

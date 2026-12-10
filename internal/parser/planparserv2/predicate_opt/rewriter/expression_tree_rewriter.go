@@ -126,6 +126,8 @@ func (t *ExpressionTreeRewriter[C]) dispatch(node expressions.Expression, contex
 		return t.rule.RewriteSpecialForm(n, context, t)
 	case *expressions.OpaqueExpression:
 		return t.rule.RewriteOpaque(n, context, t)
+	case *expressions.ElementFilterExpression:
+		return t.rule.RewriteElementFilter(n, context, t)
 	default:
 		assertions.True(false, "expected a package-owned expression variant")
 		return utils.Optional[expressions.Expression]{}, merr.WrapErrServiceInternalMsg("predicate rewrite: unknown expression variant")

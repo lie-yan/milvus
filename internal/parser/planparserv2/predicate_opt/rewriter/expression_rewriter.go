@@ -17,6 +17,7 @@ type ExpressionRewriter[C any] interface {
 	RewriteLogical(*expressions.LogicalExpression, C, *ExpressionTreeRewriter[C]) (utils.Optional[expressions.Expression], error)
 	RewriteSpecialForm(*expressions.SpecialFormExpression, C, *ExpressionTreeRewriter[C]) (utils.Optional[expressions.Expression], error)
 	RewriteOpaque(*expressions.OpaqueExpression, C, *ExpressionTreeRewriter[C]) (utils.Optional[expressions.Expression], error)
+	RewriteElementFilter(*expressions.ElementFilterExpression, C, *ExpressionTreeRewriter[C]) (utils.Optional[expressions.Expression], error)
 }
 
 // Supplies default callbacks through an optional general fallback; the zero value requests traversal.
@@ -67,6 +68,12 @@ func (r BaseExpressionRewriter[C]) RewriteSpecialForm(node *expressions.SpecialF
 
 // Delegates to the base's general fallback without traversing children.
 func (r BaseExpressionRewriter[C]) RewriteOpaque(node *expressions.OpaqueExpression, context C, tree *ExpressionTreeRewriter[C]) (utils.Optional[expressions.Expression], error) {
+	assertions.True(node != nil, "expected a constructed expression")
+	return r.RewriteExpression(node, context, tree)
+}
+
+// Delegates to the base's general fallback without traversing children.
+func (r BaseExpressionRewriter[C]) RewriteElementFilter(node *expressions.ElementFilterExpression, context C, tree *ExpressionTreeRewriter[C]) (utils.Optional[expressions.Expression], error) {
 	assertions.True(node != nil, "expected a constructed expression")
 	return r.RewriteExpression(node, context, tree)
 }

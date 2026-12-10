@@ -25,7 +25,7 @@ func (t *Translator) preserveArrayLengthComparison(source *planpb.Expr, expected
 	if err != nil {
 		return nil, err
 	}
-	if field.DataType != schemapb.DataType_Array || len(field.ProtoReflect().GetUnknown()) != 0 {
+	if field.DataType != schemapb.DataType_Array {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: array length fallback requires a plain array field")
 	}
 	assertions.True(node.Value != nil, "expected an array length comparison value")

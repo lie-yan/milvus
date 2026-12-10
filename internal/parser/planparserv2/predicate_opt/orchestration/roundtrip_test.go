@@ -91,22 +91,50 @@ func TestRoundTripFailureStages(t *testing.T) {
 	}
 
 	called := false
-	unsupported := &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}}
-	candidate, err := RoundTrip(unsupported, helper, func(*planpb.Expr) error { called = true; return nil })
-	require.Nil(t, candidate)
-	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-	require.ErrorContains(t, err, "import")
-	require.False(t, called)
-
 	literal := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
 	unexportable := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{literal, literal})
-	candidate, err = exportAndValidate(unexportable, func(*planpb.Expr) error { called = true; return nil })
+	candidate, err := exportAndValidate(unexportable, func(*planpb.Expr) error { called = true; return nil })
 	require.Nil(t, candidate)
 	var exportErr *expressions.ExpressionError
 	require.ErrorAs(t, err, &exportErr)
 	require.Equal(t, expressions.UnsupportedExpression, exportErr.Category())
 	require.ErrorContains(t, err, "export")
 	require.False(t, called)
+}
+
+// Random sampling round-trips as one opaque Boolean leaf: import succeeds and
+// export returns the retained subtree, so the candidate is the source node.
+func TestRoundTripRandomSample(t *testing.T) {
+	schema := &schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
+		{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64, Nullable: true},
+	}}
+	helper, err := typeutil.CreateSchemaHelper(schema)
+	require.NoError(t, err)
+	inner := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
+		ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true},
+		Op:         planpb.OpType_GreaterThan, Value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 3}},
+	}}}
+	for _, test := range []struct {
+		name   string
+		source *planpb.Expr
+	}{
+		{"bare", &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}}},
+		{"with predicate", &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.25, Predicate: inner}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := proto.Clone(test.source).(*planpb.Expr)
+			before := proto.Clone(source)
+			var validated *planpb.Expr
+			candidate, err := RoundTrip(source, helper, func(expr *planpb.Expr) error {
+				validated = expr
+				return nil
+			})
+			require.NoError(t, err)
+			require.True(t, proto.Equal(before, candidate))
+			require.Same(t, source, candidate)
+			require.Same(t, validated, candidate)
+		})
+	}
 }
 
 func TestExportSharesBorrowedLiteralOccurrences(t *testing.T) {

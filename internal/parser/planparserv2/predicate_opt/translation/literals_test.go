@@ -84,22 +84,20 @@ func TestTranslateLiteralRefusals(t *testing.T) {
 	}
 }
 
-// Do not discard template annotations or unknown metadata while materializing a literal.
+// Unknown fields do not prevent materializing the recognized literal value.
 func TestLiteralMetadata(t *testing.T) {
 	translator := referenceTranslator(t)
 	unknown := []byte{0xa0, 0x06, 0x01}
 	for _, edit := range []func(*planpb.Expr){
-		func(e *planpb.Expr) { e.IsTemplate = true },
 		func(e *planpb.Expr) { e.ProtoReflect().SetUnknown(unknown) },
-		func(e *planpb.Expr) { e.GetValueExpr().TemplateVariableName = "value" },
 		func(e *planpb.Expr) { e.GetValueExpr().ProtoReflect().SetUnknown(unknown) },
 		func(e *planpb.Expr) { e.GetValueExpr().Value.ProtoReflect().SetUnknown(unknown) },
 	} {
 		source := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}}}}
 		edit(source)
 		result, err := translator.FromExpr(source, semantics.BoolType)
-		require.Nil(t, result)
-		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+		require.NoError(t, err)
+		require.True(t, result.(*expressions.LiteralExpression).Value().Bool())
 	}
 }
 
@@ -118,8 +116,8 @@ func TestTranslateAlwaysTrue(t *testing.T) {
 	require.ErrorIs(t, err, merr.ErrServiceInternal)
 	source.GetAlwaysTrueExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
 	result, err = translator.FromExpr(source, nil)
-	require.Nil(t, result)
-	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	require.NoError(t, err)
+	require.True(t, result.(*expressions.LiteralExpression).Value().Bool())
 }
 
 // Default numeric literal Types allow ordinary recursive translation without arithmetic-specific dispatch.
@@ -134,4 +132,13 @@ func TestNumericLiteralDefaults(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, result.(*expressions.LiteralExpression).Value().Equal(value))
 	}
+}
+
+// Filled literals remain constants even when binding leaves template metadata behind.
+func TestBoundTemplateLiteral(t *testing.T) {
+	translator := referenceTranslator(t)
+	source := &planpb.Expr{IsTemplate: true, Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{TemplateVariableName: "value", Value: &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}}}}
+	result, err := translator.FromExpr(source, semantics.BoolType)
+	require.NoError(t, err)
+	require.True(t, result.(*expressions.LiteralExpression).Value().Bool())
 }

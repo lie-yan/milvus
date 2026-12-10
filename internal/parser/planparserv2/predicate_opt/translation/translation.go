@@ -26,13 +26,13 @@ func NewTranslator(schema *typeutil.SchemaHelper, functions *functioncontext.Fun
 	return &Translator{schema: schema, functions: functions}
 }
 
-// Interprets a well-formed, stable, acyclic source using optional contextual typing during construction.
+// Interprets a well-formed, fully bound, stable, acyclic source using optional contextual typing.
+// Binding precedes optimization. Template names and IsTemplate may remain after binding;
+// typed translation uses the bound values and does not guarantee provenance preservation.
+// Unknown protobuf fields do not gate translation; reconstructed exports may omit them.
 // Success returns a valid expression; failures encountered during translation return no root.
 func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
-	assertions.True(source != nil && source.Expr != nil, "expected a populated source expression")
-	if source.IsTemplate || len(source.ProtoReflect().GetUnknown()) != 0 {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported expression metadata")
-	}
+	assertions.True(source != nil, "expected a source expression")
 	switch node := source.Expr.(type) {
 	case *planpb.Expr_UnaryExpr:
 		assertions.True(node != nil, "expected a unary variant")
@@ -51,7 +51,6 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 		return preserveOpaquePredicate(source, expectedType, "exists"), nil
 	case *planpb.Expr_JsonContainsExpr:
 		assertions.True(node != nil && node.JsonContainsExpr != nil && node.JsonContainsExpr.ColumnInfo != nil, "expected a containment predicate payload")
-		assertions.True(node.JsonContainsExpr.TemplateVariableName == "", "expected bound containment values")
 		return preserveOpaquePredicate(source, expectedType, "contains"), nil
 	case *planpb.Expr_GisfunctionFilterExpr:
 		assertions.True(node != nil && node.GisfunctionFilterExpr != nil && node.GisfunctionFilterExpr.ColumnInfo != nil, "expected a spatial predicate payload")
@@ -68,17 +67,27 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 	case *planpb.Expr_MatchExpr:
 		assertions.True(node != nil && node.MatchExpr != nil && node.MatchExpr.Predicate != nil, "expected a quantified predicate payload")
 		return preserveOpaquePredicate(source, expectedType, "match"), nil
+	case *planpb.Expr_RandomSampleExpr:
+		assertions.True(node != nil && node.RandomSampleExpr != nil, "expected a random-sampling predicate payload")
+		return preserveOpaquePredicate(source, expectedType, "random sample"), nil
+	case *planpb.Expr_ElementFilterExpr:
+		assertions.True(node != nil && node.ElementFilterExpr != nil, "expected an element-filter predicate payload")
+		return t.translateElementFilter(node.ElementFilterExpr, expectedType)
 	case *planpb.Expr_CallExpr:
 		assertions.True(node != nil && node.CallExpr != nil, "expected a function call payload")
 		return t.translateCall(source, expectedType)
 	case *planpb.Expr_ColumnExpr:
 		assertions.True(node != nil && node.ColumnExpr != nil, "expected a column payload")
-		if len(node.ColumnExpr.ProtoReflect().GetUnknown()) != 0 {
-			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported column metadata")
-		}
 		return t.translateReference(node.ColumnExpr.Info, expectedType)
 	case *planpb.Expr_UnaryRangeExpr:
-		assertions.True(node != nil, "expected a unary range variant")
+		assertions.True(node != nil && node.UnaryRangeExpr != nil, "expected a unary range variant")
+		switch node.UnaryRangeExpr.Op {
+		case planpb.OpType_TextMatch, planpb.OpType_PhraseMatch, planpb.OpType_TextMatchFuzzy:
+			// Native text operators carry execution options in ExtraValues. Keep
+			// the complete occurrence sealed while surrounding scalar regions rewrite.
+			assertions.True(node.UnaryRangeExpr.ColumnInfo != nil && node.UnaryRangeExpr.Value != nil, "expected a bound text predicate")
+			return preserveOpaquePredicate(source, expectedType, "text predicate"), nil
+		}
 		return t.translateUnaryRange(node.UnaryRangeExpr, expectedType)
 	case *planpb.Expr_BinaryArithOpEvalRangeExpr:
 		assertions.True(node != nil, "expected an arithmetic comparison variant")
@@ -94,9 +103,6 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 		return t.translateCompare(node.CompareExpr, expectedType)
 	case *planpb.Expr_ValueExpr:
 		assertions.True(node != nil && node.ValueExpr != nil, "expected a literal payload")
-		if node.ValueExpr.TemplateVariableName != "" || len(node.ValueExpr.ProtoReflect().GetUnknown()) != 0 {
-			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported literal metadata")
-		}
 		if expectedType == nil {
 			var err error
 			expectedType, err = numericLiteralType(node.ValueExpr.Value)
@@ -107,9 +113,6 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 		return translateLiteral(node.ValueExpr.Value, expectedType)
 	case *planpb.Expr_AlwaysTrueExpr:
 		assertions.True(node != nil && node.AlwaysTrueExpr != nil, "expected a true predicate payload")
-		if len(node.AlwaysTrueExpr.ProtoReflect().GetUnknown()) != 0 {
-			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported true predicate metadata")
-		}
 		if expectedType != nil && !semantics.BoolType.EqualIgnoringOuterNullability(expectedType) {
 			return nil, merr.WrapErrServiceInternalMsg("predicate translation: true predicate requires Bool")
 		}

@@ -13,9 +13,6 @@ import (
 func (t *Translator) translateArithmetic(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
 	node := source.GetBinaryArithExpr()
 	assertions.True(node != nil, "expected a binary arithmetic payload")
-	if assertions.Enabled {
-		assertions.True(len(node.ProtoReflect().GetUnknown()) == 0, "expected known arithmetic metadata")
-	}
 	operator, err := arithmeticOperator(node.Op)
 	if err != nil {
 		return nil, err
@@ -81,10 +78,6 @@ func (t *Translator) bindArithmetic(operator functionutils.OperatorType, left, r
 func (t *Translator) translateArithmeticComparison(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
 	node := source.GetBinaryArithOpEvalRangeExpr()
 	assertions.True(node != nil, "expected an arithmetic comparison payload")
-	assertions.True(node.OperandTemplateVariableName == "" && node.ValueTemplateVariableName == "", "expected bound arithmetic comparison values")
-	if assertions.Enabled {
-		assertions.True(len(node.ProtoReflect().GetUnknown()) == 0, "expected known arithmetic comparison metadata")
-	}
 	comparison, err := comparisonOperator(node.Op)
 	if err != nil {
 		return nil, err

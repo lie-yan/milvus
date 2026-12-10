@@ -22,6 +22,8 @@ const (
 	SpecialFormKind
 	// A typed native region preserved without traversing its contents.
 	OpaqueKind
+	// Element_filter: an opaque element-scoped predicate AND an optional document predicate.
+	ElementFilterKind
 )
 
 // Describes an immutable scalar computation with complete effective typing.

@@ -14,9 +14,6 @@ import (
 func translateLiteral(source *planpb.GenericValue, typ *semantics.Type) (expressions.Expression, error) {
 	assertions.True(source != nil && source.Val != nil, "expected a present native value")
 	assertions.True(typ != nil, "expected a complete literal Type")
-	if len(source.ProtoReflect().GetUnknown()) != 0 {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported value metadata")
-	}
 	var value *semantics.Value
 	switch payload := source.Val.(type) {
 	case *planpb.GenericValue_BoolVal:

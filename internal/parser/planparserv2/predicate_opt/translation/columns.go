@@ -29,8 +29,8 @@ func (t *Translator) translateReference(column *planpb.ColumnInfo, expectedType 
 // Resolves trusted plain-column metadata independently of scalar Type construction.
 func (t *Translator) resolveColumn(column *planpb.ColumnInfo) (*schemapb.FieldSchema, error) {
 	assertions.True(column != nil, "expected a column descriptor")
-	if len(column.NestedPath) != 0 || column.IsElementLevel || len(column.ProtoReflect().GetUnknown()) != 0 {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported column path, scope or metadata")
+	if len(column.NestedPath) != 0 || column.IsElementLevel {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported column path or scope")
 	}
 	field, err := t.schema.GetFieldFromID(column.FieldId)
 	assertions.True(err == nil, "expected a column belonging to the schema")
@@ -48,7 +48,7 @@ func (t *Translator) resolveColumn(column *planpb.ColumnInfo) (*schemapb.FieldSc
 
 // Resolves complete scalar typing and contextual constraints before reference construction.
 func referenceType(field *schemapb.FieldSchema, expectedType *semantics.Type) (*semantics.Type, error) {
-	if len(field.ProtoReflect().GetUnknown()) != 0 || field.TypeSchema != nil {
+	if field.TypeSchema != nil {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported field schema extension")
 	}
 	var typ *semantics.Type

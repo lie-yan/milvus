@@ -72,6 +72,11 @@ func prettyChildRole(parent Expression, index int) string {
 		} else {
 			role = "arg"
 		}
+	case *ElementFilterExpression:
+		if index == 0 {
+			return "element_expr"
+		}
+		return "predicate"
 	}
 	return role + "[" + strconv.Itoa(index) + "]"
 }
@@ -112,6 +117,9 @@ func writePrettyLabel(out *strings.Builder, expression Expression) {
 	case *OpaqueExpression:
 		out.WriteString("OpaqueExpression name=")
 		out.WriteString(strconv.QuoteToASCII(node.DisplayName()))
+	case *ElementFilterExpression:
+		out.WriteString("ElementFilterExpression struct_name=")
+		out.WriteString(strconv.QuoteToASCII(node.StructName()))
 	default:
 		assertions.True(false, "expected a supported Expression variant")
 	}

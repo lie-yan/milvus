@@ -96,9 +96,7 @@ func TestUnaryRangeRefusals(t *testing.T) {
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	if assertions.Enabled {
 		for _, edit := range []func(*planpb.UnaryRangeExpr){
-			func(n *planpb.UnaryRangeExpr) { n.TemplateVariableName = "value" },
 			func(n *planpb.UnaryRangeExpr) { n.ExtraValues = []*planpb.GenericValue{n.Value} },
-			func(n *planpb.UnaryRangeExpr) { n.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01}) },
 		} {
 			copy := proto.Clone(node).(*planpb.UnaryRangeExpr)
 			edit(copy)
