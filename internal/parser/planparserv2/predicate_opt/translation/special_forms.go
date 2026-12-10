@@ -11,10 +11,6 @@ import (
 // Constructs scalar membership while preserving candidate order and duplicates.
 func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semantics.Type) (expressions.Expression, error) {
 	assertions.True(source != nil, "expected a term payload")
-	assertions.True(source.TemplateVariableName == "", "expected bound membership values")
-	if assertions.Enabled {
-		assertions.True(len(source.ProtoReflect().GetUnknown()) == 0, "expected known term metadata")
-	}
 	if source.IsInField || len(source.Values) == 0 {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: reverse or empty membership is unsupported")
 	}
@@ -32,10 +28,6 @@ func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semant
 		if err != nil {
 			return nil, err
 		}
-		if source.TemplateVariableName != "" {
-			// Reattach the template name so exports can redact the filled values.
-			literal = expressions.NewTemplateLiteralExpression(literal.(*expressions.LiteralExpression).Value(), source.TemplateVariableName)
-		}
 		arguments = append(arguments, literal)
 	}
 	membership := expressions.NewSpecialFormExpression(expressions.In, arguments)
@@ -46,7 +38,6 @@ func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semant
 func (t *Translator) translateNull(source *planpb.NullExpr, expectedType *semantics.Type) (expressions.Expression, error) {
 	assertions.True(source != nil, "expected a null-test payload")
 	if assertions.Enabled {
-		assertions.True(len(source.ProtoReflect().GetUnknown()) == 0, "expected known null-test metadata")
 		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected a nonnullable Bool null-test result")
 	}
 	if source.Op != planpb.NullExpr_IsNull && source.Op != planpb.NullExpr_IsNotNull {

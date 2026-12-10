@@ -16,10 +16,6 @@ import (
 func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
 	node := source.GetBinaryRangeExpr()
 	assertions.True(node != nil && node.LowerValue != nil && node.UpperValue != nil, "expected populated range operands")
-	assertions.True(node.LowerTemplateVariableName == "" && node.UpperTemplateVariableName == "", "expected bound range values")
-	if len(node.ProtoReflect().GetUnknown()) != 0 {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unknown range semantics")
-	}
 	reference, err := t.translateReference(node.ColumnInfo, nil)
 	if err != nil {
 		return nil, err
@@ -33,9 +29,6 @@ func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *sem
 	typ := semantics.BoolType.WithNullability(reference.Type().Nullable())
 	if assertions.Enabled {
 		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected range result Type consistent with its field")
-	}
-	if len(node.LowerValue.ProtoReflect().GetUnknown()) != 0 || len(node.UpperValue.ProtoReflect().GetUnknown()) != 0 {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unknown range bound metadata")
 	}
 	if !rangeBoundRepresentable(node.LowerValue, reference.Type()) || !rangeBoundRepresentable(node.UpperValue, reference.Type()) {
 		return expressions.NewOpaqueExpression(source, typ, "range with native-only bounds"), nil

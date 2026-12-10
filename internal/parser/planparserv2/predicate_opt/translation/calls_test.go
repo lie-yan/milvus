@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/require"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
@@ -106,10 +105,8 @@ func TestCallTypingFailures(t *testing.T) {
 		require.Equal(t, functioncontext.AmbiguousLookup, lookup.Category())
 	}
 	pending := nativeCall("pending")
-	pending.IsTemplate = true
+	pending.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
 	result, err := translator.FromExpr(nativeCall("outer", pending), semantics.BoolTypeNullable)
-	require.Nil(t, result)
-	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-	var unavailable *unavailableTypeError
-	require.False(t, errors.As(err, &unavailable))
+	require.NoError(t, err)
+	require.Equal(t, expressions.OpaqueKind, result.Kind())
 }

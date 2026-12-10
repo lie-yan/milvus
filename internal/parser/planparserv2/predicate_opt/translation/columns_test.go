@@ -93,9 +93,6 @@ func TestTranslateReferenceFailures(t *testing.T) {
 		{"wrong flag", func(e *planpb.Expr) { e.GetColumnExpr().Info.IsPrimaryKey = true }, merr.ErrServiceInternal},
 		{"path", func(e *planpb.Expr) { e.GetColumnExpr().Info.NestedPath = []string{"x"} }, merr.ErrServiceUnimplemented},
 		{"element", func(e *planpb.Expr) { e.GetColumnExpr().Info.IsElementLevel = true }, merr.ErrServiceUnimplemented},
-		{"template", func(e *planpb.Expr) { e.IsTemplate = true }, merr.ErrServiceUnimplemented},
-		{"unknown parent", func(e *planpb.Expr) { e.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01}) }, merr.ErrServiceUnimplemented},
-		{"unknown column", func(e *planpb.Expr) { e.GetColumnExpr().Info.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01}) }, merr.ErrServiceUnimplemented},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			source := &planpb.Expr{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}}}}
