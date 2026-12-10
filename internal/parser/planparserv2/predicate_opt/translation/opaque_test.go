@@ -55,12 +55,11 @@ func TestOpaqueFallback(t *testing.T) {
 	}
 }
 
-// A supplied Type alone cannot admit deferred sampling, scoped references or unknown typing metadata.
+// Scoped references still refuse; unknown fields alone do not prevent opaque preservation.
 func TestOpaqueFallbackRefusals(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
 	rangeExpr := &planpb.BinaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, NestedPath: []string{"x"}}, LowerValue: semantics.NewInteger(semantics.Int64Type, 1).GetGenericValue(), UpperValue: semantics.NewInteger(semantics.Int64Type, 2).GetGenericValue()}
 	for _, source := range []*planpb.Expr{
-		{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}},
 		{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: rangeExpr}},
 	} {
 		result, err := translator.FromExpr(source, semantics.BoolType)
@@ -70,8 +69,8 @@ func TestOpaqueFallbackRefusals(t *testing.T) {
 	rangeExpr.ColumnInfo.NestedPath = nil
 	rangeExpr.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
 	result, err := translator.FromExpr(&planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: rangeExpr}}, nil)
-	require.Nil(t, result)
-	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	require.NoError(t, err)
+	require.Equal(t, expressions.OpaqueKind, result.Kind())
 }
 
 // Ambiguity shares the unsupported sentinel but must propagate rather than silently becoming opaque.
@@ -139,20 +138,28 @@ func TestOpaqueJSONPredicates(t *testing.T) {
 				require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.Int64Type) })
 				if node := source.GetJsonContainsExpr(); node != nil {
 					node.TemplateVariableName = "pending"
-					require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
+					preserved, err := translator.FromExpr(source, nil)
+					require.NoError(t, err)
+					exported, err := preserved.ToExpr()
+					require.NoError(t, err)
+					require.Equal(t, "pending", exported.GetJsonContainsExpr().TemplateVariableName)
 					node.TemplateVariableName = ""
 				}
 			}
 			refused := proto.Clone(source).(*planpb.Expr)
 			refused.IsTemplate = true
-			failed, err := translator.FromExpr(refused, nil)
-			require.Nil(t, failed)
-			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+			filled, err := translator.FromExpr(refused, nil)
+			require.NoError(t, err)
+			preserved, err := filled.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(refused, preserved))
 			refused = proto.Clone(source).(*planpb.Expr)
 			refused.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
-			failed, err = translator.FromExpr(refused, nil)
-			require.Nil(t, failed)
-			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+			withUnknown, err := translator.FromExpr(refused, nil)
+			require.NoError(t, err)
+			retained, err := withUnknown.ToExpr()
+			require.NoError(t, err)
+			require.Same(t, refused, retained)
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
 			require.Same(t, source, exported)

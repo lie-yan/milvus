@@ -108,3 +108,8 @@ func (r *FoldingRewriter) RewriteSpecialForm(node *expressions.SpecialFormExpres
 func (r *FoldingRewriter) RewriteOpaque(node *expressions.OpaqueExpression, context interpreter.Environment, tree *rewriter.ExpressionTreeRewriter[interpreter.Environment]) (utils.Optional[expressions.Expression], error) {
 	return r.RewriteExpression(node, context, tree)
 }
+
+// Delegates the whole subtree to partial interpretation without default descent.
+func (r *FoldingRewriter) RewriteElementFilter(node *expressions.ElementFilterExpression, context interpreter.Environment, tree *rewriter.ExpressionTreeRewriter[interpreter.Environment]) (utils.Optional[expressions.Expression], error) {
+	return r.RewriteExpression(node, context, tree)
+}

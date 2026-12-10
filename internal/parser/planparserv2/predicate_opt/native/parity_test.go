@@ -89,10 +89,19 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		}
 		return err
 	}
+	// Expected offsets are computed from the inserted rows, independently of either optimizer.
 	tests := []struct {
 		name, text          string
 		trueRows, falseRows []int64
 	}{
+		{"columns less", "x < pk", []int64{0, 1, 2, 3}, []int64{4, 5, 6}},
+		{"columns reversed", "pk < x", []int64{4, 5, 6}, []int64{0, 1, 2, 3}},
+		{"closed range", "0 <= x <= 2", []int64{1, 2, 3}, []int64{0, 4, 5, 6}},
+		{"open range", "0 < x < 2", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
+		{"left closed range", "0 <= x < 2", []int64{1, 2}, []int64{0, 3, 4, 5, 6}},
+		{"right closed range", "0 < x <= 2", []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
+		{"integer subtraction", "pk - 1 > 2", []int64{4, 5, 6, 7}, []int64{0, 1, 2, 3}},
+		{"floating addition", "f + 1 > 1.0", []int64{4, 5}, []int64{0, 1, 2, 3, 6}},
 		{"membership", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
 		{"nullable guard", "x is null or x > 1", []int64{3, 4, 5, 6, 7}, []int64{0, 1, 2}},
 		{"nullable array", "array_contains_any(items, [1, 2]) and x > 1", []int64{3, 4}, []int64{0, 1, 2, 5}},
@@ -110,9 +119,14 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 				require.NoError(t, err)
 				before := proto.Clone(source)
 				plans := map[string]*planpb.Expr{"original": source}
-				candidate, err := builtin.Optimize(source, helper, validate)
+				validated := 0
+				candidate, err := builtin.Optimize(source, helper, func(e *planpb.Expr) error {
+					validated++
+					return validate(e)
+				})
 				require.NoError(t, err)
 				require.NotNil(t, candidate)
+				require.Equal(t, 1, validated)
 				if !nativeEnabled && test.name == "float redundant bounds" {
 					require.False(t, proto.Equal(source, candidate))
 				}

@@ -13,10 +13,6 @@ import (
 // Constructs an ordinary comparison with field-first operands and catalog-derived effective typing.
 func (t *Translator) translateUnaryRange(source *planpb.UnaryRangeExpr, expectedType *semantics.Type) (expressions.Expression, error) {
 	assertions.True(source != nil, "expected a unary range payload")
-	assertions.True(source.TemplateVariableName == "", "expected a bound unary range")
-	if assertions.Enabled {
-		assertions.True(len(source.ProtoReflect().GetUnknown()) == 0, "expected known unary range metadata")
-	}
 	operator, err := comparisonOperator(source.Op)
 	if err != nil {
 		return nil, err
@@ -36,9 +32,6 @@ func (t *Translator) translateUnaryRange(source *planpb.UnaryRangeExpr, expected
 // Resolves two columns in native order without casts or implicit widening.
 func (t *Translator) translateCompare(source *planpb.CompareExpr, expectedType *semantics.Type) (expressions.Expression, error) {
 	assertions.True(source != nil, "expected a column comparison payload")
-	if assertions.Enabled {
-		assertions.True(len(source.ProtoReflect().GetUnknown()) == 0, "expected known comparison metadata")
-	}
 	operator, err := comparisonOperator(source.Op)
 	if err != nil {
 		return nil, err

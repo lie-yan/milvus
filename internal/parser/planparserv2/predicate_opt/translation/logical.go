@@ -11,9 +11,6 @@ import (
 // Interprets native Boolean negation without folding its child.
 func (t *Translator) translateUnary(source *planpb.UnaryExpr, expectedType *semantics.Type) (expressions.Expression, error) {
 	assertions.True(source != nil, "expected a unary payload")
-	if assertions.Enabled {
-		assertions.True(len(source.ProtoReflect().GetUnknown()) == 0, "expected known unary metadata")
-	}
 	if source.Op != planpb.UnaryExpr_Not {
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported unary operator %s", source.Op)
 	}
@@ -23,9 +20,6 @@ func (t *Translator) translateUnary(source *planpb.UnaryExpr, expectedType *sema
 // Maps binary Boolean operations while retaining their original grouping and operand order.
 func (t *Translator) translateBinary(source *planpb.BinaryExpr, expectedType *semantics.Type) (expressions.Expression, error) {
 	assertions.True(source != nil, "expected a binary payload")
-	if assertions.Enabled {
-		assertions.True(len(source.ProtoReflect().GetUnknown()) == 0, "expected known binary metadata")
-	}
 	var operator expressions.LogicalOperator
 	switch source.Op {
 	case planpb.BinaryExpr_LogicalAnd:

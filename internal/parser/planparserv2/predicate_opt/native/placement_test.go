@@ -93,31 +93,51 @@ func TestPredicateNativeElementPlacement(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, source.GetElementFilterExpr())
 				candidate, err := builtin.Optimize(source, helper, validate)
-				require.ErrorContains(t, err, "unsupported native variant *planpb.Expr_ElementFilterExpr")
-				require.Nil(t, candidate)
-				plan, err := newNativePlan(collection, source)
 				require.NoError(t, err)
-				defer plan.Delete()
-				require.NoError(t, plan.EnableCandidateMode())
-				result, err := segment.RetrieveAsArrow(ctx, plan)
+				require.NotNil(t, candidate)
+				native, err := retrieveElementFilterRows(ctx, collection, segment, source)
 				require.NoError(t, err)
-				defer result.Release()
-				header, record, err := result.GetResult()
+				require.Equal(t, test.want, native)
+				optimized, err := retrieveElementFilterRows(ctx, collection, segment, candidate)
 				require.NoError(t, err)
-				defer record.Release()
-				require.True(t, header.ElementLevel)
-				require.EqualValues(t, len(test.want), record.NumRows())
-				require.EqualValues(t, 2, record.NumCols())
-				offsets := record.Column(0).(*array.Int64)
-				lists := record.Column(1).(*array.List)
-				values := lists.ListValues().(*array.Int32)
-				got := make(map[int64][]int32)
-				for i := 0; i < int(record.NumRows()); i++ {
-					start, end := lists.ValueOffsets(i)
-					got[offsets.Value(i)] = append([]int32(nil), values.Int32Values()[start:end]...)
-				}
-				require.Equal(t, test.want, got)
+				require.Equal(t, native, optimized)
 			})
 		}
 	}
+}
+
+// retrieveElementFilterRows evaluates one element_filter plan against the shared
+// segment and returns the per-row element offsets, so native and optimized plans
+// can be compared for parity.
+func retrieveElementFilterRows(ctx context.Context, collection *segcore.CCollection, segment segcore.CSegment, predicate *planpb.Expr) (map[int64][]int32, error) {
+	plan, err := newNativePlan(collection, predicate)
+	if err != nil {
+		return nil, err
+	}
+	defer plan.Delete()
+	if err := plan.EnableCandidateMode(); err != nil {
+		return nil, err
+	}
+	result, err := segment.RetrieveAsArrow(ctx, plan)
+	if err != nil {
+		return nil, err
+	}
+	defer result.Release()
+	header, record, err := result.GetResult()
+	if err != nil {
+		return nil, err
+	}
+	defer record.Release()
+	if !header.ElementLevel {
+		return nil, fmt.Errorf("expected element-level result")
+	}
+	offsets := record.Column(0).(*array.Int64)
+	lists := record.Column(1).(*array.List)
+	values := lists.ListValues().(*array.Int32)
+	got := make(map[int64][]int32)
+	for i := 0; i < int(record.NumRows()); i++ {
+		start, end := lists.ValueOffsets(i)
+		got[offsets.Value(i)] = append([]int32(nil), values.Int32Values()[start:end]...)
+	}
+	return got, nil
 }
