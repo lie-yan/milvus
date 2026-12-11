@@ -93,7 +93,9 @@ func walkUnknownMessages(message protoreflect.Message, path string, visit func(s
 // populated nested messages. Injection survives a wire roundtrip before Optimize.
 func TestUnknownFieldsAllVariants(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
-		{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64}, {FieldID: 101, Name: "other", DataType: schemapb.DataType_Int64}, {FieldID: 102, Name: "flag", DataType: schemapb.DataType_Bool},
+		{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64},
+		{FieldID: 101, Name: "other", DataType: schemapb.DataType_Int64},
+		{FieldID: 102, Name: "flag", DataType: schemapb.DataType_Bool},
 		{FieldID: 106, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64},
 	}})
 	require.NoError(t, err)

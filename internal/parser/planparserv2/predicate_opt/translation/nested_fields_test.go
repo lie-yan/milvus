@@ -81,8 +81,10 @@ func TestNestedScalarBoundaries(t *testing.T) {
 		typ      *semantics.Type
 		min, max int64
 	}{
-		{semantics.Int8Type, math.MinInt8, math.MaxInt8}, {semantics.Int16Type, math.MinInt16, math.MaxInt16},
-		{semantics.Int32Type, math.MinInt32, math.MaxInt32}, {semantics.Int64Type, math.MinInt64, math.MaxInt64},
+		{semantics.Int8Type, math.MinInt8, math.MaxInt8},
+		{semantics.Int16Type, math.MinInt16, math.MaxInt16},
+		{semantics.Int32Type, math.MinInt32, math.MaxInt32},
+		{semantics.Int64Type, math.MinInt64, math.MaxInt64},
 	} {
 		for _, n := range []int64{domain.min, 0, domain.max} {
 			values = append(values, semantics.NewInteger(domain.typ, n))

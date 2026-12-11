@@ -69,7 +69,6 @@ func TestLogicalFailures(t *testing.T) {
 	if assertions.Enabled {
 		require.Panics(t, func() { _, _ = translator.FromExpr(source, nil) })
 	}
-
 }
 
 // Boolean use contexts accept both nullabilities without changing a reference or logical result Type.

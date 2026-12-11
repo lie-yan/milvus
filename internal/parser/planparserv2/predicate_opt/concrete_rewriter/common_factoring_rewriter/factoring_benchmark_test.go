@@ -57,7 +57,7 @@ func BenchmarkCommonFactoring(b *testing.B) {
 		cases[fmt.Sprintf("nested_NOT/%d", depth)] = node
 	}
 	for _, depth := range []int{4, 8} {
-		var node expressions.Expression = term(1, one)
+		node := term(1, one)
 		for i := 0; i < depth; i++ {
 			op := expressions.And
 			if i%2 == 0 {

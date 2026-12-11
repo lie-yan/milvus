@@ -42,8 +42,8 @@ func (a *factorAdmission) canFactor(node expressions.Expression) (bool, error) {
 			return false, nil
 		}
 		left, right := node.ChildAt(0), node.ChildAt(1)
-		if !((plainFactorReference(left) && scalarFactorLiteral(right)) ||
-			(plainFactorReference(right) && scalarFactorLiteral(left))) {
+		if (!plainFactorReference(left) || !scalarFactorLiteral(right)) &&
+			(!plainFactorReference(right) || !scalarFactorLiteral(left)) {
 			return false, nil
 		}
 	case *expressions.SpecialFormExpression:

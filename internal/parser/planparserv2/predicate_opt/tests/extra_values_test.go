@@ -63,7 +63,10 @@ func TestBuiltinExtraValuesOpaqueOptimization(t *testing.T) {
 							query        string
 							reducedBound int64
 						}{
-							{leaf, 0}, {"(" + leaf + ") and age > 7", 0}, {"age > 7 or (" + leaf + ")", 0}, {"not (" + leaf + ")", 0},
+							{leaf, 0},
+							{"(" + leaf + ") and age > 7", 0},
+							{"age > 7 or (" + leaf + ")", 0},
+							{"not (" + leaf + ")", 0},
 							{"(" + leaf + ") and (age > 7 and age > 10)", 10},
 							{"(" + leaf + ") or (age > 7 or age > 10)", 7},
 							{"not ((" + leaf + ") and (age > 7 and age > 10))", 10},

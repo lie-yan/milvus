@@ -25,10 +25,13 @@ func opaquePayloadFixtures() map[string]*planpb.Expr {
 		return &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{Array: values, SameType: same, ElementType: typ}}}
 	}
 	values := []*planpb.GenericValue{
-		{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}, {Val: &planpb.GenericValue_BoolVal{BoolVal: false}},
+		{Val: &planpb.GenericValue_BoolVal{BoolVal: true}},
+		{Val: &planpb.GenericValue_BoolVal{BoolVal: false}},
 		payloadInteger(math.MinInt64), payloadInteger(math.MaxInt64), payloadInteger(1<<53 + 1),
-		{Val: &planpb.GenericValue_StringVal{StringVal: "字\x00é"}}, {Val: &planpb.GenericValue_StringVal{StringVal: ""}},
-		{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{0, 255, 1}}}, {Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{}}},
+		{Val: &planpb.GenericValue_StringVal{StringVal: "字\x00é"}},
+		{Val: &planpb.GenericValue_StringVal{StringVal: ""}},
+		{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{0, 255, 1}}},
+		{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{}}},
 	}
 	for _, bits := range []uint64{0, 1 << 63, 0x7ff8000000000042, 0xfff8000000000123} {
 		values = append(values, &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: math.Float64frombits(bits)}})

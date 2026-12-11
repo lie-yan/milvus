@@ -8,12 +8,14 @@ import (
 
 	"github.com/bytedance/mockey"
 	"github.com/cockroachdb/errors"
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -1200,16 +1202,14 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 			s.Require().NoError(dr.Init(context.Background()))
 			if enabled == "false" {
 				s.Zero(calls)
-				// Compare executable plans against literal input: optimization
-				// drops the bound template name while preserving its value.
-				var err error
-				legacy, err = planparserv2.CreateRetrievePlan(dr.schema.SchemaHelper, "pk in [1, 2] and non_pk == 7", nil)
-				s.Require().NoError(err)
+				// Compare the complete bound-template plan, including provenance.
+				legacy = proto.Clone(dr.plan).(*planpb.PlanNode)
 				partitions = append([]int64(nil), dr.partitionIDs...)
 				s.Require().Len(partitions, 1)
 			} else {
 				s.Equal(1, calls)
-				s.True(proto.Equal(legacy, dr.plan))
+				// Export consumes IsTemplate; compare every other field, including names.
+				s.Empty(cmp.Diff(legacy, dr.plan, protocmp.Transform(), protocmp.IgnoreFields(&planpb.Expr{}, "is_template")))
 				s.Equal(partitions, dr.partitionIDs)
 			}
 		})
@@ -1219,6 +1219,9 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 // Exercises Init's post-rewrite guards and Run's dispatch without issuing mutations.
 func TestPredicateOptimizationDeleteRoutingAndSafety(t *testing.T) {
 	params := paramtable.Get()
+	// Isolate this pipeline: the legacy rewriter can also fold the tautology.
+	previousLegacy := params.CommonCfg.EnabledOptimizeExpr.SwapTempValue("false")
+	t.Cleanup(func() { params.CommonCfg.EnabledOptimizeExpr.SwapTempValue(previousLegacy) })
 	item := &params.ProxyCfg.EnablePredicateOptimization
 	previous := item.GetValue()
 	defer params.Save(item.Key, previous)

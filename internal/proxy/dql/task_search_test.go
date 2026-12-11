@@ -28,6 +28,7 @@ import (
 
 	"github.com/bytedance/mockey"
 	"github.com/cockroachdb/errors"
+	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
@@ -37,6 +38,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
@@ -8175,7 +8177,7 @@ func TestPredicateOptimizationSearchCallers(t *testing.T) {
 		name, main, scorer string
 		accepted           []bool
 	}{
-		{"template main", "pk > {threshold}", "pk < 20", []bool{false, true}},
+		{"template main", "pk > {threshold}", "pk < 20", []bool{true, true}},
 		{"opaque main", "pk + 1 > 7", "pk < 20", []bool{true, true}},
 		{"opaque scorer", "pk > 7", "pk + 1 < 20", []bool{true, true}},
 		{"blank main", "", "pk < 20", []bool{true}},
@@ -8247,7 +8249,8 @@ func TestPredicateOptimizationSearchCallers(t *testing.T) {
 							require.Len(t, plans, len(legacy))
 							for i := range plans {
 								expected := proto.Clone(legacy[i]).(*planpb.PlanNode)
-								require.True(t, proto.Equal(expected, plans[i]), "these stable predicates must preserve executable main/scorer plans")
+								// Export consumes IsTemplate but retains bound names and values.
+								require.Empty(t, cmp.Diff(expected, plans[i], protocmp.Transform(), protocmp.IgnoreFields(&planpb.Expr{}, "is_template")), "these stable predicates must preserve executable main/scorer plans and template names")
 							}
 						}
 					})

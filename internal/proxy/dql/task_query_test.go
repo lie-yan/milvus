@@ -26,11 +26,13 @@ import (
 
 	"github.com/bytedance/mockey"
 	"github.com/cockroachdb/errors"
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
@@ -2204,12 +2206,11 @@ func TestPredicateOptimizationRetrieveCallers(t *testing.T) {
 							}
 							result, err := run(source, schema, validate)
 							require.True(t, proto.Equal(before, source))
+							require.NoError(t, err)
+							require.NotSame(t, source, result)
 							if input == "pk > {threshold}" {
-								require.Error(t, err)
-								require.Nil(t, result)
-							} else {
-								require.NoError(t, err)
-								require.NotSame(t, source, result)
+								require.Equal(t, "threshold", result.GetUnaryRangeExpr().GetTemplateVariableName())
+								require.Equal(t, int64(7), result.GetUnaryRangeExpr().GetValue().GetInt64Val())
 							}
 							return result, err
 						}).Build()
@@ -2248,7 +2249,8 @@ func TestPredicateOptimizationRetrieveCallers(t *testing.T) {
 							legacy = proto.Clone(plan).(*planpb.PlanNode)
 						} else {
 							expected := proto.Clone(legacy).(*planpb.PlanNode)
-							require.True(t, proto.Equal(expected, plan), "these stable predicates must preserve the complete executable retrieve plan")
+							// Export consumes IsTemplate; bound names and values must still match.
+							require.Empty(t, cmp.Diff(expected, plan, protocmp.Transform(), protocmp.IgnoreFields(&planpb.Expr{}, "is_template")), "these stable predicates must preserve the executable retrieve plan and template names")
 						}
 						bytes, _, err := MarshalPlanWithMembershipFilterSizeLimit(plan, 0)
 						require.NoError(t, err)
