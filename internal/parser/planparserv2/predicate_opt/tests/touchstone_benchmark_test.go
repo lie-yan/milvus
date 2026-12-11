@@ -4,30 +4,24 @@ import (
 	"testing"
 
 	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
+	factoring "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/common_factoring_rewriter"
+	merge "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/domain_merge_rewriter"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/scoped_contextual_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
+	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 )
 
 var touchstoneBenchmarkResult expressions.Expression
 
-// Measures the original input through five reusable passes, excluding fixture construction and verification.
+// Measures the original input through eight passes with fresh rewriters, excluding fixture construction and verification.
 func BenchmarkTouchstoneOptimization(b *testing.B) {
 	f := newTouchstoneFixture(b, false)
-	passes := []struct {
-		name string
-		tree *rewriter.ExpressionTreeRewriter[struct{}]
-	}{
-		{"Contextual", rewriter.NewExpressionTreeRewriter[struct{}](scoped.NewScopedContextualRewriter(f.context))},
-		{"Cleanup", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewBooleanCleanupRewriter(f.context))},
-		{"Flattening", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewLogicalFlatteningRewriter())},
-		{"Normalization", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewArrayMembershipNormalizationRewriter())},
-		{"Grouping", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewArrayExclusionGroupingRewriter())},
-	}
+	passes := benchmarkPasses(f.context)
 	snapshot := expressions.PrettyPrint(f.input)
 	stages := []expressions.Expression{f.input}
 	for _, pass := range passes {
-		result, err := pass.tree.Rewrite(stages[len(stages)-1], struct{}{})
+		result, err := rewriter.NewExpressionTreeRewriter[struct{}](pass.newRule()).Rewrite(stages[len(stages)-1], struct{}{})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -48,14 +42,14 @@ func BenchmarkTouchstoneOptimization(b *testing.B) {
 			b.Fatal("rewriting mutated the input")
 		}
 	}
-	b.Run("FivePasses", func(b *testing.B) {
+	b.Run("EightPasses", func(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			result := f.input
 			for _, pass := range passes {
 				var err error
-				result, err = pass.tree.Rewrite(result, struct{}{})
+				result, err = rewriter.NewExpressionTreeRewriter[struct{}](pass.newRule()).Rewrite(result, struct{}{})
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -71,7 +65,7 @@ func BenchmarkTouchstoneOptimization(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				result, err := pass.tree.Rewrite(stages[index], struct{}{})
+				result, err := rewriter.NewExpressionTreeRewriter[struct{}](pass.newRule()).Rewrite(stages[index], struct{}{})
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -80,5 +74,25 @@ func BenchmarkTouchstoneOptimization(b *testing.B) {
 			b.StopTimer()
 			check(b, stages[index+1])
 		})
+	}
+}
+
+// Mirrors the serving schedule; the parse benchmark checks its output against Optimize.
+func benchmarkPasses(context *fc.FunctionContext) []struct {
+	name    string
+	newRule func() rewriter.ExpressionRewriter[struct{}]
+} {
+	return []struct {
+		name    string
+		newRule func() rewriter.ExpressionRewriter[struct{}]
+	}{
+		{"Contextual", func() rewriter.ExpressionRewriter[struct{}] { return scoped.NewScopedContextualRewriter(context) }},
+		{"Cleanup", func() rewriter.ExpressionRewriter[struct{}] { return cr.NewBooleanCleanupRewriter(context) }},
+		{"Flattening", func() rewriter.ExpressionRewriter[struct{}] { return cr.NewLogicalFlatteningRewriter() }},
+		{"DomainMerge", func() rewriter.ExpressionRewriter[struct{}] { return merge.NewDomainMergeRewriter(context) }},
+		{"Cleanup2", func() rewriter.ExpressionRewriter[struct{}] { return cr.NewBooleanCleanupRewriter(context) }},
+		{"CommonFactoring", func() rewriter.ExpressionRewriter[struct{}] { return factoring.NewCommonFactoringRewriter(context) }},
+		{"Normalization", func() rewriter.ExpressionRewriter[struct{}] { return cr.NewArrayMembershipNormalizationRewriter() }},
+		{"Grouping", func() rewriter.ExpressionRewriter[struct{}] { return cr.NewArrayExclusionGroupingRewriter() }},
 	}
 }

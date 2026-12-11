@@ -9,9 +9,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus/internal/parser/planparserv2"
-	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
-	merge "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/domain_merge_rewriter"
-	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/scoped_contextual_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
@@ -30,7 +27,8 @@ var (
 )
 
 // Measures the served parse-to-optimized-result path end to end, then breaks the
-// optimizer phase into translation, the seven rewrite passes and validated export.
+// optimizer phase into translation, eight fresh rewrite passes and export.
+// The export breakdown uses a no-op validator; Total includes serving validation.
 func BenchmarkPredicateParseToOptimize(b *testing.B) {
 	paramtable.Init()
 	params := paramtable.Get()
@@ -62,24 +60,13 @@ func BenchmarkPredicateParseToOptimize(b *testing.B) {
 			require.NotNil(b, source)
 
 			context := runtime.SharedFunctionContext()
-			passes := []struct {
-				name string
-				tree *rewriter.ExpressionTreeRewriter[struct{}]
-			}{
-				{"Contextual", rewriter.NewExpressionTreeRewriter[struct{}](scoped.NewScopedContextualRewriter(context))},
-				{"Cleanup", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewBooleanCleanupRewriter(context))},
-				{"Flattening", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewLogicalFlatteningRewriter())},
-				{"DomainMerge", rewriter.NewExpressionTreeRewriter[struct{}](merge.NewDomainMergeRewriter(context))},
-				{"Cleanup2", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewBooleanCleanupRewriter(context))},
-				{"Normalization", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewArrayMembershipNormalizationRewriter())},
-				{"Grouping", rewriter.NewExpressionTreeRewriter[struct{}](cr.NewArrayExclusionGroupingRewriter())},
-			}
+			passes := benchmarkPasses(context)
 
 			root, err := translation.NewTranslator(helper, context).FromExpr(source, semantics.BoolType)
 			require.NoError(b, err)
 			stages := []expressions.Expression{root}
 			for _, pass := range passes {
-				next, err := pass.tree.Rewrite(stages[len(stages)-1], struct{}{})
+				next, err := rewriter.NewExpressionTreeRewriter[struct{}](pass.newRule()).Rewrite(stages[len(stages)-1], struct{}{})
 				require.NoError(b, err)
 				stages = append(stages, next)
 			}
@@ -135,7 +122,7 @@ func BenchmarkPredicateParseToOptimize(b *testing.B) {
 					b.ReportAllocs()
 					b.ResetTimer()
 					for i := 0; i < b.N; i++ {
-						next, err := pass.tree.Rewrite(stages[index], struct{}{})
+						next, err := rewriter.NewExpressionTreeRewriter[struct{}](pass.newRule()).Rewrite(stages[index], struct{}{})
 						if err != nil {
 							b.Fatal(err)
 						}
