@@ -121,3 +121,16 @@ func TestExpressionHasherExpressionVariants(t *testing.T) {
 	require.NotEqual(t, h.Hash(filter), h.Hash(expressions.NewElementFilterExpression(opaque, null, "items")))
 	require.NotEqual(t, h.Hash(filter), h.Hash(expressions.NewElementFilterExpression(opaque, nil, "other")))
 }
+
+func TestExpressionHasherSharedDAG(t *testing.T) {
+	var node expressions.Expression = expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	const depth = 16
+	for i := 0; i < depth; i++ {
+		node = expressions.NewLogicalExpression(expressions.And, []expressions.Expression{node, node})
+	}
+	var h ExpressionHasher
+	first := h.Hash(node)
+	require.Len(t, h.memo, depth+1)
+	require.Equal(t, first, h.Hash(node))
+	require.Len(t, h.memo, depth+1)
+}
