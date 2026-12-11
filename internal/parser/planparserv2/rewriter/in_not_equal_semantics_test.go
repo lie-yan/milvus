@@ -238,6 +238,8 @@ func TestRewriteVarCharExclusions(t *testing.T) {
 }
 
 func TestRewritePreservesPartitionKeyPredicates(t *testing.T) {
+	// This contract belongs to the legacy rewriter, before built-in optimization.
+	omissionConfig(t)(true, false)
 	for _, tc := range []struct {
 		dataType schemapb.DataType
 		filters  []string

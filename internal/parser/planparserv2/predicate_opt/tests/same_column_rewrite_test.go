@@ -57,7 +57,7 @@ var sameColumnRewriteCases = []struct {
 	{"case_34", "Int64Field == 7 OR Int64Field < 7", "Int64Field <= 7", ""},
 	{"case_35", "Int64Field == 7 OR Int64Field <= 6", "Int64Field <= 7", ""},
 	{"case_36", "Int64Field == 7 OR 8 <= Int64Field <= 10", "7 <= Int64Field <= 10", ""},
-	{"case_37", "Int64Field == 7 OR 7 < Int64Field < 10", "7 <= Int64Field <= 9", ""},
+	{"case_37", "Int64Field == 7 OR 7 < Int64Field < 10", "7 <= Int64Field < 10", ""}, // Keep the original exclusive upper bound.
 	{"case_38", "Int64Field == 7 OR Int64Field == 6 OR Int64Field >= 8", "Int64Field >= 6", ""},
 	{"case_39", "Int64Field IN [7] OR Int64Field >= 8", "Int64Field >= 7", ""},
 	{"case_40", "NullableInt64Field == 7 OR NullableInt64Field >= 8", "NullableInt64Field >= 7", ""},

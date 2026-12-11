@@ -46,7 +46,9 @@ func TestOptimizeBoundTemplateMetadata(t *testing.T) {
 					clearTemplateMetadata(plain.ProtoReflect())
 					expected, err := Optimize(plain, helper, func(*planpb.Expr) error { return nil })
 					require.NoError(t, err)
-					require.True(t, proto.Equal(expected, candidate), "flagged=%v", flagged)
+					withoutNames := proto.Clone(candidate).(*planpb.Expr)
+					clearTemplateMetadata(withoutNames.ProtoReflect())
+					require.True(t, proto.Equal(expected, withoutNames), "flagged=%v", flagged)
 					require.True(t, proto.Equal(before, input))
 				}
 			}

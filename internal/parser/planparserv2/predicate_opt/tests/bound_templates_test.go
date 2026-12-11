@@ -87,9 +87,9 @@ func TestBuiltinBoundTemplates(t *testing.T) {
 				// Named membership stays intact rather than entering domain merges.
 				require.Equal(t, "ids", candidate.GetTermExpr().GetTemplateVariableName())
 				require.True(t, proto.Equal(source, candidate))
-			} else {
-				require.True(t, proto.Equal(control, candidate))
 			}
+			// Provenance differs from literal controls; compare their evaluated
+			// semantics below rather than requiring protobuf identity.
 			context := boundTemplateEvaluationContext()
 			translator := translation.NewTranslator(helper, context)
 			evaluator := interpreter.NewExpressionInterpreterWithFunctionContext(context)

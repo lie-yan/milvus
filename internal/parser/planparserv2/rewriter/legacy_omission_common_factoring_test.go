@@ -90,10 +90,14 @@ func TestLegacyOmissionCommonFactoringTemplates(t *testing.T) {
 			require.Same(t, observation.candidate, served)
 			requireSameThreeValued(t, omitted, served, commonFactorRows(), query)
 			factor := parseRaw(t, schema, `tenant == 7`)
-			require.Equal(t, 1, countEqualIgnoringTemplates(served, factor))
+			wantFactors := 1
 			if value == 7 {
-				require.Equal(t, 2, countEqualIgnoringTemplates(omitted, factor))
+				// Equal values from distinct templates retain distinct provenance,
+				// so the built-in matcher must not factor them together.
+				wantFactors = 2
 			}
+			require.Equal(t, wantFactors, countEqualIgnoringTemplates(served, factor))
+			require.Equal(t, wantFactors, countEqualIgnoringTemplates(omitted, factor))
 		})
 	}
 	require.Positive(t, calls["factor_or"])

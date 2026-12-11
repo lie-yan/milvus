@@ -74,7 +74,7 @@ func (e *CallExpression) exportComparison(operator functionutils.OperatorType) (
 		if _, floating := operand.Type().FloatWidth(); floating && math.IsNaN(operand.Value().Float()) {
 			return nil, unsupportedCall("NaN comparison literal is unsupported")
 		}
-		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: op, Value: operand.Value().GetGenericValue()}}}, nil
+		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: op, Value: operand.Value().GetGenericValue(), TemplateVariableName: operand.TemplateVariableName()}}}, nil
 	default:
 		return nil, unsupportedCall("comparison operand has no supported native shape")
 	}
@@ -166,6 +166,7 @@ func (e *CallExpression) exportArithmeticComparison(comparison planpb.OpType, li
 		}
 		return &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{
 			ColumnInfo: column, ArithOp: planpb.ArithOpType_ArrayLength, Op: comparison, Value: literal.Value().GetGenericValue(),
+			ValueTemplateVariableName: literal.TemplateVariableName(),
 		}}}, nil
 	}
 	op, err := e.nativeArithmetic(operator)
@@ -191,6 +192,7 @@ func (e *CallExpression) exportArithmeticComparison(comparison planpb.OpType, li
 	}
 	return &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{
 		ColumnInfo: column, ArithOp: op, RightOperand: value, Op: comparison, Value: literal.Value().GetGenericValue(),
+		OperandTemplateVariableName: operand.TemplateVariableName(), ValueTemplateVariableName: literal.TemplateVariableName(),
 	}}}, nil
 }
 

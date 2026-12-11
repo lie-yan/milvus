@@ -529,7 +529,7 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 			require.Equal(t, 1, calls)
 			require.True(t, proto.Equal(baseline, source))
 			require.True(t, proto.Equal(before, source))
-			if test.name == "accepted" {
+			if test.name == "accepted" || test.name == "bound template" {
 				require.NoError(t, attemptErr)
 				require.Equal(t, 1, validations)
 				require.Same(t, candidate, got)
