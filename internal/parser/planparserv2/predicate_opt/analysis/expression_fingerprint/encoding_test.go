@@ -45,6 +45,22 @@ func TestLocalCollisionInjection(t *testing.T) {
 	require.NotEqual(t, encoded(t, 1, "a"), encoded(t, 1, "b"))
 }
 
+func TestFingerprintCompare(t *testing.T) {
+	// Include the sign boundary and maximum digest to catch subtraction overflow.
+	ordered := []uint64{0, 1, 1<<63 - 1, 1 << 63, 1<<64 - 1}
+	for i, left := range ordered {
+		for j, right := range ordered {
+			want := 0
+			if i < j {
+				want = -1
+			} else if i > j {
+				want = 1
+			}
+			require.Equal(t, want, (Fingerprint{digest: left}).Compare(Fingerprint{digest: right}))
+		}
+	}
+}
+
 func TestIndependentConcurrentEncoding(t *testing.T) {
 	want := encoded(t, 1, "same", "payload")
 	var wg sync.WaitGroup

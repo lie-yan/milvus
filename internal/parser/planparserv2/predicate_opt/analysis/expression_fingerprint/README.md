@@ -11,7 +11,8 @@ fingerprint := hasher.Hash(expr)
 One process-wide seed makes fingerprints comparable across hasher instances.
 The hasher retains its memo until discarded and is not safe for concurrent use.
 Inputs must remain immutable and acyclic. Fingerprints are runtime-only and must
-not be persisted.
+not be persisted. `Fingerprint.Compare` orders digests numerically for sorting;
+a zero comparison result identifies a candidate match, not expression equivalence.
 
 AND/OR hash sorted unique child digests, ignoring order and duplicate occurrences.
 Other children retain order and multiplicity. Grouping stays significant, and

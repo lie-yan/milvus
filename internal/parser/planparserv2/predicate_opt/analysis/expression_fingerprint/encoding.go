@@ -2,6 +2,7 @@
 package expression_fingerprint
 
 import (
+	"cmp"
 	"encoding/binary"
 	"hash/maphash"
 	"math"
@@ -15,6 +16,11 @@ import (
 type Fingerprint struct {
 	// Process-seeded digest, deliberately inaccessible to consumers.
 	digest uint64
+}
+
+// Orders runtime digests numerically; zero indicates a candidate match, not equivalence.
+func (f Fingerprint) Compare(other Fingerprint) int {
+	return cmp.Compare(f.digest, other.digest)
 }
 
 // Initialized once; mutable hashers remain operation-local.
