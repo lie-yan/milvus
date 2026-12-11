@@ -1,10 +1,10 @@
 # Expression fingerprint
 
-`Hasher` computes fingerprints of constructed immutable expressions and memoizes
+`ExpressionHasher` computes fingerprints of constructed immutable expressions and memoizes
 completed results by expression pointer. Its zero value is ready to use:
 
 ```go
-var hasher expression_fingerprint.Hasher
+var hasher expression_fingerprint.ExpressionHasher
 fingerprint := hasher.Hash(expr)
 ```
 

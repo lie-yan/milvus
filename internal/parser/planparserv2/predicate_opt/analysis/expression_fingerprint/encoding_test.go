@@ -9,7 +9,7 @@ import (
 
 func encoded(t *testing.T, domain uint64, fields ...string) Fingerprint {
 	t.Helper()
-	e := newFingerprintBuilder(domain)
+	e := newBasicHasher(domain)
 	for _, field := range fields {
 		e.string(field)
 	}
@@ -28,7 +28,7 @@ func TestFraming(t *testing.T) {
 		require.Equal(t, fp, encoded(t, 1, fields...))
 		require.NotEqual(t, fp, encoded(t, 2, fields...))
 	}
-	e := newFingerprintBuilder(1)
+	e := newBasicHasher(1)
 	e.uint64(0)
 	fp := e.result()
 	require.NotEqual(t, encoded(t, 1, "\x00\x00\x00\x00\x00\x00\x00\x00"), fp)
@@ -36,7 +36,7 @@ func TestFraming(t *testing.T) {
 
 func TestLocalCollisionInjection(t *testing.T) {
 	for _, value := range []string{"a", "b"} {
-		e := newFingerprintBuilder(1)
+		e := newBasicHasher(1)
 		e.finish = func(uint64) uint64 { return 0 }
 		e.string(value)
 		fp := e.result() // A zero digest is valid.

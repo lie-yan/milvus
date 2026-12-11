@@ -18,10 +18,10 @@ func integer(value int64) expressions.Expression {
 	return expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, value))
 }
 
-func TestHasherMemoAndLogicalSets(t *testing.T) {
+func TestExpressionHasherMemoAndLogicalSets(t *testing.T) {
 	a := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
 	b := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
-	var h Hasher
+	var h ExpressionHasher
 	for _, op := range []expressions.LogicalOperator{expressions.And, expressions.Or} {
 		left := expressions.NewLogicalExpression(op, []expressions.Expression{a, b, a})
 		right := expressions.NewLogicalExpression(op, []expressions.Expression{b, a})
@@ -38,14 +38,14 @@ func TestHasherMemoAndLogicalSets(t *testing.T) {
 		nested := expressions.NewLogicalExpression(op, []expressions.Expression{a, right})
 		require.NotEqual(t, fp, h.Hash(nested))
 	}
-	var independent Hasher
+	var independent ExpressionHasher
 	require.Equal(t, h.Hash(integer(7)), independent.Hash(integer(7)))
 	not := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{a})
 	require.NotEqual(t, h.Hash(a), h.Hash(not))
 }
 
-func TestHasherLiteralPayloads(t *testing.T) {
-	var h Hasher
+func TestExpressionHasherLiteralPayloads(t *testing.T) {
+	var h ExpressionHasher
 	for _, typ := range []*semantics.Type{semantics.Float32Type, semantics.Float64Type} {
 		positive := expressions.NewLiteralExpression(semantics.NewFloat(typ, 0))
 		negative := expressions.NewLiteralExpression(semantics.NewFloat(typ, math.Copysign(0, -1)))
@@ -79,8 +79,8 @@ func TestHasherLiteralPayloads(t *testing.T) {
 	require.NotEqual(t, h.Hash(makeArray(1)), h.Hash(makeArray(1, 1)))
 }
 
-func TestHasherExpressionVariants(t *testing.T) {
-	var h Hasher
+func TestExpressionHasherExpressionVariants(t *testing.T) {
+	var h ExpressionHasher
 	column := &planpb.ColumnInfo{FieldId: 7, DataType: schemapb.DataType_Int64}
 	a := expressions.NewReferenceExpression(column, semantics.Int64Type, "a")
 	b := expressions.NewReferenceExpression(column, semantics.Int64Type, "different label")

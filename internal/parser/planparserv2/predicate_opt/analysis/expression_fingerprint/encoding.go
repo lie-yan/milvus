@@ -27,7 +27,7 @@ const (
 )
 
 // Streams framed fields without buffering the complete encoding.
-type fingerprintBuilder struct {
+type basicHasher struct {
 	// Private mutable hasher using the immutable process seed.
 	hash maphash.Hash
 	// Local collision-injection seam; nil uses the unmodified digest.
@@ -35,15 +35,15 @@ type fingerprintBuilder struct {
 }
 
 // Initializes hashing for the selected structural domain.
-func newFingerprintBuilder(domain uint64) *fingerprintBuilder {
-	e := &fingerprintBuilder{}
+func newBasicHasher(domain uint64) *basicHasher {
+	e := &basicHasher{}
 	e.hash.SetSeed(processSeed)
 	e.uint64(domain)
 	return e
 }
 
 // Encodes a tagged fixed-width unsigned value in little-endian order.
-func (e *fingerprintBuilder) uint64(value uint64) {
+func (e *basicHasher) uint64(value uint64) {
 	var data [9]byte
 	data[0] = uintField
 	binary.LittleEndian.PutUint64(data[1:], value)
@@ -51,7 +51,7 @@ func (e *fingerprintBuilder) uint64(value uint64) {
 }
 
 // Encodes a tagged byte length followed by the string without a payload copy.
-func (e *fingerprintBuilder) string(value string) {
+func (e *basicHasher) string(value string) {
 	var header [9]byte
 	header[0] = stringField
 	binary.LittleEndian.PutUint64(header[1:], uint64(len(value)))
@@ -60,7 +60,7 @@ func (e *fingerprintBuilder) string(value string) {
 }
 
 // Returns the digest of the encoded fields.
-func (e *fingerprintBuilder) result() Fingerprint {
+func (e *basicHasher) result() Fingerprint {
 	digest := e.hash.Sum64()
 	if e.finish != nil {
 		digest = e.finish(digest)
@@ -69,63 +69,63 @@ func (e *fingerprintBuilder) result() Fingerprint {
 }
 
 // Encodes a Boolean discriminator.
-func (b *fingerprintBuilder) boolean(value bool) {
+func (e *basicHasher) boolean(value bool) {
 	if value {
-		b.uint64(1)
+		e.uint64(1)
 	} else {
-		b.uint64(0)
+		e.uint64(0)
 	}
 }
 
 // Includes the complete type, including nested nullability and ordered field names.
-func (b *fingerprintBuilder) typ(typ *semantics.Type) {
-	b.uint64(uint64(typ.Kind()))
-	b.boolean(typ.Nullable())
+func (e *basicHasher) typ(typ *semantics.Type) {
+	e.uint64(uint64(typ.Kind()))
+	e.boolean(typ.Nullable())
 	switch typ.Kind() {
 	case schemapb.DataType_VarChar:
 		bound, present := typ.MaxBytes()
-		b.boolean(present)
-		b.uint64(bound)
+		e.boolean(present)
+		e.uint64(bound)
 	case schemapb.DataType_Array:
 		element, _ := typ.Element()
-		b.typ(element)
+		e.typ(element)
 	case schemapb.DataType_Struct:
 		fields := typ.Fields()
-		b.uint64(uint64(len(fields)))
+		e.uint64(uint64(len(fields)))
 		for _, field := range fields {
-			b.string(field.Name)
-			b.typ(field.Type)
+			e.string(field.Name)
+			e.typ(field.Type)
 		}
 	}
 }
 
 // Encodes ordered literal content using the same stored float bits as Value.Equal.
-func (b *fingerprintBuilder) value(value *semantics.Value) {
-	b.boolean(value.IsNull())
+func (e *basicHasher) value(value *semantics.Value) {
+	e.boolean(value.IsNull())
 	if value.IsNull() {
 		return
 	}
 	switch value.Type().Kind() {
 	case schemapb.DataType_Bool:
-		b.boolean(value.Bool())
+		e.boolean(value.Bool())
 	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64:
-		b.uint64(uint64(value.Integer()))
+		e.uint64(uint64(value.Integer()))
 	case schemapb.DataType_Float, schemapb.DataType_Double:
-		b.uint64(math.Float64bits(value.Float()))
+		e.uint64(math.Float64bits(value.Float()))
 	case schemapb.DataType_VarChar:
-		b.string(value.VarChar())
+		e.string(value.VarChar())
 	case schemapb.DataType_Timestamptz:
-		b.uint64(uint64(value.UnixMicros()))
+		e.uint64(uint64(value.UnixMicros()))
 	case schemapb.DataType_Array:
-		b.uint64(uint64(value.ElementCount()))
+		e.uint64(uint64(value.ElementCount()))
 		for i := 0; i < value.ElementCount(); i++ {
-			b.value(value.ElementAt(i))
+			e.value(value.ElementAt(i))
 		}
 	case schemapb.DataType_Struct:
 		fields := value.Fields()
-		b.uint64(uint64(len(fields)))
+		e.uint64(uint64(len(fields)))
 		for _, field := range fields {
-			b.value(field)
+			e.value(field)
 		}
 	}
 }

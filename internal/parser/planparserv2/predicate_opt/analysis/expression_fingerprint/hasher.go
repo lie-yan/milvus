@@ -8,54 +8,54 @@ import (
 
 // Memoizes fingerprints of immutable expressions. The zero value is ready to use.
 // Retains expressions until discarded; not safe for concurrent use.
-type Hasher struct {
+type ExpressionHasher struct {
 	// Completed fingerprints keyed by expression occurrence.
 	memo map[expressions.Expression]Fingerprint
 }
 
 // Computes a fingerprint of a constructed, immutable, acyclic expression.
 // Matching fingerprints only select candidates; callers must verify matches.
-func (h *Hasher) Hash(expr expressions.Expression) Fingerprint {
+func (h *ExpressionHasher) Hash(expr expressions.Expression) Fingerprint {
 	if fp, ok := h.memo[expr]; ok {
 		return fp
 	}
 	if h.memo == nil {
 		h.memo = make(map[expressions.Expression]Fingerprint)
 	}
-	builder := newFingerprintBuilder(uint64(expr.Kind()))
-	builder.typ(expr.Type())
+	encoder := newBasicHasher(uint64(expr.Kind()))
+	encoder.typ(expr.Type())
 	unordered := false
 	switch e := expr.(type) {
 	case *expressions.LiteralExpression:
-		builder.string(e.TemplateVariableName())
-		builder.value(e.Value())
+		encoder.string(e.TemplateVariableName())
+		encoder.value(e.Value())
 	case *expressions.ReferenceExpression:
 		// Column identity includes the nested path and element scope.
 		carrier, _ := e.ToExpr()
 		column := carrier.GetColumnExpr().Info
-		builder.uint64(uint64(column.FieldId))
-		builder.uint64(uint64(len(column.NestedPath)))
+		encoder.uint64(uint64(column.FieldId))
+		encoder.uint64(uint64(len(column.NestedPath)))
 		for _, part := range column.NestedPath {
-			builder.string(part)
+			encoder.string(part)
 		}
-		builder.boolean(column.IsElementLevel)
+		encoder.boolean(column.IsElementLevel)
 	case *expressions.CallExpression:
 		handle := e.Handle()
-		builder.string(handle.Namespace())
-		builder.string(handle.Name())
+		encoder.string(handle.Namespace())
+		encoder.string(handle.Name())
 		signature := handle.Signature()
-		builder.typ(signature.ResultType())
-		builder.uint64(uint64(signature.ArgumentCount()))
+		encoder.typ(signature.ResultType())
+		encoder.uint64(uint64(signature.ArgumentCount()))
 		for i := 0; i < signature.ArgumentCount(); i++ {
-			builder.typ(signature.ArgumentTypeAt(i))
+			encoder.typ(signature.ArgumentTypeAt(i))
 		}
 	case *expressions.LogicalExpression:
-		builder.uint64(uint64(e.Operator()))
+		encoder.uint64(uint64(e.Operator()))
 		unordered = e.Operator() == expressions.And || e.Operator() == expressions.Or
 	case *expressions.SpecialFormExpression:
-		builder.uint64(uint64(e.Form()))
+		encoder.uint64(uint64(e.Form()))
 	case *expressions.ElementFilterExpression:
-		builder.string(e.StructName())
+		encoder.string(e.StructName())
 	case *expressions.OpaqueExpression:
 		// Intentionally coarse: exact matching must check occurrence identity.
 	}
@@ -67,11 +67,11 @@ func (h *Hasher) Hash(expr expressions.Expression) Fingerprint {
 		slices.Sort(children)
 		children = slices.Compact(children)
 	}
-	builder.uint64(uint64(len(children)))
+	encoder.uint64(uint64(len(children)))
 	for _, child := range children {
-		builder.uint64(child)
+		encoder.uint64(child)
 	}
-	fp := builder.result()
+	fp := encoder.result()
 	h.memo[expr] = fp
 	return fp
 }
