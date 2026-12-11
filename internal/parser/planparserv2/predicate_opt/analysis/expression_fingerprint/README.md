@@ -1,32 +1,29 @@
 # Expression fingerprint
 
-Infrastructure for reusable structural analysis of immutable predicate expressions.
-Process-seeded encoding and comparable fingerprints are implemented. Expression
-traversal and exact comparison are pending. There is no budget API or accounting.
+`Hasher` computes fingerprints of constructed immutable expressions and memoizes
+completed results by expression pointer. Its zero value is ready to use:
 
-The package will compute Merkle-style fingerprints to select candidate matches and
-verify them with an exact structural comparator. Equal fingerprints alone never
-prove a match. One seed is initialized for the process lifetime. Independent calls produce
-comparable fingerprints within that process; fingerprints are not persisted.
+```go
+var hasher expression_fingerprint.Hasher
+fingerprint := hasher.Hash(expr)
+```
 
-AND/OR children are unordered sets: both permutation and duplicate occurrences
-are ignored. Other children remain ordered. Grouping remains significant:
-`AND(a, AND(b,c))` differs from `AND(a,b,c)`, and `AND(a,a)` differs from `a`.
-Source expressions retain their original children, order and multiplicity.
+One process-wide seed makes fingerprints comparable across hasher instances.
+The hasher retains its memo until discarded and is not safe for concurrent use.
+Inputs must remain immutable and acyclic. Fingerprints are runtime-only and must
+not be persisted.
 
-The package will depend on expression, type, value and function-handle contracts.
-It must not depend on concrete rewriters or decide whether a rewrite is safe.
-It will leave existing `Expression.Equal` behavior unchanged and never evaluate
-functions or traverse opaque native payloads.
+AND/OR hash sorted unique child digests, ignoring order and duplicate occurrences.
+Other children retain order and multiplicity. Grouping stays significant, and
+source expressions are never reordered or deduplicated.
 
-Implementation proceeds through process-seed and encoding infrastructure, type/value support,
-ordered expression support, AND/OR set matching and verification before
-any factoring consumer is introduced. Each stage includes its own tests, including hash collisions.
+Type and literal-value encoding are private helpers. Complete types distinguish
+widths, nullability and VARCHAR bounds. Floats use the stored float64 bits, as
+Value.Equal does for both widths; signed zero remains distinct.
 
-The detailed design and numbered review steps are maintained in
-`private-docs/Working/predicate-opt-legacy-rewriter-migration/02_2_1_expression_fingerprint.md`
-and `02_2_1_expression_fingerprint_rollout.md` in the same working folder.
-
-Traversal caches belong to individual operations. There is no session identity or
-process-wide object registry. Exact verification checks function/context and opaque
-occurrence identity even where the hash deliberately uses a coarser projection.
+Equal fingerprints only identify candidates. Call contexts/catalog identities,
+opaque occurrence identity and derived column metadata deliberately do not enter
+the hash; consumers must check them when confirming a match. Opaque payloads are
+never traversed. The utility does not provide an equality framework or authorize
+rewrites. There are no sessions, budgets, semantic-node models or public type/value
+analysis APIs.
