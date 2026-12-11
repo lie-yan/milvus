@@ -110,7 +110,7 @@ func cleanupComparisonSupported(metadata *functions.FunctionMetadata, left, righ
 		metadata.NullPolicyAt(0) == functionutils.PropagateNull && metadata.NullPolicyAt(1) == functionutils.PropagateNull
 }
 
-// Admits the original literal candidate list before inspecting the target and resolving each equality.
+// Admits the original candidate list before checking the target and required equality signatures.
 func (a *BooleanCleanupAnalyzer) canOmitMembership(node *expressions.SpecialFormExpression) (bool, error) {
 	if node.Form() != expressions.In || node.ChildCount() < 2 {
 		return false, nil
@@ -125,8 +125,13 @@ func (a *BooleanCleanupAnalyzer) canOmitMembership(node *expressions.SpecialForm
 		return false, err
 	}
 	left := node.ChildAt(0).Type()
+	var previous *semantics.Type
 	for i := 1; i < node.ChildCount(); i++ {
 		right := node.ChildAt(i).Type()
+		// The target and catalog are fixed; an identical signature has the same safety result.
+		if previous != nil && previous.Equal(right) {
+			continue
+		}
 		handle, err := a.functionContext.ComparisonFunction(functionutils.Equal, left, right)
 		if err != nil {
 			return false, merr.Wrapf(err, "Boolean cleanup: IN candidate %d equality", i-1)
@@ -137,6 +142,7 @@ func (a *BooleanCleanupAnalyzer) canOmitMembership(node *expressions.SpecialForm
 		}
 		// The concrete catalog owns operator identity and binding validation.
 		admitted = cleanupComparisonSupported(metadata, left, right) && admitted
+		previous = right
 	}
 	return admitted, nil
 }

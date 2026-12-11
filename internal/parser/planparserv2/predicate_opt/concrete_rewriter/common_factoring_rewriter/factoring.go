@@ -167,6 +167,17 @@ func flattenRegion(node *expressions.LogicalExpression) *expressions.LogicalExpr
 	if node.Operator() == expressions.Not {
 		return node
 	}
+	// Avoid building a child slice when this region is already flat.
+	nested := false
+	for i := 0; i < node.ChildCount(); i++ {
+		if group, ok := node.ChildAt(i).(*expressions.LogicalExpression); ok && group.Operator() == node.Operator() {
+			nested = true
+			break
+		}
+	}
+	if !nested {
+		return node
+	}
 	var children []expressions.Expression
 	var appendChild func(expressions.Expression)
 	appendChild = func(child expressions.Expression) {
