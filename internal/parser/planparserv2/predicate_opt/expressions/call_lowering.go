@@ -259,7 +259,7 @@ func (e *CallExpression) exportArrayContains(name functionutils.BuiltInFunctionN
 	if assertions.Enabled {
 		assertions.True(e.typ.Equal(semantics.BoolType.WithNullability(e.arguments[0].Type().Nullable())), "expected native containment result Type")
 	}
-	node := &planpb.JSONContainsExpr{ColumnInfo: column, ElementsSameType: true}
+	node := &planpb.JSONContainsExpr{ColumnInfo: column, ElementsSameType: true, TemplateVariableName: literal.TemplateVariableName()}
 	values := []*semantics.Value{literal.Value()}
 	if name == functionutils.BuiltInArrayContains {
 		if !literal.Type().Equal(element) {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -13,6 +14,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
 // Creates independent catalogs with optional missing, ambiguous or semantically incompatible targets.
@@ -174,4 +176,48 @@ func TestNormalizationRetainsRebuiltCall(t *testing.T) {
 	require.Same(t, input, call.ChildAt(0))
 	require.Equal(t, 2, rule.visits)
 	require.Zero(t, evaluations)
+}
+
+// Exercise normalization through export, with both ordinary and template literals.
+func TestArrayMembershipNormalizationProvenance(t *testing.T) {
+	for _, name := range []string{"", "ids"} {
+		t.Run("template="+name, func(t *testing.T) {
+			value := semantics.NewInteger(semantics.Int64Type, 424242)
+			array := semantics.NewArrayType(value.Type(), false)
+			input := expressions.NewReferenceExpression(&planpb.ColumnInfo{
+				FieldId: 100, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64,
+			}, array, "items")
+			values := semantics.NewArray(array, []*semantics.Value{value})
+			candidates := expressions.NewLiteralExpression(values)
+			if name != "" {
+				candidates = expressions.NewTemplateLiteralExpression(values, name)
+			}
+			evaluations := 0
+			ctx := normalizationContext(value.Type(), 1, false, false, &evaluations)
+			source := normalizationCall(t, ctx, input, candidates)
+			tree := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayMembershipNormalizationRewriter())
+			result, err := tree.Rewrite(source, struct{}{})
+			require.NoError(t, err)
+			literal := result.ChildAt(1).(*expressions.LiteralExpression)
+			require.Equal(t, name, literal.TemplateVariableName())
+			require.True(t, value.Equal(literal.Value()))
+			require.True(t, source.Type().Equal(result.Type()))
+			require.Same(t, input, result.ChildAt(0))
+			before, err := source.ToExpr()
+			require.NoError(t, err)
+			after, err := result.ToExpr()
+			require.NoError(t, err)
+			require.Equal(t, planpb.JSONContainsExpr_ContainsAny, before.GetJsonContainsExpr().Op)
+			require.Equal(t, planpb.JSONContainsExpr_Contains, after.GetJsonContainsExpr().Op)
+			require.Equal(t, name, before.GetJsonContainsExpr().TemplateVariableName)
+			require.Equal(t, name, after.GetJsonContainsExpr().TemplateVariableName)
+			require.Len(t, after.GetJsonContainsExpr().Elements, 1)
+			require.Equal(t, int64(424242), after.GetJsonContainsExpr().Elements[0].GetInt64Val())
+			require.Same(t, candidates, source.ChildAt(1))
+			again, err := tree.Rewrite(result, struct{}{})
+			require.NoError(t, err)
+			require.Same(t, result, again)
+			require.Zero(t, evaluations)
+		})
+	}
 }

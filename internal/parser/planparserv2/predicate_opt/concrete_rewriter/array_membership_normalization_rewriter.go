@@ -80,7 +80,14 @@ func normalizeSingletonMembership(call *expressions.CallExpression) (expressions
 	if !membershipMetadataSupported(target, functionutils.BuiltInArrayContains) {
 		return call, nil
 	}
-	candidate := expressions.NewLiteralExpression(literal.Value().ElementAt(0))
+	// The sole element has the same provenance as its containing literal.
+	value := literal.Value().ElementAt(0)
+	var candidate *expressions.LiteralExpression
+	if name := literal.TemplateVariableName(); name != "" {
+		candidate = expressions.NewTemplateLiteralExpression(value, name)
+	} else {
+		candidate = expressions.NewLiteralExpression(value)
+	}
 	replacement, err := expressions.NewCallExpression(ctx, handle, []expressions.Expression{input, candidate})
 	if err != nil {
 		return nil, err
