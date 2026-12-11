@@ -96,14 +96,7 @@ func (r *CommonFactoringRewriter) absorbs(subset, superset absorptionGroup) bool
 		return false
 	}
 	for _, factor := range subset.factors {
-		matched := false
-		for _, candidate := range superset.factors {
-			if r.admission.matcher.hash(factor) == r.admission.matcher.hash(candidate) && factor.EquivalentConservatively(candidate) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if !r.admission.matcher.contains(superset.factors, factor) {
 			return false
 		}
 	}

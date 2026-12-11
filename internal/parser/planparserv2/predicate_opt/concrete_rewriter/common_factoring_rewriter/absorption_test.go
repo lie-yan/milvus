@@ -40,6 +40,8 @@ func TestAbsorptionGroups(t *testing.T) {
 			name         string
 			source, want expressions.Expression
 		}{
+			{"no absorption but common factor", join(ab, group(a, c)), group(a, join(b, c))},
+			{"incomplete subset can still factor", join(group(a, logical(expressions.Not, b)), group(a, c)), group(a, join(logical(expressions.Not, b), c))},
 			{"singleton", join(a, group(sameA, b)), a},
 			{"later subset", join(group(a, b), sameA), sameA},
 			{"multi predicate", join(ab, abc), ab},
@@ -54,12 +56,10 @@ func TestAbsorptionGroups(t *testing.T) {
 			{"outer NOT", logical(expressions.Not, join(a, group(a, b))), logical(expressions.Not, a)},
 		}
 		for _, source := range []expressions.Expression{
-			join(ab, group(a, c)), // No subset.
-			join(a, group(b, c)),  // A collision must not create a subset.
+			join(a, group(b, c)), // A collision must not create a subset.
 			join(a, group(a, opaque)),
-			join(group(a, logical(expressions.Not, b)), group(a, c)), // Eligible parts alone are insufficient.
-			join(a, group(a, absorptionPredicate(t, 2, true))),       // Complete type would narrow.
-			join(opaque, opaque), // Unsupported identities are not admitted.
+			join(a, group(a, absorptionPredicate(t, 2, true))), // Complete type would narrow.
+			join(opaque, opaque),                               // Unsupported identities are not admitted.
 		} {
 			cases = append(cases, struct {
 				name         string

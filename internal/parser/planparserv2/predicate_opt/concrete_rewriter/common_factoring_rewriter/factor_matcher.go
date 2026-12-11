@@ -18,10 +18,11 @@ func newFactorMatcher() *factorMatcher {
 	return &factorMatcher{hash: hasher.Hash}
 }
 
-// Finds an exact counterpart; matches may be reused because multiplicity is ignored.
+// Filters by fingerprint and confirms an exact counterpart, ignoring multiplicity.
 func (m *factorMatcher) contains(candidates []expressions.Expression, target expressions.Expression) bool {
+	targetHash := m.hash(target)
 	for _, candidate := range candidates {
-		if candidate.EquivalentConservatively(target) {
+		if m.hash(candidate) == targetHash && candidate.EquivalentConservatively(target) {
 			return true
 		}
 	}

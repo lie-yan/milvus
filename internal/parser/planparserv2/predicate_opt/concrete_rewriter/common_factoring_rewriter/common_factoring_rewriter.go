@@ -7,7 +7,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 )
 
-// Removes absorbed groups while preserving computation safety and complete types.
+// Absorbs redundant groups and extracts shared scalar factors without changing complete types.
 // Retains fingerprint memoization for its lifetime; not safe for concurrent use.
 type CommonFactoringRewriter struct {
 	rewriter.BaseExpressionRewriter[struct{}]
@@ -22,15 +22,21 @@ func NewCommonFactoringRewriter(context *functioncontext.FunctionContext) *Commo
 	return &CommonFactoringRewriter{admission: newFactorAdmission(context)}
 }
 
-// Applies absorption after child rewrites, retaining child changes on a local miss.
+// Flattens regions, rewrites children, then applies absorption before extraction.
 func (r *CommonFactoringRewriter) RewriteLogical(node *expressions.LogicalExpression, context struct{}, tree *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
-	rebuilt, err := tree.DefaultRewrite(node, context)
+	rebuilt, err := tree.DefaultRewrite(flattenRegion(node), context)
 	if err != nil {
 		return utils.Optional[expressions.Expression]{}, err
 	}
-	result, err := r.absorb(rebuilt.(*expressions.LogicalExpression))
+	result, err := r.absorb(flattenRegion(rebuilt.(*expressions.LogicalExpression)))
 	if err != nil {
 		return utils.Optional[expressions.Expression]{}, err
+	}
+	if group, ok := result.(*expressions.LogicalExpression); ok {
+		result, err = r.extract(group)
+		if err != nil {
+			return utils.Optional[expressions.Expression]{}, err
+		}
 	}
 	return utils.Some(result), nil
 }
