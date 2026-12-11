@@ -33,6 +33,12 @@ func TestFunctionHandle(t *testing.T) {
 	equal := &FunctionHandle{catalog: catalog, index: 0, metadata: metadata([]*semantics.Type{semantics.NewVarCharType(&bound, false), text}, semantics.BoolType, "other display")}
 	require.True(t, handle.Equal(equal))
 	require.True(t, equal.Equal(handle))
+	for _, candidate := range []*FunctionHandle{handle, equal} {
+		matched := false
+		allocations := testing.AllocsPerRun(100, func() { matched = handle.Equal(candidate) })
+		require.True(t, matched)
+		require.Zero(t, allocations)
+	}
 	bound = 64
 	for _, different := range []*FunctionHandle{
 		{catalog: foreign, index: 0, metadata: handle.metadata},
@@ -40,9 +46,34 @@ func TestFunctionHandle(t *testing.T) {
 		{catalog: catalog, index: 0, metadata: metadata([]*semantics.Type{semantics.NewVarCharType(&bound, false), text}, semantics.BoolType, "")},
 		{catalog: catalog, index: 0, metadata: metadata(arguments, semantics.BoolTypeNullable, "")},
 		{catalog: catalog, index: 0, metadata: metadata([]*semantics.Type{text.WithNullability(true), text}, semantics.BoolType, "")},
+		{catalog: catalog, index: 0, metadata: metadata([]*semantics.Type{text, text.WithNullability(true)}, semantics.BoolType, "")},
 		{catalog: catalog, index: 0, metadata: metadata([]*semantics.Type{text}, semantics.BoolType, "")},
 	} {
 		require.False(t, handle.Equal(different))
 		require.False(t, different.Equal(handle))
+	}
+}
+
+func BenchmarkFunctionHandleEqual(b *testing.B) {
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{catalogDeclaration("n")})
+	bound := uint64(32)
+	text := semantics.NewVarCharType(&bound, false)
+	left, err := catalog.ComparisonFunction(functionutils.Equal, []*semantics.Type{text, text})
+	require.NoError(b, err)
+	right, err := catalog.ComparisonFunction(functionutils.Equal, []*semantics.Type{text, text})
+	require.NoError(b, err)
+	require.NotSame(b, left, right)
+	for _, tc := range []struct {
+		name  string
+		other *FunctionHandle
+	}{{"same_pointer", left}, {"equal_signature", right}} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if !left.Equal(tc.other) {
+					b.Fatal("equal handles compared unequal")
+				}
+			}
+		})
 	}
 }

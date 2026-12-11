@@ -23,6 +23,9 @@ func (h *FunctionHandle) Signature() *functions.FunctionSignature { return h.met
 
 // Compares catalog identity, canonical entry and complete concrete signature.
 func (h *FunctionHandle) Equal(other *FunctionHandle) bool {
+	if h == other {
+		return true
+	}
 	if h.catalog != other.catalog || h.index != other.index {
 		return false
 	}
@@ -30,8 +33,8 @@ func (h *FunctionHandle) Equal(other *FunctionHandle) bool {
 	if left.ArgumentCount() != right.ArgumentCount() || !left.ResultType().Equal(right.ResultType()) {
 		return false
 	}
-	for i, argument := range left.ArgumentTypes() {
-		if !argument.Equal(right.ArgumentTypeAt(i)) {
+	for i := 0; i < left.ArgumentCount(); i++ {
+		if !left.ArgumentTypeAt(i).Equal(right.ArgumentTypeAt(i)) {
 			return false
 		}
 	}
