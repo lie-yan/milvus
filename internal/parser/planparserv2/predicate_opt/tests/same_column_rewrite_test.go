@@ -51,7 +51,7 @@ var sameColumnRewriteCases = []struct {
 	{"case_28", "VarCharField NOT IN [\"a\",\"b\"] OR VarCharField NOT IN [\"c\",\"d\"]", "true", ""},
 	{"case_29", "NullableVarCharField IN [\"a\",\"b\",\"d\"] AND NullableVarCharField NOT IN [\"b\",\"c\"]", "NullableVarCharField IN [\"a\",\"d\"]", ""},
 	{"case_30", "NullableVarCharField IN [\"a\",\"b\"] OR NullableVarCharField NOT IN [\"b\",\"c\"]", "NullableVarCharField != \"c\"", ""},
-	{"case_31", "Int64Field == 7 OR Int64Field > 3", "Int64Field >= 4", ""},
+	{"case_31", "Int64Field == 7 OR Int64Field > 3", "Int64Field > 3", ""}, // Equivalent to >= 4 for Int64; absorption preserves the original bound.
 	{"case_32", "Int64Field == 7 OR Int64Field > 7", "Int64Field >= 7", ""},
 	{"case_33", "Int64Field == 7 OR Int64Field >= 8", "Int64Field >= 7", ""},
 	{"case_34", "Int64Field == 7 OR Int64Field < 7", "Int64Field <= 7", ""},

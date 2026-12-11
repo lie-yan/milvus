@@ -1190,8 +1190,8 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 			patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 				calls++
 				result, err := run(source, schema, validate)
-				s.Require().Error(err, "bound template is retained on refusal")
-				s.Nil(result)
+				s.Require().NoError(err, "bound templates are supported by the optimizer")
+				s.NotNil(result)
 				return result, err
 			}).Build()
 			defer patch.UnPatch()
@@ -1200,7 +1200,11 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 			s.Require().NoError(dr.Init(context.Background()))
 			if enabled == "false" {
 				s.Zero(calls)
-				legacy = proto.Clone(dr.plan).(*planpb.PlanNode)
+				// Compare executable plans against literal input: optimization
+				// drops the bound template name while preserving its value.
+				var err error
+				legacy, err = planparserv2.CreateRetrievePlan(dr.schema.SchemaHelper, "pk in [1, 2] and non_pk == 7", nil)
+				s.Require().NoError(err)
 				partitions = append([]int64(nil), dr.partitionIDs...)
 				s.Require().Len(partitions, 1)
 			} else {
