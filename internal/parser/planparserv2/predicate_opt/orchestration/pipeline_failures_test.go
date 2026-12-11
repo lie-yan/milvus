@@ -78,12 +78,12 @@ func TestPipelineRewriteAndExportFailureFallback(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{})
 	require.NoError(t, err)
 	source := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
-	for fail := 1; fail <= 7; fail++ {
+	for fail := 1; fail <= 8; fail++ {
 		t.Run(fmt.Sprintf("pass_%d", fail), func(t *testing.T) {
 			injected := merr.WrapErrServiceInternalMsg("injected pass failure")
 			var order []int
-			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, 7)
-			for i := 1; i <= 7; i++ {
+			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)
+			for i := 1; i <= 8; i++ {
 				rule := trackingRule{id: i, order: &order}
 				if i == fail {
 					rule.err = injected
@@ -98,10 +98,10 @@ func TestPipelineRewriteAndExportFailureFallback(t *testing.T) {
 			require.ErrorIs(t, err, injected)
 			require.Equal(t, merr.Code(injected), merr.Code(err))
 			require.ErrorContains(t, err, fmt.Sprintf("predicate orchestration: rewrite: predicate rewrite pass %d", fail))
-			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7}[:fail], order)
+			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}[:fail], order)
 			order = nil
 			require.Same(t, source, Apply(source, helper, validate))
-			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7}[:fail], order)
+			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}[:fail], order)
 		})
 	}
 	t.Run("unsupported export shape", func(t *testing.T) {

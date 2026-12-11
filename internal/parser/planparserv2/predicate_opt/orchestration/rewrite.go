@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
+	factoring "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/common_factoring_rewriter"
 	merge "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/domain_merge_rewriter"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/scoped_contextual_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
@@ -12,7 +13,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// Optimize applies seven passes once before validated export under RoundTrip's immutable-candidate contract.
+// Optimize applies eight passes once before validated export.
 func Optimize(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 	return attempt(source, schema, validate, rewrite)
 }
@@ -30,6 +31,7 @@ func rewriteRules(context *functioncontext.FunctionContext) []rewriter.Expressio
 		cr.NewLogicalFlatteningRewriter(),
 		merge.NewDomainMergeRewriter(context),
 		cr.NewBooleanCleanupRewriter(context),
+		factoring.NewCommonFactoringRewriter(context),
 		cr.NewArrayMembershipNormalizationRewriter(),
 		cr.NewArrayExclusionGroupingRewriter(),
 	}
