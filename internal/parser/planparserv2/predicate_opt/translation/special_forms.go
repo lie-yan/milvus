@@ -24,7 +24,7 @@ func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semant
 	arguments := make([]expressions.Expression, 1, len(source.Values)+1)
 	arguments[0] = reference
 	for _, value := range source.Values {
-		literal, err := translateInlineLiteral(value, reference.Type())
+		literal, err := translateInlineLiteral(value, reference.Type(), source.TemplateVariableName)
 		if err != nil {
 			return nil, err
 		}

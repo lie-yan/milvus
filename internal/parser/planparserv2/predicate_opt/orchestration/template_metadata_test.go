@@ -54,7 +54,8 @@ func TestOptimizeBoundTemplateMetadata(t *testing.T) {
 	}
 }
 
-// Singleton and mixed-origin membership use the same optimizations as literals.
+// Template membership retains provenance instead of entering domain merges.
+// Removing provenance and normalizing again recovers the literal-only result.
 func TestOptimizeBoundTemplateMembership(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64}}})
 	require.NoError(t, err)
@@ -83,7 +84,14 @@ func TestOptimizeBoundTemplateMembership(t *testing.T) {
 				clearTemplateMetadata(plain.ProtoReflect())
 				expected, err := Optimize(plain, helper, func(*planpb.Expr) error { return nil })
 				require.NoError(t, err)
-				require.True(t, proto.Equal(expected, candidate), "%s, right=%q, singleton=%v", op, rightName, singleton)
+				withoutNames := proto.Clone(candidate).(*planpb.Expr)
+				clearTemplateMetadata(withoutNames.ProtoReflect())
+				normalized, err := Optimize(withoutNames, helper, func(*planpb.Expr) error { return nil })
+				require.NoError(t, err)
+				require.True(t, proto.Equal(expected, normalized), "%s, right=%q, singleton=%v", op, rightName, singleton)
+				if !singleton {
+					require.True(t, proto.Equal(source, candidate), "template atoms should bypass domain merging")
+				}
 			}
 		}
 	}

@@ -83,11 +83,17 @@ func TestBuiltinBoundTemplates(t *testing.T) {
 				require.True(t, proto.Equal(control.GetJsonContainsExpr(), payload))
 				return
 			}
-			require.True(t, proto.Equal(control, candidate))
+			if tc.name == "term" || tc.name == "singleton" {
+				// Named membership stays intact rather than entering domain merges.
+				require.Equal(t, "ids", candidate.GetTermExpr().GetTemplateVariableName())
+				require.True(t, proto.Equal(source, candidate))
+			} else {
+				require.True(t, proto.Equal(control, candidate))
+			}
 			context := boundTemplateEvaluationContext()
 			translator := translation.NewTranslator(helper, context)
 			evaluator := interpreter.NewExpressionInterpreterWithFunctionContext(context)
-			for _, stage := range []*planpb.Expr{source, candidate} {
+			for _, stage := range []*planpb.Expr{source, candidate, control} {
 				root, err := translator.FromExpr(stage, semantics.BoolType)
 				require.NoError(t, err)
 				values := []*semantics.Value{semantics.NewNull(semantics.Int64TypeNullable)}

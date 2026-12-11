@@ -11,7 +11,7 @@ import (
 )
 
 // Constructs a present scalar under a matching contextual Type; Value constructors assert domain and representability preconditions.
-func translateLiteral(source *planpb.GenericValue, typ *semantics.Type) (expressions.Expression, error) {
+func translateLiteral(source *planpb.GenericValue, typ *semantics.Type, templateName string) (expressions.Expression, error) {
 	assertions.True(source != nil && source.Val != nil, "expected a present native value")
 	assertions.True(typ != nil, "expected a complete literal Type")
 	var value *semantics.Value
@@ -37,13 +37,16 @@ func translateLiteral(source *planpb.GenericValue, typ *semantics.Type) (express
 	if !expressions.LiteralEncodable(value) {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported native literal encoding")
 	}
+	if templateName != "" {
+		return expressions.NewTemplateLiteralExpression(value, templateName), nil
+	}
 	return expressions.NewLiteralExpression(value), nil
 }
 
 // Materializes an inline present value in the field domain, removing only outer nullability.
-func translateInlineLiteral(source *planpb.GenericValue, fieldType *semantics.Type) (expressions.Expression, error) {
+func translateInlineLiteral(source *planpb.GenericValue, fieldType *semantics.Type, templateName string) (expressions.Expression, error) {
 	assertions.True(fieldType != nil, "expected a resolved field Type")
-	return translateLiteral(source, fieldType.WithNullability(false))
+	return translateLiteral(source, fieldType.WithNullability(false), templateName)
 }
 
 // Supplies the parser's default numeric literal domain when no contextual Type is provided.
