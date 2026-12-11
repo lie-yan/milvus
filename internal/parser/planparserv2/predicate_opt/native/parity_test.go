@@ -94,6 +94,9 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		name, text          string
 		trueRows, falseRows []int64
 	}{
+		{"factoring or", "(x > 1 and pk == 3) or (x > 1 and pk == 4)", []int64{3, 4}, []int64{0, 1, 2, 5, 6, 7}},
+		{"factoring and", "(x > 1 or pk == 1) and (x > 1 or pk == 2)", []int64{3, 4, 5, 6}, []int64{0, 1, 2}},
+		{"factoring absorption", "x > 1 or (x > 1 and pk == 3)", []int64{3, 4, 5, 6}, []int64{0, 1, 2}},
 		{"columns less", "x < pk", []int64{0, 1, 2, 3}, []int64{4, 5, 6}},
 		{"columns reversed", "pk < x", []int64{4, 5, 6}, []int64{0, 1, 2, 3}},
 		{"closed range", "0 <= x <= 2", []int64{1, 2, 3}, []int64{0, 4, 5, 6}},

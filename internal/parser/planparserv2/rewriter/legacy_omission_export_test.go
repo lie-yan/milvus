@@ -8,13 +8,13 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
-// OmitLegacyRulesForTest bypasses selected scalar rules or constant cleanup in the real visitor,
+// OmitLegacyRulesForTest bypasses selected scalar rules, constant cleanup or factoring in the real visitor,
 // including recursive calls from factoring. It leaves normalization, traversal,
 // other rules and configuration reads intact. Tests using it must not run in parallel.
 // The returned counters distinguish an omitted invocation from an unreachable rule.
 // Structural helpers and mixed-purpose unary traversal deliberately have no blanket hook:
 // bypassing those functions would also remove responsibilities outside the candidate.
-func OmitLegacyRulesForTest(t *testing.T, ids ...string) map[string]int {
+func OmitLegacyRulesForTest(t testing.TB, ids ...string) map[string]int {
 	t.Helper()
 	methods := map[string]interface{}{
 		"C01": (*visitor).combineOrEqualsToIn,
@@ -38,6 +38,15 @@ func OmitLegacyRulesForTest(t *testing.T, ids ...string) map[string]int {
 		calls[id] = 0
 		var patch *mockey.Mocker
 		switch id {
+		case "factor_or", "factor_and":
+			target := (*visitor).factorCommonOrPredicates
+			if id == "factor_and" {
+				target = (*visitor).factorCommonAndPredicates
+			}
+			patch = mockey.Mock(target).To(func(_ *visitor, _ []*planpb.Expr) *planpb.Expr {
+				calls[id]++
+				return nil
+			}).Build()
 		case "C10":
 			patch = mockey.Mock(combineAndRangePredicates).To(func(parts []*planpb.Expr, _ func(*planpb.ColumnInfo) bool) []*planpb.Expr {
 				calls[id]++
