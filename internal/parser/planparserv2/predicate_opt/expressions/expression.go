@@ -44,6 +44,9 @@ type Expression interface {
 	WithChildren(children []Expression) (Expression, error)
 	// Compares typed semantic structure independently of native representation; this is not algebraic equivalence.
 	Equal(other Expression) bool
+	// Compares recursively with AND/OR children as unordered sets; other operands stay ordered.
+	// Preserves grouping and does not imply rewrite safety.
+	EquivalentConservatively(other Expression) bool
 	// Returns diagnostic text, not serialization or an identity key.
 	String() string
 	// Exports a potentially shared native representation; clone before mutation if retaining the expression.

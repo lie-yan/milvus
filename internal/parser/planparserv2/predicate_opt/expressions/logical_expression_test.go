@@ -75,6 +75,7 @@ func TestLogicalRebuilding(t *testing.T) {
 	swapped, err := expression.WithChildren([]Expression{b, a})
 	require.NoError(t, err)
 	require.False(t, expression.Equal(swapped))
+	require.True(t, expression.EquivalentConservatively(swapped))
 	otherOperator := NewLogicalExpression(Or, []Expression{a, b})
 	require.False(t, expression.Equal(otherOperator))
 	for _, children := range [][]Expression{{a}, {a, integer}, {a, nullable}} {
@@ -201,5 +202,31 @@ func TestLogicalConstructionAssertions(t *testing.T) {
 		{Not, []Expression{integer}},
 	} {
 		require.Panics(t, func() { NewLogicalExpression(test.op, test.children) })
+	}
+}
+
+// Order and duplicate counts do not affect AND/OR equivalence; nesting still does.
+func TestLogicalSetEquivalence(t *testing.T) {
+	ref := func(id int64) Expression {
+		return NewReferenceExpression(&planpb.ColumnInfo{FieldId: id, DataType: schemapb.DataType_Bool}, semantics.BoolType, "")
+	}
+	a, b, c := ref(1), ref(2), ref(3)
+	for _, op := range []LogicalOperator{And, Or} {
+		t.Run(op.String(), func(t *testing.T) {
+			node := func(children ...Expression) Expression { return NewLogicalExpression(op, children) }
+			left, right := node(a, b, a), node(ref(2), ref(1))
+			require.True(t, left.EquivalentConservatively(right))
+			require.True(t, right.EquivalentConservatively(left))
+			require.True(t, node(a, a).EquivalentConservatively(node(ref(1), a, a)))
+			require.False(t, node(a, a).EquivalentConservatively(node(a, b)))
+			require.False(t, node(a, b).EquivalentConservatively(node(a, a)))
+			require.False(t, node(a, b).EquivalentConservatively(node(a, c)))
+			require.False(t, node(a, node(b, c)).EquivalentConservatively(node(a, b, c)))
+			require.False(t, node(a, a).EquivalentConservatively(a))
+			require.True(t, NewLogicalExpression(Not, []Expression{left}).EquivalentConservatively(NewLogicalExpression(Not, []Expression{right})))
+			require.Equal(t, 3, left.ChildCount())
+			require.Same(t, a, left.ChildAt(0))
+			require.Same(t, b, left.ChildAt(1))
+		})
 	}
 }
