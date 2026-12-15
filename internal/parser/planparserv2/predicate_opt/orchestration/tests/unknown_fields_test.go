@@ -1,4 +1,4 @@
-package orchestration
+package tests
 
 import (
 	"fmt"
@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
@@ -93,7 +94,9 @@ func walkUnknownMessages(message protoreflect.Message, path string, visit func(s
 // populated nested messages. Injection survives a wire roundtrip before Optimize.
 func TestUnknownFieldsAllVariants(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
-		{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64}, {FieldID: 101, Name: "other", DataType: schemapb.DataType_Int64}, {FieldID: 102, Name: "flag", DataType: schemapb.DataType_Bool},
+		{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64},
+		{FieldID: 101, Name: "other", DataType: schemapb.DataType_Int64},
+		{FieldID: 102, Name: "flag", DataType: schemapb.DataType_Bool},
 		{FieldID: 106, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64},
 	}})
 	require.NoError(t, err)
@@ -126,7 +129,7 @@ func TestUnknownFieldsAllVariants(t *testing.T) {
 				}
 				return source
 			}
-			_, err := Optimize(predicate(fixture.source), helper, func(*planpb.Expr) error { return nil })
+			_, err := orchestration.Optimize(predicate(fixture.source), helper, func(*planpb.Expr) error { return nil })
 			require.NoError(t, err, "baseline must be admitted before metadata injection")
 			var paths []string
 			walkUnknownMessages(fixture.source.ProtoReflect(), "", func(path string, _ protoreflect.Message) { paths = append(paths, path) })
@@ -163,12 +166,12 @@ func TestUnknownFieldsAllVariants(t *testing.T) {
 						}
 						before := proto.Clone(input)
 						validated := false
-						candidate, err := Optimize(input, helper, func(*planpb.Expr) error { validated = true; return nil })
+						candidate, err := orchestration.Optimize(input, helper, func(*planpb.Expr) error { validated = true; return nil })
 						require.NoError(t, err)
 						require.True(t, validated)
 						// Compare recognized output against the same pipeline without
 						// unknown bytes. Do not require reconstructed messages to copy them.
-						control, err := Optimize(withoutUnknownFields(input), helper, func(*planpb.Expr) error { return nil })
+						control, err := orchestration.Optimize(withoutUnknownFields(input), helper, func(*planpb.Expr) error { return nil })
 						require.NoError(t, err)
 						require.True(t, proto.Equal(withoutUnknownFields(control), withoutUnknownFields(candidate)))
 						if retained {
@@ -206,12 +209,12 @@ func TestUnknownExprVariantRefusal(t *testing.T) {
 	require.Nil(t, source.Expr)
 	before := proto.Clone(source)
 	validate := func(*planpb.Expr) error { t.Fatal("unknown variant reached validation"); return nil }
-	candidate, err := Optimize(source, helper, validate)
+	candidate, err := orchestration.Optimize(source, helper, validate)
 	require.Nil(t, candidate)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	require.Contains(t, err.Error(), "predicate orchestration: import")
 	require.Contains(t, err.Error(), "unsupported native variant")
-	require.Same(t, source, Apply(source, helper, validate))
+	require.Same(t, source, orchestration.Apply(source, helper, validate))
 	require.True(t, proto.Equal(before, source))
 }
 
@@ -236,7 +239,7 @@ func TestUnknownSchemaFieldsIgnored(t *testing.T) {
 		helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{field}})
 		require.NoError(t, err)
 		validated := false
-		candidate, err := Optimize(source, helper, func(*planpb.Expr) error { validated = true; return nil })
+		candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { validated = true; return nil })
 		require.NoError(t, err)
 		require.NotNil(t, candidate)
 		require.True(t, validated)

@@ -31,7 +31,7 @@ func TestBooleanCleanupIdentities(t *testing.T) {
 	maybeYes := cleanupLiteral(t, semantics.NewBool(semantics.BoolTypeNullable, true))
 	maybeNo := cleanupLiteral(t, semantics.NewBool(semantics.BoolTypeNullable, false))
 	ref := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 1, DataType: semantics.BoolType.Kind()}, semantics.BoolType, "flag")
-	opaque := expressions.NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}, semantics.BoolType, "opaque")
+	opaque := expressions.NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}}, semantics.BoolType, "sampling")
 	and := func(a, b expressions.Expression) *expressions.LogicalExpression {
 		return flattenLogical(t, expressions.And, a, b)
 	}
@@ -57,7 +57,7 @@ func TestBooleanCleanupIdentities(t *testing.T) {
 		{"exact Type refusal", narrow, narrow},
 		{"retain child rewrite", and(ref, not(maybeNo)), narrow},
 		{"opaque neutral", and(opaque, yes), opaque},
-		{"opaque absorption refused", blocked, blocked},
+		{"sampling absorption refused", blocked, blocked},
 		{"postorder", not(and(yes, no)), yes},
 		{"flat neutral removal", flattenLogical(t, expressions.And, yes, ref, yes, ref), and(ref, ref)},
 		{"flat absorption refusal", flattenLogical(t, expressions.And, yes, opaque, no), blocked},
@@ -90,7 +90,7 @@ func cleanupContext(metadata *functions.FunctionMetadata, calls *int) *fc.Functi
 	}})
 }
 
-// Admit only the trusted comparison/array contracts and reject arbitrary calls and nested arithmetic.
+// Ordinary calls are omittable independently of operator classification and NULL policy.
 func TestBooleanCleanupCallEligibility(t *testing.T) {
 	integer := semantics.Int64Type
 	array := semantics.NewArrayType(integer, false)
@@ -106,11 +106,8 @@ func TestBooleanCleanupCallEligibility(t *testing.T) {
 		admitted bool
 	}{
 		{"comparison", []expressions.Expression{one, one}, utils.Some(fu.Equal), utils.Optional[fu.BuiltInFunctionName]{}, []fu.NullPolicy{fu.PropagateNull, fu.PropagateNull}, true},
-		// An operator must not bypass either membership family's exclusion contract.
-		{"contains with operator", []expressions.Expression{one, one}, utils.Some(fu.Equal), utils.Some(fu.BuiltInArrayContains), []fu.NullPolicy{fu.PropagateNull, fu.PropagateNull}, false},
-		{"contains any with operator", []expressions.Expression{one, one}, utils.Some(fu.Equal), utils.Some(fu.BuiltInArrayContainsAny), []fu.NullPolicy{fu.PropagateNull, fu.PropagateNull}, false},
-		{"comparison wrong policy", []expressions.Expression{one, one}, utils.Some(fu.Equal), utils.Optional[fu.BuiltInFunctionName]{}, []fu.NullPolicy{fu.NullPolicyUnspecified, fu.PropagateNull}, false},
-		{"arbitrary", []expressions.Expression{one, one}, utils.Optional[fu.OperatorType]{}, utils.Optional[fu.BuiltInFunctionName]{}, []fu.NullPolicy{fu.PropagateNull, fu.PropagateNull}, false},
+		{"comparison wrong policy", []expressions.Expression{one, one}, utils.Some(fu.Equal), utils.Optional[fu.BuiltInFunctionName]{}, []fu.NullPolicy{fu.NullPolicyUnspecified, fu.PropagateNull}, true},
+		{"arbitrary", []expressions.Expression{one, one}, utils.Optional[fu.OperatorType]{}, utils.Optional[fu.BuiltInFunctionName]{}, []fu.NullPolicy{fu.PropagateNull, fu.PropagateNull}, true},
 		{"contains", []expressions.Expression{values, one}, utils.Optional[fu.OperatorType]{}, utils.Some(fu.BuiltInArrayContains), []fu.NullPolicy{fu.PropagateNull, fu.NullPolicyUnspecified}, true},
 		{"contains any", []expressions.Expression{values, values}, utils.Optional[fu.OperatorType]{}, utils.Some(fu.BuiltInArrayContainsAny), []fu.NullPolicy{fu.PropagateNull, fu.NullPolicyUnspecified}, true},
 	} {
@@ -137,8 +134,8 @@ func TestBooleanCleanupCallEligibility(t *testing.T) {
 	}
 }
 
-// IN requires admitted original candidates and available equality metadata; lookup failures propagate.
-func TestBooleanCleanupMembership(t *testing.T) {
+// IN omission needs no equality lookup, including empty and nullable candidate lists.
+func TestBooleanCleanupInPredicate(t *testing.T) {
 	one := cleanupLiteral(t, semantics.NewInteger(semantics.Int64Type, 1))
 	maybe := cleanupLiteral(t, semantics.NewInteger(semantics.Int64TypeNullable, 1))
 	no := cleanupLiteral(t, semantics.NewBool(semantics.BoolType, false))
@@ -151,8 +148,8 @@ func TestBooleanCleanupMembership(t *testing.T) {
 		admitted bool
 	}{
 		{"literal", []expressions.Expression{one, one}, true},
-		{"empty", []expressions.Expression{one}, false},
-		{"nullable candidate", []expressions.Expression{one, maybe}, false},
+		{"empty", []expressions.Expression{one}, true},
+		{"nullable candidate", []expressions.Expression{one, maybe}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := expressions.NewSpecialFormExpression(expressions.In, tc.args)
@@ -160,7 +157,8 @@ func TestBooleanCleanupMembership(t *testing.T) {
 			result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewBooleanCleanupRewriter(ctx)).Rewrite(root, struct{}{})
 			require.NoError(t, err)
 			if tc.admitted {
-				require.True(t, result.Equal(no))
+				require.False(t, result.(*expressions.LiteralExpression).Value().Bool())
+				require.True(t, root.Type().Equal(result.Type()))
 			} else {
 				require.Same(t, root, result)
 			}
@@ -170,14 +168,12 @@ func TestBooleanCleanupMembership(t *testing.T) {
 	missing := fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil)
 	tree := rewriter.NewExpressionTreeRewriter[struct{}](NewBooleanCleanupRewriter(missing))
 	result, err := tree.Rewrite(flattenLogical(t, expressions.And, in, no), struct{}{})
-	require.Nil(t, result)
-	var failure *fc.CatalogError
-	require.ErrorAs(t, err, &failure)
-	require.Equal(t, fc.UnsupportedLookup, failure.Category())
+	require.NoError(t, err)
+	require.True(t, result.Equal(no))
 	require.Zero(t, calls)
 }
 
-// A recognized comparison cannot justify discarding arithmetic children or hide metadata failure after an opaque sibling.
+// Arithmetic descendants may be omitted; sampling descendants still prevent cleanup.
 func TestBooleanCleanupOmissionBoundaries(t *testing.T) {
 	one := cleanupLiteral(t, semantics.NewInteger(semantics.Int64Type, 1))
 	no := cleanupLiteral(t, semantics.NewBool(semantics.BoolType, false))
@@ -200,18 +196,12 @@ func TestBooleanCleanupOmissionBoundaries(t *testing.T) {
 	root := flattenLogical(t, expressions.And, comparison, no)
 	result, err := tree.Rewrite(root, struct{}{})
 	require.NoError(t, err)
-	require.Same(t, root, result)
-	opaque := expressions.NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}, semantics.BoolType, "opaque")
+	require.True(t, result.Equal(no))
+	opaque := expressions.NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5}}}, semantics.BoolType, "sampling")
 	root = flattenLogical(t, expressions.And, flattenLogical(t, expressions.Or, opaque, comparison), no)
-	// Temporarily replace the concrete service to exercise a stale handle without changing the expression.
-	saved := *ctx
-	defer func() { *ctx = saved }()
-	*ctx = *fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil)
 	result, err = tree.Rewrite(root, struct{}{})
-	require.Nil(t, result)
-	var failure *fc.CatalogError
-	require.ErrorAs(t, err, &failure)
-	require.Equal(t, fc.IncompatibleHandle, failure.Category())
+	require.NoError(t, err)
+	require.Same(t, root, result)
 	require.Zero(t, calls)
 }
 
@@ -236,4 +226,37 @@ func TestBooleanCleanupTraversal(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, root, result)
 	require.Equal(t, 2, rule.visits)
+}
+
+func TestBooleanCleanupArrayElementTypes(t *testing.T) {
+	for _, value := range []*semantics.Value{
+		semantics.NewBool(semantics.BoolType, true),
+		semantics.NewFloat(semantics.Float64Type, 1.5),
+		semantics.NewVarChar(semantics.NewVarCharType(nil, false), "a"),
+	} {
+		for _, builtin := range []fu.BuiltInFunctionName{fu.BuiltInArrayContains, fu.BuiltInArrayContainsAny} {
+			t.Run(value.Type().String()+"/"+string(builtin), func(t *testing.T) {
+				array := semantics.NewArrayType(value.Type(), false)
+				input := expressions.NewLiteralExpression(semantics.NewArray(array, []*semantics.Value{value}))
+				candidate := expressions.NewLiteralExpression(value)
+				if builtin == fu.BuiltInArrayContainsAny {
+					candidate = input
+				}
+				types := []*semantics.Type{array, candidate.Type()}
+				metadata := functions.NewFunctionMetadata(functions.NewFunctionSignature(types, semantics.BoolType), "contains", utils.Some(builtin), utils.Optional[fu.OperatorType]{}, []fu.NullPolicy{fu.PropagateNull, fu.NullPolicyUnspecified})
+				calls := 0
+				ctx := cleanupContext(metadata, &calls)
+				handle, err := ctx.LookupBuiltInFunction(builtin, types)
+				require.NoError(t, err)
+				call, err := expressions.NewCallExpression(ctx, handle, []expressions.Expression{input, candidate})
+				require.NoError(t, err)
+				no := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
+				root := flattenLogical(t, expressions.And, call, no)
+				result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewBooleanCleanupRewriter(ctx)).Rewrite(root, struct{}{})
+				require.NoError(t, err)
+				require.True(t, result.Equal(no))
+				require.Zero(t, calls)
+			})
+		}
+	}
 }

@@ -4,7 +4,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
@@ -13,7 +12,7 @@ import (
 
 // Admits a changed enclosing use independently of omission eligibility and child proof evidence.
 // Unchanged siblings retain their positions even when their computations cannot be omitted.
-func canChangeScopedChildren(context *fc.FunctionContext, source expressions.Expression, children []expressions.Expression) (bool, error) {
+func areScopedChildrenReplaceable(context *fc.FunctionContext, source expressions.Expression, children []expressions.Expression) (bool, error) {
 	assertions.True(context != nil && source != nil, "expected constructed admission inputs")
 	if source.ChildCount() != len(children) {
 		return false, rewriter.NewInvalidReplacementError(merr.WrapErrServiceInternalMsg("scoped rewrite: changed child count"))
@@ -53,10 +52,10 @@ func canChangeScopedChildren(context *fc.FunctionContext, source expressions.Exp
 			}
 			return true, nil
 		}
-		_, supported := functions.RecognizeScalarComparison(metadata, children[0].Type(), children[1].Type())
-		return supported, nil
+		operator, present := metadata.Operator().Get()
+		return present && operator.IsComparisonOperator(), nil
 	case *expressions.SpecialFormExpression:
-		if node.Form() != expressions.In || !scopedMembershipShape(node.Children()) || !scopedMembershipShape(children) {
+		if node.Form() != expressions.In || !isScopedInPredicateShapeSupported(node.Children()) || !isScopedInPredicateShapeSupported(children) {
 			return false, nil
 		}
 		// The source has matching candidate domains and each replacement retains its original Type.
@@ -77,7 +76,7 @@ func canChangeScopedChildren(context *fc.FunctionContext, source expressions.Exp
 }
 
 // Requires a nonempty list of nonnullable literal candidates without evaluating the target.
-func scopedMembershipShape(children []expressions.Expression) bool {
+func isScopedInPredicateShapeSupported(children []expressions.Expression) bool {
 	if len(children) < 2 {
 		return false
 	}
@@ -89,25 +88,15 @@ func scopedMembershipShape(children []expressions.Expression) bool {
 	return true
 }
 
-// Admits the selected Int64 array builtins on an already bound binary call.
+// Admits the selected array builtins on an already bound binary call.
 func arrayCallSupported(metadata *functions.FunctionMetadata, call *expressions.CallExpression) bool {
 	name, _ := metadata.BuiltInName().Get()
-	// Membership classification takes precedence and excludes operator metadata.
-	if _, present := metadata.Operator().Get(); present {
-		return false
-	}
-	signature := metadata.Signature()
-	first, second := signature.ArgumentTypeAt(0), signature.ArgumentTypeAt(1)
-	element, array := first.Element()
-	if !signature.ResultType().Equal(semantics.BoolType) || first.Nullable() || second.Nullable() ||
-		!array || !element.Equal(semantics.Int64Type) ||
-		metadata.NullPolicyAt(0) != fu.PropagateNull || metadata.NullPolicyAt(1) != fu.NullPolicyUnspecified ||
-		call.ChildAt(1).Type().Nullable() {
+	if call.ChildAt(1).Type().Nullable() {
 		return false
 	}
 	if name == fu.BuiltInArrayContains {
-		return second.Equal(semantics.Int64Type)
+		return true
 	}
 	_, literal := call.ChildAt(1).(*expressions.LiteralExpression)
-	return second.Equal(first) && literal
+	return literal
 }

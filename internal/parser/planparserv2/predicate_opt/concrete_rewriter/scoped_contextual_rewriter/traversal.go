@@ -7,7 +7,6 @@ import (
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/scoped_reasoning"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 )
@@ -78,7 +77,7 @@ func (a *rewriteAttempt) visit(rule *ScopedContextualRewriter, source expression
 			if proof, present := scoped.ProveUniformTruth(summary, a.input).Get(); present && proof.Kind() == scoped.KnownTruth {
 				truth, _ := proof.Truth().Get()
 				if truth != semantics.Null {
-					eligible, err := rule.canOmit(source)
+					eligible, err := rule.isOmittable(source)
 					if err != nil {
 						return nil, err
 					}
@@ -110,7 +109,7 @@ func (a *rewriteAttempt) visit(rule *ScopedContextualRewriter, source expression
 		*steps = (*steps)[:before]
 		return source, nil
 	}
-	admitted, err := canChangeScopedChildren(rule.context, source, children)
+	admitted, err := areScopedChildrenReplaceable(rule.context, source, children)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +125,7 @@ func (a *rewriteAttempt) visit(rule *ScopedContextualRewriter, source expression
 }
 
 // Checks the scalar extraction subset for omission without executing any computations.
-func (r *ScopedContextualRewriter) canOmit(source expressions.Expression) (bool, error) {
+func (r *ScopedContextualRewriter) isOmittable(source expressions.Expression) (bool, error) {
 	invocations := true
 	switch node := source.(type) {
 	case *expressions.LiteralExpression, *expressions.ReferenceExpression:
@@ -144,11 +143,12 @@ func (r *ScopedContextualRewriter) canOmit(source expressions.Expression) (bool,
 		if name == fu.BuiltInArrayContains || name == fu.BuiltInArrayContainsAny {
 			return false, nil
 		}
-		if _, supported := functions.RecognizeScalarComparison(metadata, node.ChildAt(0).Type(), node.ChildAt(1).Type()); !supported {
+		operator, present := metadata.Operator().Get()
+		if !present || !operator.IsComparisonOperator() {
 			return false, nil
 		}
 	case *expressions.SpecialFormExpression:
-		if node.Form() != expressions.In || !scopedMembershipShape(node.Children()) {
+		if node.Form() != expressions.In || !isScopedInPredicateShapeSupported(node.Children()) {
 			return false, nil
 		}
 		// IN construction matches candidate domains; the shape check excludes nullable candidates.
@@ -162,7 +162,7 @@ func (r *ScopedContextualRewriter) canOmit(source expressions.Expression) (bool,
 	}
 	admitted := invocations
 	for i := 0; i < source.ChildCount(); i++ {
-		eligible, err := r.canOmit(source.ChildAt(i))
+		eligible, err := r.isOmittable(source.ChildAt(i))
 		if err != nil {
 			return false, err
 		}

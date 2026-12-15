@@ -14,7 +14,7 @@ type ExpressionSize struct {
 	// Counts literal nodes, including those outside IN lists.
 	LiteralOccurrences int
 	// Counts IN candidate positions, excluding the target operand.
-	MembershipEntries int
+	InPredicateEntries int
 }
 
 // Reports sizes for either a candidate or its original source. It traverses a valid immutable expression without evaluating it or memoizing shared nodes.
@@ -31,7 +31,7 @@ func MeasureExpression(expression expressions.Expression) ExpressionSize {
 			result.LiteralOccurrences++
 		case *expressions.SpecialFormExpression:
 			if typed.Form() == expressions.In {
-				result.MembershipEntries += typed.ChildCount() - 1
+				result.InPredicateEntries += typed.ChildCount() - 1
 			}
 		}
 		// Reserve once, preserving the original stack order without a child copy.

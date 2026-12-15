@@ -1332,42 +1332,49 @@ func TestExplainPlan_NumericKindsSurvive(t *testing.T) {
 	})
 }
 
-// A binary range carries one template name per bound (lower.template and
-// upper.template in JSON); the text view shows both, and a bound whose value
-// has not been filled yet prints as null rather than Go's <nil>.
+// Optimized ranges become two comparisons. Each bound must retain its
+// template name for text rendering and redaction; unfilled ranges stay native.
 func TestExplainPlan_BinaryRangeTemplateText(t *testing.T) {
+	item := &paramtable.Get().ProxyCfg.EnablePredicateOptimization
+	previous := item.SwapTempValue("true")
+	t.Cleanup(func() { item.SwapTempValue(previous) })
 	helper := newTestSchemaHelper(t)
 	templates := map[string]*schemapb.TemplateValue{
 		"lo": {Val: &schemapb.TemplateValue_Int64Val{Int64Val: 1}},
 		"hi": {Val: &schemapb.TemplateValue_Int64Val{Int64Val: 10}},
 	}
-	plan, err := CreateRetrievePlan(helper, "{lo} < Int64Field < {hi}", templates)
-	require.NoError(t, err)
-
-	got, err := ExplainPlan(plan, helper, nil)
-	require.NoError(t, err)
-	require.Equal(t, NodeBinaryRange, got.Predicates.Node)
-	assert.Equal(t, "lo", got.Predicates.Lower.Template)
-	assert.Equal(t, "hi", got.Predicates.Upper.Template)
-	assert.Contains(t, got.Text(),
-		"  binary_range Int64Field lower=1 inclusive=false upper=10 inclusive=false lower_template=lo upper_template=hi\n")
-
-	redacted, err := ExplainPlan(plan, helper, &ExplainOptions{RedactTemplateValues: true})
-	require.NoError(t, err)
-	assert.Contains(t, redacted.Text(),
-		`  binary_range Int64Field lower="<template lo elided>" inclusive=false upper="<template hi elided>" inclusive=false lower_template=lo upper_template=hi`+"\n")
-
-	t.Run("one templated bound", func(t *testing.T) {
-		plan, err := CreateRetrievePlan(helper, "{lo} < Int64Field < 10", templates)
-		require.NoError(t, err)
-		got, err := ExplainPlan(plan, helper, nil)
-		require.NoError(t, err)
-		assert.Equal(t, "lo", got.Predicates.Lower.Template)
-		assert.Empty(t, got.Predicates.Upper.Template)
-		line := describeNode(got.Predicates)
-		assert.True(t, strings.HasSuffix(line, " upper=10 inclusive=false lower_template=lo"), line)
-		assert.NotContains(t, line, "upper_template")
-	})
+	for _, tc := range []struct{ name, expr, upperTemplate string }{
+		{"both templated bounds", "{lo} < Int64Field < {hi}", "hi"},
+		{"one templated bound", "{lo} < Int64Field < 10", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, err := CreateRetrievePlan(helper, tc.expr, templates)
+			require.NoError(t, err)
+			got, err := ExplainPlan(plan, helper, nil)
+			require.NoError(t, err)
+			require.Equal(t, NodeBinary, got.Predicates.Node)
+			require.Equal(t, "LogicalAnd", got.Predicates.Op)
+			lower, upper := got.Predicates.Left, got.Predicates.Right
+			require.Equal(t, NodeUnaryRange, lower.Node)
+			require.Equal(t, NodeUnaryRange, upper.Node)
+			assert.Equal(t, "GreaterThan", lower.Op)
+			assert.Equal(t, "LessThan", upper.Op)
+			assert.Equal(t, int64(1), lower.Value)
+			assert.Equal(t, int64(10), upper.Value)
+			assert.Equal(t, "lo", lower.Template)
+			assert.Equal(t, tc.upperTemplate, upper.Template)
+			assert.Contains(t, got.Text(), "unary_range GreaterThan Int64Field 1 template=lo\n")
+			redacted, err := ExplainPlan(plan, helper, &ExplainOptions{RedactTemplateValues: true})
+			require.NoError(t, err)
+			assert.Equal(t, "<template lo elided>", redacted.Predicates.Left.Value)
+			if tc.upperTemplate != "" {
+				assert.Equal(t, "<template hi elided>", redacted.Predicates.Right.Value)
+				assert.Contains(t, redacted.Text(), `unary_range LessThan Int64Field "<template hi elided>" template=hi`+"\n")
+			} else {
+				assert.Equal(t, int64(10), redacted.Predicates.Right.Value)
+			}
+		})
+	}
 	t.Run("unfilled template bounds print as null", func(t *testing.T) {
 		expr, err := ParseExprTemplate(helper, "{lo} < Int64Field < {hi}", nil)
 		require.NoError(t, err)

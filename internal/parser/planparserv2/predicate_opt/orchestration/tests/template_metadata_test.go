@@ -1,15 +1,16 @@
-package orchestration
+package tests
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
-	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // Bound template annotations do not prevent ordinary scalar optimization.
@@ -39,14 +40,16 @@ func TestOptimizeBoundTemplateMetadata(t *testing.T) {
 				for _, input := range []*planpb.Expr{input, {IsTemplate: flagged, Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: input, Right: &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}}}}} {
 					before := proto.Clone(input)
 					validated := false
-					candidate, err := Optimize(input, helper, func(*planpb.Expr) error { validated = true; return nil })
+					candidate, err := orchestration.Optimize(input, helper, func(*planpb.Expr) error { validated = true; return nil })
 					require.NoError(t, err)
 					require.True(t, validated)
 					plain := proto.Clone(input).(*planpb.Expr)
 					clearTemplateMetadata(plain.ProtoReflect())
-					expected, err := Optimize(plain, helper, func(*planpb.Expr) error { return nil })
+					expected, err := orchestration.Optimize(plain, helper, func(*planpb.Expr) error { return nil })
 					require.NoError(t, err)
-					require.True(t, proto.Equal(expected, candidate), "flagged=%v", flagged)
+					withoutNames := proto.Clone(candidate).(*planpb.Expr)
+					clearTemplateMetadata(withoutNames.ProtoReflect())
+					require.True(t, proto.Equal(expected, withoutNames), "flagged=%v", flagged)
 					require.True(t, proto.Equal(before, input))
 				}
 			}
@@ -54,8 +57,9 @@ func TestOptimizeBoundTemplateMetadata(t *testing.T) {
 	}
 }
 
-// Singleton and mixed-origin membership use the same optimizations as literals.
-func TestOptimizeBoundTemplateMembership(t *testing.T) {
+// A template IN predicate retains provenance instead of entering domain merges.
+// Removing provenance and normalizing again recovers the literal-only result.
+func TestOptimizeBoundTemplateInPredicate(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64}}})
 	require.NoError(t, err)
 	term := func(name string, values ...int64) *planpb.Expr {
@@ -75,15 +79,22 @@ func TestOptimizeBoundTemplateMembership(t *testing.T) {
 				source := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: op, Left: left, Right: term(rightName, 2, 3)}}}
 				before := proto.Clone(source)
 				validated := false
-				candidate, err := Optimize(source, helper, func(*planpb.Expr) error { validated = true; return nil })
+				candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { validated = true; return nil })
 				require.NoError(t, err)
 				require.True(t, validated)
 				require.True(t, proto.Equal(before, source))
 				plain := proto.Clone(source).(*planpb.Expr)
 				clearTemplateMetadata(plain.ProtoReflect())
-				expected, err := Optimize(plain, helper, func(*planpb.Expr) error { return nil })
+				expected, err := orchestration.Optimize(plain, helper, func(*planpb.Expr) error { return nil })
 				require.NoError(t, err)
-				require.True(t, proto.Equal(expected, candidate), "%s, right=%q, singleton=%v", op, rightName, singleton)
+				withoutNames := proto.Clone(candidate).(*planpb.Expr)
+				clearTemplateMetadata(withoutNames.ProtoReflect())
+				normalized, err := orchestration.Optimize(withoutNames, helper, func(*planpb.Expr) error { return nil })
+				require.NoError(t, err)
+				require.True(t, proto.Equal(expected, normalized), "%s, right=%q, singleton=%v", op, rightName, singleton)
+				if !singleton {
+					require.True(t, proto.Equal(source, candidate), "template atoms should bypass domain merging")
+				}
 			}
 		}
 	}

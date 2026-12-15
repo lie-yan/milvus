@@ -1,4 +1,4 @@
-package orchestration
+package tests
 
 import (
 	"fmt"
@@ -11,7 +11,8 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration/internal/testutil"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
@@ -24,8 +25,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// Real import/export refusals must survive orchestration and cause Apply to
-// retain the entire input, with no candidate reaching validation on early failure.
+// Import/export refusals retain the entire source; early failures never reach validation.
 func TestPipelineCapabilityFailureFallback(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
 		{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64},
@@ -34,7 +34,7 @@ func TestPipelineCapabilityFailureFallback(t *testing.T) {
 	require.NoError(t, err)
 	arithmetic := func(op planpb.ArithOpType) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{
-			ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, ArithOp: op, RightOperand: payloadInteger(0), Op: planpb.OpType_GreaterThan, Value: payloadInteger(1),
+			ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, ArithOp: op, RightOperand: testutil.Integer(0), Op: planpb.OpType_GreaterThan, Value: testutil.Integer(1),
 		}}}
 	}
 	for _, tc := range []struct {
@@ -52,7 +52,7 @@ func TestPipelineCapabilityFailureFallback(t *testing.T) {
 			require.NoError(t, err)
 			validations := 0
 			validate := func(*planpb.Expr) error { validations++; return nil }
-			candidate, err := Optimize(tc.source, helper, validate)
+			candidate, err := orchestration.Optimize(tc.source, helper, validate)
 			require.Nil(t, candidate)
 			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 			require.Equal(t, merr.Code(merr.ErrServiceUnimplemented), merr.Code(err))
@@ -63,59 +63,13 @@ func TestPipelineCapabilityFailureFallback(t *testing.T) {
 				require.ErrorAs(t, err, &exportErr)
 				require.Equal(t, expressions.UnsupportedExpression, exportErr.Category())
 			}
-			require.Same(t, tc.source, Apply(tc.source, helper, validate))
+			require.Same(t, tc.source, orchestration.Apply(tc.source, helper, validate))
 			require.Zero(t, validations)
 			after, err := proto.Marshal(tc.source)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 		})
 	}
-}
-
-// Inject at each pass boundary, not at Optimize: exercise real import, pass
-// wrapping, orchestration wrapping, and the caller's whole-input fallback.
-func TestPipelineRewriteAndExportFailureFallback(t *testing.T) {
-	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{})
-	require.NoError(t, err)
-	source := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
-	for fail := 1; fail <= 8; fail++ {
-		t.Run(fmt.Sprintf("pass_%d", fail), func(t *testing.T) {
-			injected := merr.WrapErrServiceInternalMsg("injected pass failure")
-			var order []int
-			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)
-			for i := 1; i <= 8; i++ {
-				rule := trackingRule{id: i, order: &order}
-				if i == fail {
-					rule.err = injected
-				}
-				rules = append(rules, rule)
-			}
-			patch := mockey.Mock(rewriteRules).Return(rules).Build()
-			defer patch.UnPatch()
-			validate := func(*planpb.Expr) error { t.Fatal("early failure reached validation"); return nil }
-			candidate, err := Optimize(source, helper, validate)
-			require.Nil(t, candidate)
-			require.ErrorIs(t, err, injected)
-			require.Equal(t, merr.Code(injected), merr.Code(err))
-			require.ErrorContains(t, err, fmt.Sprintf("predicate orchestration: rewrite: predicate rewrite pass %d", fail))
-			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}[:fail], order)
-			order = nil
-			require.Same(t, source, Apply(source, helper, validate))
-			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}[:fail], order)
-		})
-	}
-	t.Run("unsupported export shape", func(t *testing.T) {
-		literal := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
-		bad := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{literal, literal})
-		patch := mockey.Mock(rewrite).To(func(expressions.Expression, *fc.FunctionContext) (expressions.Expression, error) { return bad, nil }).Build()
-		defer patch.UnPatch()
-		validate := func(*planpb.Expr) error { t.Fatal("unexportable candidate reached validation"); return nil }
-		candidate, err := Optimize(source, helper, validate)
-		require.Nil(t, candidate)
-		require.ErrorContains(t, err, "predicate orchestration: export")
-		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-		require.Same(t, source, Apply(source, helper, validate))
-	})
 }
 
 // Both missing and ambiguous overloads carry ErrServiceUnimplemented. Only the
@@ -127,7 +81,7 @@ func TestPipelineMissingVersusAmbiguousOverload(t *testing.T) {
 	parameter := declarations.NewParameterizedTypeSignature(semantics.Int64Type, nil, false)
 	generic := declarations.NewFunctionDeclaration(name, declarations.NewDeclarationSignature([]*declarations.TypeSignature{parameter}, parameter), "", utils.Optional[fu.BuiltInFunctionName]{}, utils.Optional[fu.OperatorType]{}, []fu.NullPolicy{fu.PropagateNull})
 	fixed := functions.DeclarationFromMetadata(name, functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.Int64Type}, semantics.Int64Type), "", utils.Optional[fu.BuiltInFunctionName]{}, utils.Optional[fu.OperatorType]{}, []fu.NullPolicy{fu.PropagateNull}))
-	source := &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "audit_overload", FunctionParameters: []*planpb.Expr{{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: payloadInteger(7)}}}}}}}
+	source := &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "audit_overload", FunctionParameters: []*planpb.Expr{{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: testutil.Integer(7)}}}}}}}
 	for _, ambiguous := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ambiguous_%t", ambiguous), func(t *testing.T) {
 			var defs []declarations.FunctionDeclaration
@@ -140,7 +94,7 @@ func TestPipelineMissingVersusAmbiguousOverload(t *testing.T) {
 			validations := 0
 			validate := func(*planpb.Expr) error { validations++; return nil }
 			before := proto.Clone(source)
-			candidate, err := Optimize(source, helper, validate)
+			candidate, err := orchestration.Optimize(source, helper, validate)
 			if ambiguous {
 				require.Nil(t, candidate)
 				require.ErrorContains(t, err, "predicate orchestration: import")
@@ -148,7 +102,7 @@ func TestPipelineMissingVersusAmbiguousOverload(t *testing.T) {
 				var catalogErr *fc.CatalogError
 				require.ErrorAs(t, err, &catalogErr)
 				require.Equal(t, fc.AmbiguousLookup, catalogErr.Category())
-				require.Same(t, source, Apply(source, helper, validate))
+				require.Same(t, source, orchestration.Apply(source, helper, validate))
 				require.Zero(t, validations)
 			} else {
 				require.NoError(t, err)

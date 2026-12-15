@@ -8,18 +8,18 @@ import (
 )
 
 // Absorbs redundant groups and extracts shared scalar factors without changing complete types.
-// Retains fingerprint memoization for its lifetime; not safe for concurrent use.
+// Retains fingerprint, admission, and omission memoization for its lifetime; not safe for concurrent use.
 type CommonFactoringRewriter struct {
 	rewriter.BaseExpressionRewriter[struct{}]
 	// Shared scalar admission, matching and omission checks.
-	admission *factorAdmission
+	analyzer *factorAnalyzer
 }
 
 var _ rewriter.ExpressionRewriter[struct{}] = (*CommonFactoringRewriter)(nil)
 
 // Uses the supplied context for IN equality resolution.
 func NewCommonFactoringRewriter(context *functioncontext.FunctionContext) *CommonFactoringRewriter {
-	return &CommonFactoringRewriter{admission: newFactorAdmission(context)}
+	return &CommonFactoringRewriter{analyzer: newFactorAnalyzer(context)}
 }
 
 // Flattens regions, rewrites children, then applies absorption before extraction.

@@ -207,7 +207,7 @@ func TestScalarComparisonsRewriteWithoutEvaluation(t *testing.T) {
 	require.NoError(t, err)
 	for _, rule := range []rewriter.ExpressionRewriter[struct{}]{
 		scoped.NewScopedContextualRewriter(ctx), cr.NewBooleanCleanupRewriter(ctx), cr.NewLogicalFlatteningRewriter(),
-		cr.NewArrayMembershipNormalizationRewriter(), cr.NewArrayExclusionGroupingRewriter(),
+		cr.NewArrayContainsNormalizationRewriter(), cr.NewArrayExclusionGroupingRewriter(),
 	} {
 		result, err = rewriter.NewExpressionTreeRewriter[struct{}](rule).Rewrite(result, struct{}{})
 		require.NoError(t, err)

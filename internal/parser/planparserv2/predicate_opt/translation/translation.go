@@ -28,7 +28,8 @@ func NewTranslator(schema *typeutil.SchemaHelper, functions *functioncontext.Fun
 
 // Interprets a well-formed, fully bound, stable, acyclic source using optional contextual typing.
 // Binding precedes optimization. Template names and IsTemplate may remain after binding;
-// typed translation uses the bound values and does not guarantee provenance preservation.
+// typed translation retains names on bound literals for provenance-aware rewriting.
+// This does not guarantee provenance preservation through every rewrite or export.
 // Unknown protobuf fields do not gate translation; reconstructed exports may omit them.
 // Success returns a valid expression; failures encountered during translation return no root.
 func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
@@ -110,13 +111,13 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 				return nil, err
 			}
 		}
-		return translateLiteral(node.ValueExpr.Value, expectedType)
+		return translateLiteral(node.ValueExpr.Value, expectedType, node.ValueExpr.TemplateVariableName)
 	case *planpb.Expr_AlwaysTrueExpr:
 		assertions.True(node != nil && node.AlwaysTrueExpr != nil, "expected a true predicate payload")
 		if expectedType != nil && !semantics.BoolType.EqualIgnoringOuterNullability(expectedType) {
 			return nil, merr.WrapErrServiceInternalMsg("predicate translation: true predicate requires Bool")
 		}
-		return translateLiteral(&planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}, semantics.BoolType)
+		return translateLiteral(&planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}, semantics.BoolType, "")
 	default:
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported native variant %T", source.Expr)
 	}

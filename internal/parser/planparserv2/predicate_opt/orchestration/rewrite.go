@@ -13,7 +13,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// Optimize applies eight passes once before validated export.
+// Applies the finite rewrite schedule before validated export.
 func Optimize(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 	return attempt(source, schema, validate, rewrite)
 }
@@ -26,13 +26,14 @@ func rewrite(root expressions.Expression, context *functioncontext.FunctionConte
 // rewriteRules constructs the ordered pass sequence for an attempt.
 func rewriteRules(context *functioncontext.FunctionContext) []rewriter.ExpressionRewriter[struct{}] {
 	return []rewriter.ExpressionRewriter[struct{}]{
+		cr.NewLogicalFlatteningRewriter(),
 		scoped.NewScopedContextualRewriter(context),
 		cr.NewBooleanCleanupRewriter(context),
-		cr.NewLogicalFlatteningRewriter(),
+		factoring.NewCommonFactoringRewriter(context),
+		// Merge scalar residuals exposed by factoring, then remove generated constants.
 		merge.NewDomainMergeRewriter(context),
 		cr.NewBooleanCleanupRewriter(context),
-		factoring.NewCommonFactoringRewriter(context),
-		cr.NewArrayMembershipNormalizationRewriter(),
+		cr.NewArrayContainsNormalizationRewriter(),
 		cr.NewArrayExclusionGroupingRewriter(),
 	}
 }

@@ -13,11 +13,11 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Selects membership or NULL testing; zero is invalid.
+// Selects IN or NULL testing; zero is invalid.
 type SpecialForm uint8
 
 const (
-	// Tests a target against ordered candidates using membership semantics.
+	// Tests a target against ordered candidates using IN predicate semantics.
 	In SpecialForm = iota + 1
 	// Tests one value for NULL and returns nonnullable Bool.
 	IsNull
@@ -39,7 +39,7 @@ func (f SpecialForm) String() string {
 // Represents immutable form-specific semantics independently of native encoding.
 // Ordered operands and complete result typing are retained without a native carrier.
 type SpecialFormExpression struct {
-	// Membership or NULL test semantics.
+	// IN predicate or NULL test semantics.
 	form SpecialForm
 	// Complete derived Boolean result Type.
 	typ *semantics.Type
@@ -74,7 +74,7 @@ func NewSpecialFormExpression(form SpecialForm, arguments []Expression) *Special
 	return &SpecialFormExpression{form: form, typ: typ, arguments: append([]Expression(nil), arguments...)}
 }
 
-// Returns the membership or NULL-test discriminator.
+// Returns the IN predicate or NULL-test discriminator.
 func (e *SpecialFormExpression) Form() SpecialForm { return e.form }
 
 // Returns the complete derived Boolean result Type.
@@ -154,7 +154,7 @@ func (e *SpecialFormExpression) String() string {
 	return e.form.String() + "(" + strings.Join(arguments, ", ") + "): " + e.typ.String()
 }
 
-// Encodes plain-column NULL tests and nonempty scalar membership with literal candidates.
+// Encodes plain-column NULL tests and nonempty scalar IN predicates with literal candidates.
 // Paths, element-level references and other operand shapes require separate lowering contracts.
 func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 	reference, ok := e.arguments[0].(*ReferenceExpression)
@@ -184,14 +184,14 @@ func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 			return nil, unsupportedSpecialForm("IN candidates must be native-backed literals")
 		}
 		if _, floating := literal.Type().FloatWidth(); floating && math.IsNaN(literal.Value().Float()) {
-			return nil, unsupportedSpecialForm("NaN membership literal is unsupported")
+			return nil, unsupportedSpecialForm("NaN IN predicate literal is unsupported")
 		}
 		values[i] = literal.Value().GetGenericValue()
 		if i == 0 {
 			templateVariableName = literal.TemplateVariableName()
 		}
 	}
-	slices.SortStableFunc(values, compareMembershipValues)
+	slices.SortStableFunc(values, compareInPredicateValues)
 	return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: values, TemplateVariableName: templateVariableName}}}, nil
 }
 
@@ -204,7 +204,7 @@ func unsupportedSpecialForm(reason string) error {
 func (*SpecialFormExpression) isExpression() {}
 
 // Orders homogeneous scalar payloads; equal values retain their original order and duplicates.
-func compareMembershipValues(left, right *planpb.GenericValue) int {
+func compareInPredicateValues(left, right *planpb.GenericValue) int {
 	switch value := left.Val.(type) {
 	case *planpb.GenericValue_BoolVal:
 		if value.BoolVal == right.GetBoolVal() {
@@ -221,7 +221,7 @@ func compareMembershipValues(left, right *planpb.GenericValue) int {
 	case *planpb.GenericValue_StringVal:
 		return cmp.Compare(value.StringVal, right.GetStringVal())
 	default:
-		assertions.True(false, "expected a supported membership scalar")
+		assertions.True(false, "expected a supported IN predicate scalar")
 		return 0
 	}
 }

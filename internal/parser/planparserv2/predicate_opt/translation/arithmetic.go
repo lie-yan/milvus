@@ -97,7 +97,7 @@ func (t *Translator) translateArithmeticComparison(source *planpb.Expr, expected
 	if err != nil {
 		return nil, err
 	}
-	operand, err := translateLiteral(node.RightOperand, operandType)
+	operand, err := translateLiteral(node.RightOperand, operandType, node.OperandTemplateVariableName)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +116,7 @@ func (t *Translator) translateArithmeticComparison(source *planpb.Expr, expected
 		}
 		return nil, err
 	}
-	value, err := translateInlineLiteral(node.Value, arithmeticType)
+	value, err := translateInlineLiteral(node.Value, arithmeticType, node.ValueTemplateVariableName)
 	if err != nil {
 		return nil, err
 	}

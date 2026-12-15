@@ -9,7 +9,8 @@ import (
 
 func encoded(t *testing.T, domain uint64, fields ...string) Fingerprint {
 	t.Helper()
-	e := newBasicHasher(domain)
+	var e basicHasher
+	e.init(domain)
 	for _, field := range fields {
 		e.string(field)
 	}
@@ -28,7 +29,8 @@ func TestFraming(t *testing.T) {
 		require.Equal(t, fp, encoded(t, 1, fields...))
 		require.NotEqual(t, fp, encoded(t, 2, fields...))
 	}
-	e := newBasicHasher(1)
+	var e basicHasher
+	e.init(1)
 	e.uint64(0)
 	fp := e.result()
 	require.NotEqual(t, encoded(t, 1, "\x00\x00\x00\x00\x00\x00\x00\x00"), fp)
@@ -36,13 +38,30 @@ func TestFraming(t *testing.T) {
 
 func TestLocalCollisionInjection(t *testing.T) {
 	for _, value := range []string{"a", "b"} {
-		e := newBasicHasher(1)
+		var e basicHasher
+		e.init(1)
 		e.finish = func(uint64) uint64 { return 0 }
 		e.string(value)
 		fp := e.result() // A zero digest is valid.
 		require.Equal(t, Fingerprint{}, fp)
 	}
 	require.NotEqual(t, encoded(t, 1, "a"), encoded(t, 1, "b"))
+}
+
+func TestFingerprintCompare(t *testing.T) {
+	// Include the sign boundary and maximum digest to catch subtraction overflow.
+	ordered := []uint64{0, 1, 1<<63 - 1, 1 << 63, 1<<64 - 1}
+	for i, left := range ordered {
+		for j, right := range ordered {
+			want := 0
+			if i < j {
+				want = -1
+			} else if i > j {
+				want = 1
+			}
+			require.Equal(t, want, (Fingerprint{digest: left}).Compare(Fingerprint{digest: right}))
+		}
+	}
 }
 
 func TestIndependentConcurrentEncoding(t *testing.T) {

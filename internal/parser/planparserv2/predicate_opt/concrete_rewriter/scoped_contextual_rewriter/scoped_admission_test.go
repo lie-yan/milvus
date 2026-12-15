@@ -19,7 +19,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-func TestScopedMembershipAdmissionAllocation(t *testing.T) {
+func TestScopedInPredicateAdmissionAllocation(t *testing.T) {
 	bound := uint64(64)
 	fieldType := semantics.NewVarCharType(&bound, true)
 	reference := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 1, DataType: fieldType.Kind(), Nullable: true}, fieldType, "text")
@@ -32,16 +32,16 @@ func TestScopedMembershipAdmissionAllocation(t *testing.T) {
 	multiple := expressions.NewSpecialFormExpression(expressions.In, children)
 	rule := NewScopedContextualRewriter(runtime.SharedFunctionContext())
 	for _, node := range []*expressions.SpecialFormExpression{single, multiple} {
-		ok, err := rule.canOmit(node)
+		ok, err := rule.isOmittable(node)
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
 	var ok bool
 	var err error
-	one := testing.AllocsPerRun(30, func() { ok, err = rule.canOmit(single) })
+	one := testing.AllocsPerRun(30, func() { ok, err = rule.isOmittable(single) })
 	require.NoError(t, err)
 	require.True(t, ok)
-	many := testing.AllocsPerRun(30, func() { ok, err = rule.canOmit(multiple) })
+	many := testing.AllocsPerRun(30, func() { ok, err = rule.isOmittable(multiple) })
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.LessOrEqual(t, many, one+2, "homogeneous candidates should not require repeated equality binding")
@@ -55,14 +55,14 @@ func TestScopedMembershipAdmissionAllocation(t *testing.T) {
 		node     *expressions.SpecialFormExpression
 		children []expressions.Expression
 	}{{single, singleChildren}, {multiple, multipleChildren}} {
-		ok, err := canChangeScopedChildren(rule.context, input.node, input.children)
+		ok, err := areScopedChildrenReplaceable(rule.context, input.node, input.children)
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
-	one = testing.AllocsPerRun(30, func() { ok, err = canChangeScopedChildren(rule.context, single, singleChildren) })
+	one = testing.AllocsPerRun(30, func() { ok, err = areScopedChildrenReplaceable(rule.context, single, singleChildren) })
 	require.NoError(t, err)
 	require.True(t, ok)
-	many = testing.AllocsPerRun(30, func() { ok, err = canChangeScopedChildren(rule.context, multiple, multipleChildren) })
+	many = testing.AllocsPerRun(30, func() { ok, err = areScopedChildrenReplaceable(rule.context, multiple, multipleChildren) })
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.LessOrEqual(t, many, one+2, "replacement admission should not rebind homogeneous candidates")
@@ -73,9 +73,9 @@ func TestComparisonAdmissionReuse(t *testing.T) {
 	fieldType := semantics.NewVarCharType(&bound, true)
 	reference := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 1, DataType: fieldType.Kind(), Nullable: true}, fieldType, "text")
 	literal := expressions.NewLiteralExpression(semantics.NewVarChar(semantics.NewVarCharType(&bound, false), "value"))
-	membership := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, literal})
+	inPredicate := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, literal})
 	rule := NewScopedContextualRewriter(runtime.SharedFunctionContext())
-	ok, err := rule.canOmit(membership)
+	ok, err := rule.isOmittable(inPredicate)
 	require.NoError(t, err)
 	require.True(t, ok)
 
@@ -101,17 +101,17 @@ func TestComparisonAdmissionReuse(t *testing.T) {
 	require.LessOrEqual(t, allocs, 1.0, "cached comparison admission must generalize to ordered operators")
 }
 
-func TestScopedMembershipOmissionErrorsAndShape(t *testing.T) {
+func TestScopedInPredicateOmissionErrorsAndShape(t *testing.T) {
 	reference := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 1, DataType: semantics.Int64Type.Kind()}, semantics.Int64Type, "x")
 	one := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
 	two := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2))
-	membership := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, one, two})
+	inPredicate := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, one, two})
 	metadata := functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.Int64Type, semantics.Int64Type}, semantics.BoolType),
 		"eq", utils.Optional[fu.BuiltInFunctionName]{}, utils.Some(fu.Equal), []fu.NullPolicy{fu.PropagateNull, fu.PropagateNull})
 	declaration := functions.DeclarationFromMetadata(fu.NewFunctionName("test", "eq"), metadata)
 	duplicate := declaration
 	duplicate.Name = fu.NewFunctionName("test", "other_eq")
-	changed := membership.Children()
+	changed := inPredicate.Children()
 	changed[1] = two
 	for _, tc := range []struct {
 		declarations []declarations.FunctionDeclaration
@@ -121,24 +121,24 @@ func TestScopedMembershipOmissionErrorsAndShape(t *testing.T) {
 		{[]declarations.FunctionDeclaration{declaration, duplicate}, fc.AmbiguousLookup},
 	} {
 		rule := NewScopedContextualRewriter(fc.NewFunctionContext(fc.NewFunctionCatalog(tc.declarations), nil))
-		ok, err := rule.canOmit(membership)
+		ok, err := rule.isOmittable(inPredicate)
 		require.False(t, ok)
 		var failure *fc.CatalogError
 		require.ErrorAs(t, err, &failure)
 		require.Equal(t, tc.category, failure.Category())
-		ok, err = canChangeScopedChildren(rule.context, membership, changed)
+		ok, err = areScopedChildrenReplaceable(rule.context, inPredicate, changed)
 		require.False(t, ok)
 		require.ErrorAs(t, err, &failure)
 		require.Equal(t, tc.category, failure.Category())
 		require.ErrorContains(t, err, "IN candidate 0 equality")
 	}
-	unsupported := declaration
-	unsupported.NullPolicies = []fu.NullPolicy{fu.PropagateNull, fu.NullPolicyUnspecified}
-	rule := NewScopedContextualRewriter(fc.NewFunctionContext(fc.NewFunctionCatalog([]declarations.FunctionDeclaration{unsupported}), nil))
-	ok, err := rule.canOmit(membership)
+	custom := declaration
+	custom.NullPolicies = []fu.NullPolicy{fu.PropagateNull, fu.NullPolicyUnspecified}
+	rule := NewScopedContextualRewriter(fc.NewFunctionContext(fc.NewFunctionCatalog([]declarations.FunctionDeclaration{custom}), nil))
+	ok, err := rule.isOmittable(inPredicate)
 	require.NoError(t, err)
-	require.False(t, ok)
-	ok, err = canChangeScopedChildren(rule.context, membership, changed)
+	require.True(t, ok)
+	ok, err = areScopedChildrenReplaceable(rule.context, inPredicate, changed)
 	require.NoError(t, err)
 	require.False(t, ok)
 	rule = NewScopedContextualRewriter(fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil))
@@ -148,7 +148,7 @@ func TestScopedMembershipOmissionErrorsAndShape(t *testing.T) {
 		expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, one, nullable}),
 		expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{reference, one, reference}),
 	} {
-		ok, err := rule.canOmit(node)
+		ok, err := rule.isOmittable(node)
 		require.NoError(t, err)
 		require.False(t, ok)
 	}
@@ -183,7 +183,7 @@ func TestContextualChangedChildrenRetainFailures(t *testing.T) {
 		expressions.NewLogicalExpression(expressions.And, []expressions.Expression{folded, failing}), comparison,
 	} {
 		proposed := []expressions.Expression{no, failing}
-		admitted, err := canChangeScopedChildren(context, source, proposed)
+		admitted, err := areScopedChildrenReplaceable(context, source, proposed)
 		require.NoError(t, err)
 		require.True(t, admitted)
 		before := calls
@@ -198,12 +198,12 @@ func TestContextualChangedChildrenRetainFailures(t *testing.T) {
 		require.Equal(t, before+2, calls)
 	}
 	arbitrary := foldingCall(t, semantics.BoolType, nil, folded)
-	admitted, err := canChangeScopedChildren(context, arbitrary, []expressions.Expression{no})
+	admitted, err := areScopedChildrenReplaceable(context, arbitrary, []expressions.Expression{no})
 	require.NoError(t, err)
 	require.False(t, admitted)
 	arithmetic := contextualCall(t, utils.Some(fu.Add), utils.Optional[fu.BuiltInFunctionName]{}, semantics.Int64Type, []fu.NullPolicy{fu.PropagateNull, fu.PropagateNull}, &calls,
 		expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1)), expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 2)))
-	admitted, err = canChangeScopedChildren(context, arithmetic, []expressions.Expression{arithmetic.ChildAt(1), arithmetic.ChildAt(1)})
+	admitted, err = areScopedChildrenReplaceable(context, arithmetic, []expressions.Expression{arithmetic.ChildAt(1), arithmetic.ChildAt(1)})
 	require.NoError(t, err)
 	require.False(t, admitted)
 }
@@ -240,13 +240,13 @@ func TestContextualChangedChildrenShapes(t *testing.T) {
 		{expressions.NewSpecialFormExpression(expressions.IsNull, []expressions.Expression{one}), []expressions.Expression{two}, false},
 	} {
 		before := tc.source.String()
-		got, err := canChangeScopedChildren(context, tc.source, tc.children)
+		got, err := areScopedChildrenReplaceable(context, tc.source, tc.children)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, got)
 		require.Equal(t, before, tc.source.String())
 	}
 	for _, children := range [][]expressions.Expression{{one}, {one, expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 1))}} {
-		ok, err := canChangeScopedChildren(context, in(one, one), children)
+		ok, err := areScopedChildrenReplaceable(context, in(one, one), children)
 		require.False(t, ok)
 		var failure *rewriter.RewriteError
 		require.ErrorAs(t, err, &failure)
@@ -257,15 +257,15 @@ func TestContextualChangedChildrenShapes(t *testing.T) {
 	saved := *ctx
 	defer func() { *ctx = saved }()
 	*ctx = *fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil)
-	ok, err := canChangeScopedChildren(context, eq, eq.Children())
+	ok, err := areScopedChildrenReplaceable(context, eq, eq.Children())
 	require.NoError(t, err)
 	require.True(t, ok)
-	ok, err = canChangeScopedChildren(context, eq, []expressions.Expression{two, one})
+	ok, err = areScopedChildrenReplaceable(context, eq, []expressions.Expression{two, one})
 	require.False(t, ok)
 	var catalog *fc.CatalogError
 	require.ErrorAs(t, err, &catalog)
 	require.Equal(t, fc.IncompatibleHandle, catalog.Category())
-	ok, err = canChangeScopedChildren(context, in(opaque, one), []expressions.Expression{opaque, two})
+	ok, err = areScopedChildrenReplaceable(context, in(opaque, one), []expressions.Expression{opaque, two})
 	require.False(t, ok)
 	require.ErrorAs(t, err, &catalog)
 	require.Equal(t, fc.UnsupportedLookup, catalog.Category())
@@ -315,4 +315,30 @@ func foldingCall(t *testing.T, typ *semantics.Type, implementation fc.FunctionIm
 	call, err := expressions.NewCallExpression(ctx, handle, args)
 	require.NoError(t, err)
 	return call
+}
+
+func TestContextualArrayElementTypes(t *testing.T) {
+	for _, value := range []*semantics.Value{
+		semantics.NewBool(semantics.BoolType, true),
+		semantics.NewFloat(semantics.Float64Type, 1.5),
+		semantics.NewVarChar(semantics.NewVarCharType(nil, false), "a"),
+	} {
+		for _, builtin := range []fu.BuiltInFunctionName{fu.BuiltInArrayContains, fu.BuiltInArrayContainsAny} {
+			t.Run(value.Type().String()+"/"+string(builtin), func(t *testing.T) {
+				array := semantics.NewArrayType(value.Type(), false)
+				input := expressions.NewLiteralExpression(semantics.NewArray(array, []*semantics.Value{value}))
+				replacement := expressions.NewLiteralExpression(semantics.NewArray(array, nil))
+				candidate := expressions.NewLiteralExpression(value)
+				if builtin == fu.BuiltInArrayContainsAny {
+					candidate = input
+				}
+				calls := 0
+				call := contextualCall(t, utils.Optional[fu.OperatorType]{}, utils.Some(builtin), semantics.BoolType, []fu.NullPolicy{fu.PropagateNull, fu.NullPolicyUnspecified}, &calls, input, candidate)
+				admitted, err := areScopedChildrenReplaceable(call.Context(), call, []expressions.Expression{replacement, candidate})
+				require.NoError(t, err)
+				require.True(t, admitted)
+				require.Zero(t, calls)
+			})
+		}
+	}
 }

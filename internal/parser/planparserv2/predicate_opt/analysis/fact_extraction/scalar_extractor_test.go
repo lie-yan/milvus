@@ -266,7 +266,7 @@ func TestOutcomeComposition(t *testing.T) {
 }
 
 // Exercises recursive extraction, IN deduplication/NaN handling, reference identity and ambiguous equality refusal.
-func TestMembershipAndLogicalAdmission(t *testing.T) {
+func TestInPredicateAndLogicalAdmission(t *testing.T) {
 	typ := semantics.Float64Type
 	calls := 0
 	ctx := testContext(typ, []fu.OperatorType{fu.Equal, fu.LessThan}, &calls)

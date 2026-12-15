@@ -143,7 +143,7 @@ func TestPredicateNativeScalarIndexParity(t *testing.T) {
 		name, text          string
 		trueRows, falseRows []int64
 	}{
-		{"membership", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
+		{"in_predicate", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
 		{"nullable guard", "x is null or x > 1", []int64{3, 4, 5, 6, 7}, []int64{0, 1, 2}},
 		{"large integers", "x > 9007199254740992 and x != 9223372036854775807", []int64{5}, []int64{0, 1, 2, 3, 4, 6}},
 	} {

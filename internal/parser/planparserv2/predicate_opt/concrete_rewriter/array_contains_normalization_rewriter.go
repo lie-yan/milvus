@@ -6,32 +6,31 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	functioncontext "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 )
 
 // Replaces singleton literal contains-any with contains, preserving input evaluation and complete Types.
-// Registered membership functions must supply matching, stable, effect-free and successful semantics.
-type ArrayMembershipNormalizationRewriter struct {
+// Registered array containment functions must supply matching, stable, effect-free and successful semantics.
+type ArrayContainsNormalizationRewriter struct {
 	rewriter.BaseExpressionRewriter[struct{}]
 }
 
-var _ rewriter.ExpressionRewriter[struct{}] = (*ArrayMembershipNormalizationRewriter)(nil)
+var _ rewriter.ExpressionRewriter[struct{}] = (*ArrayContainsNormalizationRewriter)(nil)
 
 // Creates a stateless rule; each call supplies its own lookup context.
-func NewArrayMembershipNormalizationRewriter() *ArrayMembershipNormalizationRewriter {
-	return &ArrayMembershipNormalizationRewriter{}
+func NewArrayContainsNormalizationRewriter() *ArrayContainsNormalizationRewriter {
+	return &ArrayContainsNormalizationRewriter{}
 }
 
 // Rewrites children once and retains the rebuilt call when normalization is inapplicable.
-func (r *ArrayMembershipNormalizationRewriter) RewriteCall(node *expressions.CallExpression, context struct{}, tree *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
+func (r *ArrayContainsNormalizationRewriter) RewriteCall(node *expressions.CallExpression, context struct{}, tree *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
 	rebuilt, err := tree.DefaultRewrite(node, context)
 	if err != nil {
 		return utils.Optional[expressions.Expression]{}, err
 	}
-	result, err := normalizeSingletonMembership(rebuilt.(*expressions.CallExpression))
+	result, err := normalizeSingletonArrayContains(rebuilt.(*expressions.CallExpression))
 	if err != nil {
 		return utils.Optional[expressions.Expression]{}, err
 	}
@@ -39,7 +38,7 @@ func (r *ArrayMembershipNormalizationRewriter) RewriteCall(node *expressions.Cal
 }
 
 // Inspects literal shape before querying the source and replacement invocation contracts.
-func normalizeSingletonMembership(call *expressions.CallExpression) (expressions.Expression, error) {
+func normalizeSingletonArrayContains(call *expressions.CallExpression) (expressions.Expression, error) {
 	if call.ChildCount() != 2 {
 		return call, nil
 	}
@@ -61,7 +60,7 @@ func normalizeSingletonMembership(call *expressions.CallExpression) (expressions
 	if err != nil {
 		return nil, err
 	}
-	if !membershipMetadataSupported(source, functionutils.BuiltInArrayContainsAny) {
+	if name, _ := source.BuiltInName().Get(); name != functionutils.BuiltInArrayContainsAny {
 		return call, nil
 	}
 	handle, err := ctx.LookupBuiltInFunction(functionutils.BuiltInArrayContains, []*semantics.Type{input.Type(), element})
@@ -73,14 +72,14 @@ func normalizeSingletonMembership(call *expressions.CallExpression) (expressions
 		}
 		return nil, err
 	}
-	target, err := ctx.Metadata(handle)
-	if err != nil {
-		return nil, err
+	// The sole element has the same provenance as its containing literal.
+	value := literal.Value().ElementAt(0)
+	var candidate *expressions.LiteralExpression
+	if name := literal.TemplateVariableName(); name != "" {
+		candidate = expressions.NewTemplateLiteralExpression(value, name)
+	} else {
+		candidate = expressions.NewLiteralExpression(value)
 	}
-	if !membershipMetadataSupported(target, functionutils.BuiltInArrayContains) {
-		return call, nil
-	}
-	candidate := expressions.NewLiteralExpression(literal.Value().ElementAt(0))
 	replacement, err := expressions.NewCallExpression(ctx, handle, []expressions.Expression{input, candidate})
 	if err != nil {
 		return nil, err
@@ -89,29 +88,4 @@ func normalizeSingletonMembership(call *expressions.CallExpression) (expressions
 		return call, nil
 	}
 	return replacement, nil
-}
-
-// Recognizes the generic nonnullable-element membership family independently of concrete element semantics.
-func membershipMetadataSupported(metadata *functions.FunctionMetadata, name functionutils.BuiltInFunctionName) bool {
-	actual, present := metadata.BuiltInName().Get()
-	if !present || actual != name {
-		return false
-	}
-	if _, present := metadata.Operator().Get(); present {
-		return false
-	}
-	signature := metadata.Signature()
-	if signature.ArgumentCount() != 2 || !signature.ResultType().Equal(semantics.BoolType) {
-		return false
-	}
-	input := signature.ArgumentTypeAt(0)
-	element, array := input.Element()
-	if !array || input.Nullable() || element.Nullable() ||
-		metadata.NullPolicyAt(0) != functionutils.PropagateNull || metadata.NullPolicyAt(1) != functionutils.NullPolicyUnspecified {
-		return false
-	}
-	if name == functionutils.BuiltInArrayContains {
-		return signature.ArgumentTypeAt(1).Equal(element)
-	}
-	return name == functionutils.BuiltInArrayContainsAny && signature.ArgumentTypeAt(1).Equal(input)
 }

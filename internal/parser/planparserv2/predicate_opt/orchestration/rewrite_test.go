@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/bytedance/mockey"
 	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -21,6 +22,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/translation"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
@@ -44,13 +46,13 @@ func (r trackingRule) RewriteLiteral(node *expressions.LiteralExpression, _ stru
 func TestRewriteSchedule(t *testing.T) {
 	rules := rewriteRules(runtime.SharedFunctionContext())
 	require.Len(t, rules, 8)
-	require.IsType(t, &scoped.ScopedContextualRewriter{}, rules[0])
-	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[1])
-	require.IsType(t, &cr.LogicalFlatteningRewriter{}, rules[2])
-	require.IsType(t, &merge.DomainMergeRewriter{}, rules[3])
-	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[4])
-	require.IsType(t, &factoring.CommonFactoringRewriter{}, rules[5])
-	require.IsType(t, &cr.ArrayMembershipNormalizationRewriter{}, rules[6])
+	require.IsType(t, &cr.LogicalFlatteningRewriter{}, rules[0])
+	require.IsType(t, &scoped.ScopedContextualRewriter{}, rules[1])
+	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[2])
+	require.IsType(t, &factoring.CommonFactoringRewriter{}, rules[3])
+	require.IsType(t, &merge.DomainMergeRewriter{}, rules[4])
+	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[5])
+	require.IsType(t, &cr.ArrayContainsNormalizationRewriter{}, rules[6])
 	require.IsType(t, &cr.ArrayExclusionGroupingRewriter{}, rules[7])
 
 	var order []int
@@ -101,67 +103,50 @@ func TestOptimizeRewriteFailures(t *testing.T) {
 	}
 }
 
-func TestOptimizeCandidate(t *testing.T) {
-	schema := &schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
-		{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64},
-	}}
-	helper, err := typeutil.CreateSchemaHelper(schema)
+// Inject at each pass boundary, not at Optimize: exercise real import, pass
+// wrapping, orchestration wrapping, and the caller's whole-input fallback.
+func TestPipelineRewriteAndExportFailureFallback(t *testing.T) {
+	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{})
 	require.NoError(t, err)
-	comparison := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
-		ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64},
-		Op:         planpb.OpType_GreaterThan, Value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 3}},
-	}}}
-	source := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{
-		Op:    planpb.BinaryExpr_LogicalAnd,
-		Left:  &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}},
-		Right: comparison,
-	}}}
-	before, schemaBefore := proto.Clone(source), proto.Clone(schema)
-	rejection := errors.New("validation failed")
-	candidate, err := Optimize(source, helper, func(*planpb.Expr) error { return rejection })
-	require.Nil(t, candidate)
-	require.ErrorIs(t, err, rejection)
-	require.True(t, proto.Equal(before, source))
-	require.True(t, proto.Equal(schemaBefore, schema))
-	var validated *planpb.Expr
-	result, err := Optimize(source, helper, func(expr *planpb.Expr) error {
-		validated = expr
-		return nil
+	source := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
+	for fail := 1; fail <= 8; fail++ {
+		t.Run(fmt.Sprintf("pass_%d", fail), func(t *testing.T) {
+			injected := merr.WrapErrServiceInternalMsg("injected pass failure")
+			var order []int
+			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)
+			for i := 1; i <= 8; i++ {
+				rule := trackingRule{id: i, order: &order}
+				if i == fail {
+					rule.err = injected
+				}
+				rules = append(rules, rule)
+			}
+			patch := mockey.Mock(rewriteRules).Return(rules).Build()
+			defer patch.UnPatch()
+			validate := func(*planpb.Expr) error { t.Fatal("early failure reached validation"); return nil }
+			candidate, err := Optimize(source, helper, validate)
+			require.Nil(t, candidate)
+			require.ErrorIs(t, err, injected)
+			require.Equal(t, merr.Code(injected), merr.Code(err))
+			require.ErrorContains(t, err, fmt.Sprintf("predicate orchestration: rewrite: predicate rewrite pass %d", fail))
+			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}[:fail], order)
+			order = nil
+			require.Same(t, source, Apply(source, helper, validate))
+			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}[:fail], order)
+		})
+	}
+	t.Run("unsupported export shape", func(t *testing.T) {
+		literal := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+		bad := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{literal, literal})
+		patch := mockey.Mock(rewrite).To(func(expressions.Expression, *fc.FunctionContext) (expressions.Expression, error) { return bad, nil }).Build()
+		defer patch.UnPatch()
+		validate := func(*planpb.Expr) error { t.Fatal("unexportable candidate reached validation"); return nil }
+		candidate, err := Optimize(source, helper, validate)
+		require.Nil(t, candidate)
+		require.ErrorContains(t, err, "predicate orchestration: export")
+		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+		require.Same(t, source, Apply(source, helper, validate))
 	})
-	require.NoError(t, err)
-	require.True(t, proto.Equal(comparison, result))
-	require.Same(t, validated, result)
-	require.True(t, proto.Equal(before, source))
-	require.True(t, proto.Equal(schemaBefore, schema))
-	comparison.GetUnaryRangeExpr().Value.GetVal().(*planpb.GenericValue_Int64Val).Int64Val = 9
-	require.Equal(t, int64(3), result.GetUnaryRangeExpr().Value.GetInt64Val())
-}
-
-// Arithmetic comparisons resolve the promoted overloads and export a fresh carrier rather than staying opaque.
-func TestOptimizeArithmeticComparison(t *testing.T) {
-	schema := &schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
-		{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64, IsPrimaryKey: true},
-	}}
-	helper, err := typeutil.CreateSchemaHelper(schema)
-	require.NoError(t, err)
-	source := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{
-		ColumnInfo:   &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64},
-		ArithOp:      planpb.ArithOpType_Add,
-		RightOperand: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 1}},
-		Op:           planpb.OpType_GreaterThan,
-		Value:        &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 7}},
-	}}}
-	before := proto.Clone(source)
-	candidate, err := Optimize(source, helper, func(*planpb.Expr) error { return nil })
-	require.NoError(t, err)
-	require.NotSame(t, source, candidate)
-	require.True(t, proto.Equal(before, source))
-	carrier := candidate.GetBinaryArithOpEvalRangeExpr()
-	require.NotNil(t, carrier)
-	require.Equal(t, planpb.ArithOpType_Add, carrier.ArithOp)
-	require.Equal(t, planpb.OpType_GreaterThan, carrier.Op)
-	require.Equal(t, int64(1), carrier.RightOperand.GetInt64Val())
-	require.Equal(t, int64(7), carrier.Value.GetInt64Val())
 }
 
 func TestRewriteDoesNotEvaluate(t *testing.T) {

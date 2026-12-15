@@ -35,7 +35,7 @@ func TestTranslationComposition(t *testing.T) {
 	}
 	interval := &planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{ColumnInfo: column, LowerValue: value(10), UpperValue: value(30)}}}
 	arithmetic := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: column, ArithOp: planpb.ArithOpType_Add, RightOperand: value(1), Op: planpb.OpType_GreaterThan, Value: value(18)}}}
-	membership := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: []*planpb.GenericValue{value(21), value(18), value(21)}}}}
+	inPredicate := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: []*planpb.GenericValue{value(21), value(18), value(21)}}}}
 	notNull := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNotNull}}}
 	// The complete quantified element scope stays opaque even though its child uses a familiar comparison.
 	opaque := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{
@@ -47,7 +47,7 @@ func TestTranslationComposition(t *testing.T) {
 	}}}
 	source := binary(planpb.BinaryExpr_LogicalAnd, interval,
 		binary(planpb.BinaryExpr_LogicalOr, arithmetic,
-			binary(planpb.BinaryExpr_LogicalAnd, membership, binary(planpb.BinaryExpr_LogicalOr, notNull, opaque))))
+			binary(planpb.BinaryExpr_LogicalAnd, inPredicate, binary(planpb.BinaryExpr_LogicalOr, notNull, opaque))))
 	snapshot := proto.Clone(source)
 	result, err := translator.FromExpr(source, semantics.BoolTypeNullable)
 	require.NoError(t, err)
@@ -79,7 +79,7 @@ func TestTranslationComposition(t *testing.T) {
 	require.Equal(t, expressions.OpaqueKind, preserved.Kind())
 	require.True(t, preserved.Type().Equal(semantics.BoolTypeNullable))
 	opaqueSnapshot := proto.Clone(opaque)
-	// Range expansion and membership sorting normalize the native shape without changing typed structure.
+	// Range expansion and IN predicate sorting normalize the native shape without changing typed structure.
 	exportedRoot, err := result.ToExpr()
 	require.NoError(t, err)
 	require.NotNil(t, exportedRoot.GetBinaryExpr().Left.GetBinaryExpr())

@@ -1,4 +1,4 @@
-package orchestration
+package tests
 
 import (
 	"fmt"
@@ -9,13 +9,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration/internal/testutil"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
-
-func payloadInteger(n int64) *planpb.GenericValue {
-	return &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: n}}
-}
 
 // These are structural retention fixtures, including deliberately uninterpreted
 // enum/blob/calendar boundaries. Acceptance here does not certify native validity.
@@ -25,15 +23,18 @@ func opaquePayloadFixtures() map[string]*planpb.Expr {
 		return &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{Array: values, SameType: same, ElementType: typ}}}
 	}
 	values := []*planpb.GenericValue{
-		{Val: &planpb.GenericValue_BoolVal{BoolVal: true}}, {Val: &planpb.GenericValue_BoolVal{BoolVal: false}},
-		payloadInteger(math.MinInt64), payloadInteger(math.MaxInt64), payloadInteger(1<<53 + 1),
-		{Val: &planpb.GenericValue_StringVal{StringVal: "字\x00é"}}, {Val: &planpb.GenericValue_StringVal{StringVal: ""}},
-		{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{0, 255, 1}}}, {Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{}}},
+		{Val: &planpb.GenericValue_BoolVal{BoolVal: true}},
+		{Val: &planpb.GenericValue_BoolVal{BoolVal: false}},
+		testutil.Integer(math.MinInt64), testutil.Integer(math.MaxInt64), testutil.Integer(1<<53 + 1),
+		{Val: &planpb.GenericValue_StringVal{StringVal: "字\x00é"}},
+		{Val: &planpb.GenericValue_StringVal{StringVal: ""}},
+		{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{0, 255, 1}}},
+		{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{}}},
 	}
 	for _, bits := range []uint64{0, 1 << 63, 0x7ff8000000000042, 0xfff8000000000123} {
 		values = append(values, &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: math.Float64frombits(bits)}})
 	}
-	values = append(values, array([]*planpb.GenericValue{payloadInteger(-7), payloadInteger(19)}, true, schemapb.DataType_Int64), array(nil, true, schemapb.DataType_VarChar))
+	values = append(values, array([]*planpb.GenericValue{testutil.Integer(-7), testutil.Integer(19)}, true, schemapb.DataType_Int64), array(nil, true, schemapb.DataType_VarChar))
 	recursive := array([]*planpb.GenericValue{array(values, false, schemapb.DataType_None)}, true, schemapb.DataType_Array)
 	fixtures := map[string]*planpb.Expr{
 		"recursive_json": {Expr: &planpb.Expr_JsonContainsExpr{JsonContainsExpr: &planpb.JSONContainsExpr{ColumnInfo: col, Elements: []*planpb.GenericValue{recursive}, Op: planpb.JSONContainsExpr_ContainsAny, ElementsSameType: true, TemplateVariableName: "bound"}}},
@@ -48,7 +49,7 @@ func opaquePayloadFixtures() map[string]*planpb.Expr {
 	}
 	for _, interval := range []*planpb.Interval{nil, {}, {Years: -1, Months: 2, Days: -3, Hours: 4, Minutes: -5, Seconds: 6}, {Years: math.MinInt64, Seconds: math.MaxInt64}} {
 		name := fmt.Sprintf("interval_%d", len(fixtures))
-		fixtures[name] = &planpb.Expr{Expr: &planpb.Expr_TimestamptzArithCompareExpr{TimestamptzArithCompareExpr: &planpb.TimestamptzArithCompareExpr{TimestamptzColumn: &planpb.ColumnInfo{FieldId: 323, DataType: schemapb.DataType_Timestamptz, Nullable: true}, ArithOp: planpb.ArithOpType_Sub, Interval: interval, CompareOp: planpb.OpType_GreaterEqual, CompareValue: payloadInteger(-123456789)}}}
+		fixtures[name] = &planpb.Expr{Expr: &planpb.Expr_TimestamptzArithCompareExpr{TimestamptzArithCompareExpr: &planpb.TimestamptzArithCompareExpr{TimestamptzColumn: &planpb.ColumnInfo{FieldId: 323, DataType: schemapb.DataType_Timestamptz, Nullable: true}, ArithOp: planpb.ArithOpType_Sub, Interval: interval, CompareOp: planpb.OpType_GreaterEqual, CompareValue: testutil.Integer(-123456789)}}}
 	}
 	for _, mode := range []planpb.MatchType{planpb.MatchType_MatchAll, planpb.MatchType_MatchAny, planpb.MatchType_MatchLeast, planpb.MatchType_MatchMost, planpb.MatchType_MatchExact, -1, 2147483647} {
 		fixtures[fmt.Sprintf("match_%d", mode)] = &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", Predicate: child, MatchType: mode, Count: 7}}}
@@ -70,7 +71,7 @@ func TestOptimizeOpaquePayloadBoundaries(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64}}})
 	require.NoError(t, err)
 	lower := func(n int64) *planpb.Expr {
-		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, Op: planpb.OpType_GreaterThan, Value: payloadInteger(n)}}}
+		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, Op: planpb.OpType_GreaterThan, Value: testutil.Integer(n)}}}
 	}
 	and := func(a, b *planpb.Expr) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: a, Right: b}}}
@@ -89,7 +90,7 @@ func TestOptimizeOpaquePayloadBoundaries(t *testing.T) {
 					payloadBefore, err := proto.Marshal(opaque)
 					require.NoError(t, err)
 					validated := 0
-					result, err := Optimize(source, helper, func(*planpb.Expr) error { validated++; return nil })
+					result, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { validated++; return nil })
 					require.NoError(t, err)
 					require.Equal(t, 1, validated)
 					leaves := []*planpb.Expr{}
@@ -130,6 +131,33 @@ func TestOptimizeOpaquePayloadBoundaries(t *testing.T) {
 					require.Equal(t, before, after)
 				})
 			}
+		})
+	}
+}
+
+// Decisive Boolean cleanup omits every opaque variant except random sampling.
+func TestOptimizeOpaqueOmissionPolicy(t *testing.T) {
+	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{})
+	require.NoError(t, err)
+	no := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}}}}
+	fixtures := opaquePayloadFixtures()
+	fixtures["unknown_call"] = &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "unknown_predicate"}}}
+	for name, fixture := range fixtures {
+		t.Run(name, func(t *testing.T) {
+			source := testutil.FactoringLogical(planpb.BinaryExpr_LogicalAnd, no, fixture)
+			before, err := proto.Marshal(source)
+			require.NoError(t, err)
+			candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { return nil })
+			require.NoError(t, err)
+			if fixture.GetRandomSampleExpr() != nil {
+				require.NotNil(t, candidate.GetBinaryExpr())
+				require.Same(t, fixture, candidate.GetBinaryExpr().Right)
+			} else {
+				require.True(t, proto.Equal(no, candidate), "%s", candidate)
+			}
+			after, err := proto.Marshal(source)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
 		})
 	}
 }

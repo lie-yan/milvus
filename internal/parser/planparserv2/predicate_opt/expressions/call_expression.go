@@ -6,6 +6,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
+	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
@@ -50,6 +51,13 @@ func (e *CallExpression) Context() *context.FunctionContext { return e.context }
 
 // Returns the resolved function identity, not an effective signature.
 func (e *CallExpression) Handle() *context.FunctionHandle { return e.handle }
+
+// Returns the bound operator, if the function represents one.
+func (e *CallExpression) Operator() (functionutils.OperatorType, bool) {
+	metadata, err := e.context.Metadata(e.handle)
+	assertions.True(err == nil, "constructed call must retain a valid context and handle")
+	return metadata.Operator().Get()
+}
 
 // Returns the complete effective result Type after argument nullability adaptation.
 func (e *CallExpression) Type() *semantics.Type { return e.typ }

@@ -67,7 +67,7 @@ func TestScopedComposition(t *testing.T) {
 			literal := func(n int64) expressions.Expression {
 				return expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, n))
 			}
-			membership := func(values ...int64) expressions.Expression {
+			inPredicate := func(values ...int64) expressions.Expression {
 				args := []expressions.Expression{ref}
 				for _, n := range values {
 					args = append(args, literal(n))
@@ -77,7 +77,7 @@ func TestScopedComposition(t *testing.T) {
 			logical := func(op expressions.LogicalOperator, args ...expressions.Expression) expressions.Expression {
 				return expressions.NewLogicalExpression(op, args)
 			}
-			guard, broad := membership(1), membership(1, 2)
+			guard, broad := inPredicate(1), inPredicate(1, 2)
 			contradiction := logical(expressions.Not, guard)
 			for _, reverse := range []bool{false, true} {
 				first, second := guard, broad

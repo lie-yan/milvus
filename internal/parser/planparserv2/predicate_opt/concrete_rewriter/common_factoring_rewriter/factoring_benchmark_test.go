@@ -10,6 +10,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
@@ -57,7 +58,7 @@ func BenchmarkCommonFactoring(b *testing.B) {
 		cases[fmt.Sprintf("nested_NOT/%d", depth)] = node
 	}
 	for _, depth := range []int{4, 8} {
-		var node expressions.Expression = term(1, one)
+		node := term(1, one)
 		for i := 0; i < depth; i++ {
 			op := expressions.And
 			if i%2 == 0 {
@@ -78,5 +79,49 @@ func BenchmarkCommonFactoring(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// Separates repeated admission from workloads that examine each occurrence only once.
+func BenchmarkFactorAdmission(b *testing.B) {
+	ctx := runtime.SharedFunctionContext()
+	for _, size := range []int{1, 32} {
+		for _, shape := range []string{"comparison", "IN", "opaque"} {
+			nodes := make([]expressions.Expression, size)
+			for i := range nodes {
+				ref := admissionRef(semantics.Int64Type)
+				literal := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, int64(i)))
+				switch shape {
+				case "comparison":
+					handle, err := ctx.ComparisonFunction(fu.Equal, ref.Type(), literal.Type())
+					if err != nil {
+						b.Fatal(err)
+					}
+					nodes[i], err = expressions.NewCallExpression(ctx, handle, []expressions.Expression{ref, literal})
+					if err != nil {
+						b.Fatal(err)
+					}
+				case "IN":
+					nodes[i] = admissionIN(ref, literal)
+				case "opaque":
+					nodes[i] = admissionSampling()
+				}
+			}
+			for _, visits := range []int{1, 4} {
+				b.Run(fmt.Sprintf("%s/n=%d/visits=%d", shape, size, visits), func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						a := newFactorAnalyzer(ctx)
+						for range visits {
+							for _, node := range nodes {
+								if _, err := a.isEligibleFactor(node); err != nil {
+									b.Fatal(err)
+								}
+							}
+						}
+					}
+				})
+			}
+		}
 	}
 }

@@ -63,7 +63,7 @@ func (i *ExpressionInterpreter) evaluate(expression expressions.Expression, envi
 		return i.evaluateLogical(node, environment, partial)
 	case *expressions.SpecialFormExpression:
 		if node.Form() == expressions.In {
-			return i.evaluateMembership(node, environment, partial)
+			return i.evaluateInPredicate(node, environment, partial)
 		}
 	}
 	return unavailable(expression, partial, nil)
