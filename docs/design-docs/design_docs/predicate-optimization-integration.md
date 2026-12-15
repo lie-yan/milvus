@@ -2,6 +2,10 @@
 
 **Historical design:** This document describes the framework adapter at `8d57a8df87` and its subsequent readiness audit, not the current implementation. The default-off serving switch now invokes the built-in optimizer, retaining the post-native source on any optimization failure. See the [cutover review](../../../internal/parser/planparserv2/predicate_opt/CUTOVER_REVIEW.md) for current rollout and rollback guidance. No legacy rewrite rule is retired.
 
+The current built-in schedule includes one common-factoring pass before the array
+passes, without repeated residual normalization. See the
+[current schedule](../../../internal/parser/planparserv2/predicate_opt/orchestration/README.md).
+
 ## Problem and selected approach
 
 Milvus currently parses and rewrites predicates in Go and exports `planpb.Expr` for native execution. Integrating a typed, reusable rewriting framework enables contextual and array simplification without moving schema interpretation or request policy into that framework.

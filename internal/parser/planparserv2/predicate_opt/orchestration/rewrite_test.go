@@ -10,6 +10,7 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
+	factoring "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/common_factoring_rewriter"
 	merge "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/domain_merge_rewriter"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/scoped_contextual_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
@@ -42,18 +43,19 @@ func (r trackingRule) RewriteLiteral(node *expressions.LiteralExpression, _ stru
 
 func TestRewriteSchedule(t *testing.T) {
 	rules := rewriteRules(runtime.SharedFunctionContext())
-	require.Len(t, rules, 7)
+	require.Len(t, rules, 8)
 	require.IsType(t, &scoped.ScopedContextualRewriter{}, rules[0])
 	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[1])
 	require.IsType(t, &cr.LogicalFlatteningRewriter{}, rules[2])
 	require.IsType(t, &merge.DomainMergeRewriter{}, rules[3])
 	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[4])
-	require.IsType(t, &cr.ArrayMembershipNormalizationRewriter{}, rules[5])
-	require.IsType(t, &cr.ArrayExclusionGroupingRewriter{}, rules[6])
+	require.IsType(t, &factoring.CommonFactoringRewriter{}, rules[5])
+	require.IsType(t, &cr.ArrayMembershipNormalizationRewriter{}, rules[6])
+	require.IsType(t, &cr.ArrayExclusionGroupingRewriter{}, rules[7])
 
 	var order []int
-	tracked := make([]rewriter.ExpressionRewriter[struct{}], 0, 7)
-	for i := 1; i <= 7; i++ {
+	tracked := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)
+	for i := 1; i <= 8; i++ {
 		tracked = append(tracked, trackingRule{id: i, order: &order, replace: i == 1})
 	}
 	root := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
@@ -61,7 +63,7 @@ func TestRewriteSchedule(t *testing.T) {
 	require.NoError(t, err)
 	require.NotSame(t, root, result)
 	require.False(t, result.(*expressions.LiteralExpression).Value().Bool())
-	require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7}, order)
+	require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}, order)
 }
 
 func TestOptimizeRewriteFailures(t *testing.T) {
@@ -69,12 +71,12 @@ func TestOptimizeRewriteFailures(t *testing.T) {
 	require.NoError(t, err)
 	source := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
 	before := proto.Clone(source)
-	for fail := 1; fail <= 7; fail++ {
+	for fail := 1; fail <= 8; fail++ {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
 			injected := errors.New("rewrite failure")
 			var order []int
-			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, 7)
-			for i := 1; i <= 7; i++ {
+			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)
+			for i := 1; i <= 8; i++ {
 				rule := trackingRule{id: i, order: &order}
 				if i == fail {
 					rule.err = injected
@@ -92,7 +94,7 @@ func TestOptimizeRewriteFailures(t *testing.T) {
 			require.ErrorIs(t, err, injected)
 			require.ErrorContains(t, err, fmt.Sprintf("pass %d", fail))
 			require.False(t, validated)
-			want := []int{1, 2, 3, 4, 5, 6, 7}
+			want := []int{1, 2, 3, 4, 5, 6, 7, 8}
 			require.Equal(t, want[:fail], order)
 			require.True(t, proto.Equal(before, source))
 		})

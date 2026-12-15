@@ -96,10 +96,10 @@ func (e *LiteralExpression) WithChildren(children []Expression) (Expression, err
 	return e, nil
 }
 
-// Compares complete typed values independently of native representation.
+// Compares complete typed values and template provenance.
 func (e *LiteralExpression) Equal(other Expression) bool {
 	literal, ok := other.(*LiteralExpression)
-	return ok && e.value.Equal(literal.value)
+	return ok && e.templateVariableName == literal.templateVariableName && e.value.Equal(literal.value)
 }
 
 // Returns typed diagnostic content, not serialization.

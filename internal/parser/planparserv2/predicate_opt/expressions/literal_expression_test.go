@@ -27,7 +27,7 @@ func TestLiteralExpression(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.Equal(t, IncompatibleChildren, failure.Category())
 	same := NewLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 18))
-	// Typed value identity is the sole comparison basis; literals retain no encoding-only metadata.
+	// Plain literals match by complete typed value.
 	require.True(t, literal.Equal(same))
 	differentType := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 18))
 	require.False(t, literal.Equal(differentType))
@@ -50,15 +50,28 @@ func TestLiteralExpression(t *testing.T) {
 	}
 }
 
-// Template-bound literals carry their template name and re-export it, without affecting identity.
+// Template provenance participates in structural equality and survives export.
 func TestTemplateLiteralExpression(t *testing.T) {
 	value := semantics.NewInteger(semantics.Int64Type, 7)
 	templated := NewTemplateLiteralExpression(value, "ids")
 	require.Same(t, value, templated.Value())
 	require.Equal(t, "ids", templated.TemplateVariableName())
 	require.Empty(t, NewLiteralExpression(value).TemplateVariableName())
-	// The template name is export/display metadata, excluded from value identity.
-	require.True(t, templated.Equal(NewLiteralExpression(value)))
+	plain := NewLiteralExpression(value)
+	require.False(t, templated.Equal(plain))
+	require.False(t, plain.Equal(templated))
+	require.True(t, plain.Equal(NewTemplateLiteralExpression(value, "")))
+	same := NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64Type, 7), "ids")
+	require.True(t, templated.Equal(same))
+	require.True(t, same.Equal(templated))
+	require.False(t, templated.Equal(NewTemplateLiteralExpression(value, "other")))
+	require.False(t, templated.Equal(NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64Type, 8), "ids")))
+	require.False(t, templated.Equal(NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 7), "ids")))
+	// Value-only equality remains available to evaluation and folding callers.
+	require.True(t, plain.Value().Equal(templated.Value()))
+	left := NewSpecialFormExpression(In, []Expression{plain, templated})
+	right := NewSpecialFormExpression(In, []Expression{plain, plain})
+	require.False(t, left.Equal(right))
 	exported, err := templated.ToExpr()
 	require.NoError(t, err)
 	require.Equal(t, "ids", exported.GetValueExpr().GetTemplateVariableName())
