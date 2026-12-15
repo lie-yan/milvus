@@ -57,7 +57,7 @@ func TestOptimizeArithmeticComparison(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	require.NoError(t, err)
 	source := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{
-		ColumnInfo:   &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64},
+		ColumnInfo:   &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, IsPrimaryKey: true},
 		ArithOp:      planpb.ArithOpType_Add,
 		RightOperand: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 1}},
 		Op:           planpb.OpType_GreaterThan,

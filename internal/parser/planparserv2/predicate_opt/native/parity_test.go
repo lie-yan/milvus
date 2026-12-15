@@ -161,7 +161,7 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			})
 		}
 	}
-	// Isolate the native-only literal refusal and retained EXISTS residual from legacy rewriting.
+	// Isolate narrowing and retained EXISTS residuals from legacy rewriting.
 	require.NoError(t, params.Save(native.Key, "false"))
 	require.NoError(t, params.Save(serving.Key, "false"))
 	for _, tc := range []struct {
@@ -194,7 +194,6 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			require.True(t, proto.Equal(before, source))
 		})
 	}
-
 }
 
 func newNativePlan(collection *segcore.CCollection, predicate *planpb.Expr) (*segcore.RetrievePlan, error) {

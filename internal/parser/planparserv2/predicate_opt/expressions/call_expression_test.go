@@ -189,6 +189,8 @@ func TestComparisonExportDomains(t *testing.T) {
 	}{
 		{textType, semantics.NewVarChar(textType, "value"), functionutils.BuiltInVarCharEqual},
 		{semantics.BoolType, semantics.NewBool(semantics.BoolType, true), functionutils.BuiltInBoolEqual},
+		{semantics.Float32Type, semantics.NewFloat(semantics.Float32Type, math.NaN()), functionutils.BuiltInFloat32Equal},
+		{semantics.Float64Type, semantics.NewFloat(semantics.Float64Type, math.NaN()), functionutils.BuiltInFloat64Equal},
 		{semantics.Float32Type, semantics.NewFloat(semantics.Float32Type, 1.5), functionutils.BuiltInFloat32Equal},
 		{semantics.Float64Type, semantics.NewFloat(semantics.Float64Type, 1.5), functionutils.BuiltInFloat64Equal},
 	} {
@@ -201,13 +203,11 @@ func TestComparisonExportDomains(t *testing.T) {
 	}
 	reference := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Double}, semantics.Float64Type, "field")
 	literal := NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, 1))
-	nan := NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, math.NaN()))
 	path := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_JSON, NestedPath: []string{"key"}}, semantics.Float64Type, "path")
 	for _, call := range []*CallExpression{
 		exportTestCall(t, utils.Optional[functionutils.OperatorType]{}, utils.Optional[functionutils.BuiltInFunctionName]{}, reference, literal),
 		exportTestCall(t, utils.Optional[functionutils.OperatorType]{}, utils.Some(functionutils.BuiltInFloat64Equal), reference, literal),
 		exportTestCall(t, utils.Some(functionutils.Equal), utils.Optional[functionutils.BuiltInFunctionName]{}, literal, literal),
-		exportTestCall(t, utils.Some(functionutils.Equal), utils.Optional[functionutils.BuiltInFunctionName]{}, reference, nan),
 		exportTestCall(t, utils.Some(functionutils.Equal), utils.Optional[functionutils.BuiltInFunctionName]{}, reference, path),
 	} {
 		native, err := call.ToExpr()

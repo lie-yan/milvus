@@ -445,3 +445,40 @@ func TestDomainMergeEquivalence(t *testing.T) {
 		checkEquivalence(t, ctx, source, result, b.ref, inputs...)
 	})
 }
+
+// Float32 values reach domain merging after contextual narrowing at import.
+func TestDomainMergeFloat32(t *testing.T) {
+	ctx := runtime.SharedFunctionContext()
+	for _, nullable := range []bool{false, true} {
+		b := newBuilder(t, ctx, semantics.Float32Type.WithNullability(nullable), 101, "f")
+		one := semantics.NewFloat(semantics.Float32Type, 1)
+		two := semantics.NewFloat(semantics.Float32Type, 2)
+		cases := []struct {
+			name             string
+			source, expected expressions.Expression
+		}{
+			{"union", or(b.cmp(t, fu.Equal, one), b.cmp(t, fu.Equal, two)), b.in(t, one, two)},
+			{"intersection", and(b.in(t, one, two), b.cmp(t, fu.NotEqual, one)), b.cmp(t, fu.Equal, two)},
+			{"range", or(b.cmp(t, fu.LessThan, one), b.cmp(t, fu.Equal, one)), b.cmp(t, fu.LessThanOrEqual, one)},
+		}
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%s/nullable=%t", tc.name, nullable), func(t *testing.T) {
+				requireEqualExpr(t, tc.expected, runMerge(t, ctx, tc.source))
+			})
+		}
+		tautology := or(b.in(t, one, two), b.cmp(t, fu.NotEqual, one))
+		contradiction := and(b.in(t, one), b.cmp(t, fu.NotEqual, one))
+		for _, tc := range []struct {
+			source expressions.Expression
+			truth  bool
+		}{{tautology, true}, {contradiction, false}} {
+			expected := tc.source
+			if !nullable {
+				expected = expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, tc.truth))
+			}
+			requireEqualExpr(t, expected, runMerge(t, ctx, tc.source))
+		}
+		template := or(b.templateIn(t, "values", one), b.cmp(t, fu.Equal, two))
+		requireEqualExpr(t, template, runMerge(t, ctx, template))
+	}
+}

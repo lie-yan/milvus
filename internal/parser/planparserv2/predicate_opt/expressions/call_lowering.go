@@ -71,9 +71,6 @@ func (e *CallExpression) exportComparison(operator functionutils.OperatorType) (
 		}
 		return &planpb.Expr{Expr: &planpb.Expr_CompareExpr{CompareExpr: &planpb.CompareExpr{LeftColumnInfo: column, RightColumnInfo: other, Op: op}}}, nil
 	case *LiteralExpression:
-		if _, floating := operand.Type().FloatWidth(); floating && math.IsNaN(operand.Value().Float()) {
-			return nil, unsupportedCall("NaN comparison literal is unsupported")
-		}
 		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: op, Value: operand.Value().GetGenericValue(), TemplateVariableName: operand.TemplateVariableName()}}}, nil
 	default:
 		return nil, unsupportedCall("comparison operand has no supported native shape")
@@ -147,9 +144,6 @@ func (e *CallExpression) exportArithmetic(operator functionutils.OperatorType) (
 
 // Specializes field arithmetic comparisons directly from semantic operands and inline values.
 func (e *CallExpression) exportArithmeticComparison(comparison planpb.OpType, literal *LiteralExpression) (*planpb.Expr, error) {
-	if _, real := literal.Type().FloatWidth(); real && math.IsNaN(literal.Value().Float()) {
-		return nil, unsupportedCall("NaN comparison literal is unsupported")
-	}
 	metadata, err := e.context.Metadata(e.handle)
 	if err != nil {
 		return nil, err

@@ -58,6 +58,10 @@ func referenceType(field *schemapb.FieldSchema, expectedType *semantics.Type) (*
 		// Reuse the shared predefined descriptors; the hot comparison path
 		// constructs a reference type per comparison.
 		typ = semantics.PredefinedScalarType(field.DataType, field.Nullable)
+	case schemapb.DataType_String:
+		// Legacy String has the unbounded text domain. The reference retains
+		// its native String descriptor for export.
+		typ = semantics.NewVarCharType(nil, field.Nullable)
 	case schemapb.DataType_VarChar:
 		// Preserve parameter precedence without appending into borrowed schema storage.
 		params := typeutil.NewKvPairs(slices.Concat(field.IndexParams, field.TypeParams))

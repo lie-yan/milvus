@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -29,7 +30,9 @@ var _ Expression = (*ReferenceExpression)(nil)
 func NewReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, displayName string) *ReferenceExpression {
 	assertions.True(column != nil && typ != nil, "expected a resolved column and constructed Type")
 	if assertions.Enabled && len(column.NestedPath) == 0 && !column.IsElementLevel {
-		assertions.True(column.DataType == typ.Kind() && column.Nullable == typ.Nullable(), "column and result Type must agree")
+		_, bounded := typ.MaxBytes()
+		legacyString := column.DataType == schemapb.DataType_String && typ.Kind() == schemapb.DataType_VarChar && !bounded
+		assertions.True((column.DataType == typ.Kind() || legacyString) && column.Nullable == typ.Nullable(), "column and result Type must agree")
 		if element, ok := typ.Element(); ok {
 			assertions.True(column.ElementType == element.Kind(), "column element Type must agree")
 		}

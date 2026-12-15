@@ -1,7 +1,6 @@
 package domain_merge_rewriter
 
 import (
-	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	extraction "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/fact_extraction"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/reconstruction"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
@@ -17,9 +16,8 @@ type columnGroup struct {
 	children []expressions.Expression
 }
 
-// Combines exact same-column atoms of a flat AND/OR region, skipping Float32
-// and leaving unsupported forms, Boolean literals, and single-atom groups
-// unchanged.
+// Combines exact same-column atoms of a flat AND/OR region, leaving
+// unsupported forms, Boolean literals, and single-atom groups unchanged.
 func mergeSameColumnRegion(operator expressions.LogicalOperator, source expressions.Expression, flatChildren []expressions.Expression, extractor *extraction.ScalarExtractor, reconstructor *reconstruction.ScalarReconstructor) (expressions.Expression, error) {
 	var groups []*columnGroup
 	for index, child := range flatChildren {
@@ -37,11 +35,6 @@ func mergeSameColumnRegion(operator expressions.LogicalOperator, source expressi
 			continue
 		}
 		operand := summary.Operand()
-		// Float32 literals narrow before comparison, so distinct float64 values
-		// can collapse and make set algebra unsound; keep native narrowing shape.
-		if operand.Type().Kind() == schemapb.DataType_Float {
-			continue
-		}
 		var group *columnGroup
 		for _, candidate := range groups {
 			if candidate.operand.Equal(operand) {
