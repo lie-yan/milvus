@@ -149,7 +149,7 @@ func TestInPredicateExportOrdering(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, proto.Equal(original, again))
 	}
-	// Rewritten literals can contain NaN even though forward literal translation refuses it.
+	// IN export retains its separate NaN restriction.
 	target := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Double}, semantics.Float64Type, "field")
 	nan := NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, math.NaN()))
 	expression := NewSpecialFormExpression(In, []Expression{target, nan})

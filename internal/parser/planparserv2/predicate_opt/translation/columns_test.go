@@ -30,16 +30,19 @@ func TestTranslateReference(t *testing.T) {
 	for _, kind := range []schemapb.DataType{
 		schemapb.DataType_Bool, schemapb.DataType_Int8,
 		schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64,
-		schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar,
+		schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar, schemapb.DataType_String,
 	} {
 		t.Run(kind.String(), func(t *testing.T) {
 			field := &schemapb.FieldSchema{FieldID: 100, Name: "field", DataType: kind, Nullable: true}
 			var expected *semantics.Type
-			if kind == schemapb.DataType_VarChar {
+			switch kind {
+			case schemapb.DataType_VarChar:
 				field.TypeParams = []*commonpb.KeyValuePair{{Key: "max_length", Value: "+32"}}
 				bound := uint64(32)
 				expected = semantics.NewVarCharType(&bound, true)
-			} else {
+			case schemapb.DataType_String:
+				expected = semantics.NewVarCharType(nil, true)
+			default:
 				expected = semantics.NewScalarType(kind, true)
 			}
 			translator := referenceTranslator(t, field)
@@ -110,16 +113,19 @@ func TestTranslateReferenceFailures(t *testing.T) {
 	}
 }
 
-// Assert published varchar schema bounds rather than validating them in release builds.
+// A missing VARCHAR bound is unbounded; a present bound must be positive.
 func TestReferenceBounds(t *testing.T) {
+	field := &schemapb.FieldSchema{FieldID: 100, Name: "text", DataType: schemapb.DataType_VarChar}
+	translator := referenceTranslator(t, field)
+	result, err := translator.translateReference(&planpb.ColumnInfo{FieldId: 100, DataType: field.DataType}, nil)
+	require.NoError(t, err)
+	require.True(t, semantics.NewVarCharType(nil, false).Equal(result.Type()))
 	if !assertions.Enabled {
 		return
 	}
 	for _, bound := range []string{"", "0", "-1", "invalid"} {
 		field := &schemapb.FieldSchema{FieldID: 100, Name: "text", DataType: schemapb.DataType_VarChar}
-		if bound != "" {
-			field.TypeParams = []*commonpb.KeyValuePair{{Key: "max_length", Value: bound}}
-		}
+		field.TypeParams = []*commonpb.KeyValuePair{{Key: "max_length", Value: bound}}
 		translator := referenceTranslator(t, field)
 		require.Panics(t, func() {
 			_, _ = translator.translateReference(&planpb.ColumnInfo{FieldId: 100, DataType: field.DataType}, nil)

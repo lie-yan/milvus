@@ -3,7 +3,9 @@
 `Optimize` imports the source, checks the typed tree, runs the following schedule, exports, and validates
 the complete candidate. `Apply` retains the post-legacy source on any error.
 The parser invokes it behind the existing predicate-optimization switch; no
-legacy rewrite is removed and the switch's default is unchanged.
+other legacy rewrite is removed and the switch's default is unchanged. The two
+legacy common-factoring calls are disconnected; factoring runs only in the
+built-in attempt.
 
 1. Logical flattening.
 2. Scoped contextual rewriting.
@@ -51,13 +53,105 @@ go test -tags dynamic,test -gcflags="all=-N -l" -count=1 ./internal/parser/planp
 See [residual tests](tests/residuals_test.go) and
 [schedule and failure-path tests](rewrite_test.go).
 
+## Parser fallback and factoring cutover
+
+The shared parser captures `proxy.enablePredicateOptimization` once per predicate,
+then parses, binds templates, accounts for membership filters, and invokes the
+parsed-expression observer. `rewriter.RewriteExpr` subsequently reads
+`common.enabledOptimizeExpr`. These are independent reads, not a joint snapshot.
+Both default to true. The common switch also controls native compiled-expression
+optimization; it is not an obsolete parser-only switch.
+
+Legacy term lowering, empty-array lowering, and term sorting/deduplication still
+run with legacy optimization disabled. The parser validates element-filter
+placement before attempting the built-in optimizer. That validated post-legacy
+expression is the fallback; raw parser output is not an interchangeable substitute.
+
+| Legacy switch | Built-in switch | Nonblank predicate |
+| --- | --- | --- |
+| off | off | Required normalization and disabled legacy traversal |
+| on | off | Remaining legacy rewriting, without common factoring |
+| off | on | Normalized source, followed by a built-in attempt |
+| on | on | Remaining legacy rewriting, followed by a built-in attempt |
+
+Import refusal, sanity failure, rewrite failure, export failure (including a
+missing export), or candidate validation failure discards the whole attempt.
+`Apply` returns the exact input pointer without mutating it. It also rejects a
+nil candidate or a candidate accompanied by an error. It does not recover panics.
+Earlier parse, binding, membership-budget, and source-placement errors remain
+parser errors; they are not optimization fallback. Blank predicates bypass the
+built-in attempt, and `ParseExprTemplate` bypasses the bound rewrite pipeline.
+
+Legacy `mergeOrParts` and `mergeAndParts` no longer invoke common factoring.
+Only an accepted built-in attempt provides common factoring. Disabled, refused,
+or failed attempts return the normalized post-legacy input, which may remain
+unfactored. These optimization-coverage changes are accepted; executable
+normalization, NULL semantics, source immutability and validation fallback remain
+required. The built-in switch is not forced on.
+
+The parser matrix in
+[legacy_omission_factoring_integration_test.go](../../rewriter/legacy_omission_factoring_integration_test.go)
+checks both Boolean directions, both legacy-switch settings, built-in bypass,
+accepted attempts, and import/sanity/rewrite/export/validation failures. Counters
+assert that neither legacy factoring method is called. Normalization is tested
+under all four switch combinations. The same file covers template provenance,
+String semantics, and domain/scope boundaries. Scalar omission and cleanup checks
+live in `legacy_omission_test.go`; shared fixtures and the independent row oracle
+live in `legacy_omission_helpers_test.go`. Package-internal hooks and structural
+contracts live in `legacy_omission_export_test.go`.
+
+### Preserved helpers and accepted coverage differences
+
+Sampling bodies, unsupported domains and opaque scopes may receive less factoring.
+Sampling remains an accepted opaque expression, preserving its wrapper and body;
+unwrapped controls still factor. ELEMENT_FILTER and MATCH retain their existing
+scope rules. These differences do not require restoring legacy factoring.
+
+Legacy common-factor tests and their restoration harness have been removed.
+The OR/AND fixture tables, issue regression, three-valued oracle, randomized inputs,
+benchmarks and former budget-boundary shapes now exercise the built-in optimizer
+in [legacy_omission_factoring_test.go](../../rewriter/legacy_omission_factoring_test.go).
+Expected refusals are explicit; accepted cases must reach candidate validation.
+Legacy key-encoding and budget limits are not contracts of the new implementation.
+The retained factoring code has no production callers; shared helpers remain
+available to other legacy rules:
+
+| Legacy helper | Remaining responsibility |
+| --- | --- |
+| `dropLogicalConstants` (C16) | Resolves absorbing constants in remaining AND/OR merge schedules |
+| `foldBinary` (C17) | Rebuilds merge results, required JSON/whole-array normalization and specialized element comparisons |
+| `flattenLogicalExpr` (C18) | Legacy traversal, element/MATCH processing, pre-binding balancing and `appendFlattened` |
+| `spliceLogicalParts` (C19) | Splices newly exposed chains during legacy binary traversal |
+| `appendFlattened` (C20) | Supports C19 independently of factoring |
+| `buildBalancedBinary` (C21) | Builds normalized fallback and pre-binding trees |
+
+Parser callers of `BalanceLogicalExpr` and `CompareRangeValues` also remain.
+
 ## Input and rewrite checks
+
+Legacy `String` references use unbounded VARCHAR as their optimizer type, while
+retaining `DataType_String` and all column metadata for native export. This
+admits scalar comparisons, factoring and domain analysis without inventing a
+VARCHAR length bound or changing the schema. The reference constructor permits
+only this specific type alias, with unchanged nullability. This is parser and
+optimizer compatibility, not support for creating String collections: DDL still
+rejects that field type, and native String execution support is not established
+by the optimizer's acceptance tests.
 
 `expressions.CheckSanity` checks arity and operand compatibility before any pass.
 It assumes an immutable, acyclic tree of non-nil, constructor-created nodes with
 valid types, literal payloads and bindings. Constructors derive result types and
 bind calls, so sanity does not repeat that work. Translation still establishes schema bindings
-and exact literal representability before constructing typed values. Direct
+and literal representability before constructing typed values. Float32 comparison
+and IN literals that would change under Float32 conversion refuse import; the
+attempt retains its original fallback rather than narrowing before analysis.
+Exactly representable Float32 values remain admitted, and Float32 domain merging
+retains the same nullability and template-provenance checks as other scalar types. Double
+literals are unchanged except that NaNs are canonicalized by the typed value constructor.
+NaN literals are accepted at import and comparison export in both floating widths,
+including comparisons against arithmetic results. IN export and arithmetic operands
+retain their separate NaN restrictions. Binary ranges
+with native-only bounds retain their existing opaque-preservation behavior. Direct
 rewriter callers must supply a valid immutable tree under the same contract.
 Opaque native bodies remain trusted boundaries rather than being interpreted by
 the sanity check.

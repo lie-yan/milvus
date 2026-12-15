@@ -43,7 +43,6 @@ func TestPipelineCapabilityFailureFallback(t *testing.T) {
 	}{
 		{"unsupported arm", "import", "unsupported", &planpb.Expr{}},
 		{"typed scope", "import", "path or scope", &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, NestedPath: []string{"x"}}, Op: planpb.NullExpr_IsNull}}}},
-		{"typed NaN", "import", "NaN", &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Double}, Op: planpb.OpType_Equal, Value: &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: math.Float64frombits(0x7ff8000000000042)}}}}}},
 		{"division zero", "export", "division or modulus by zero", arithmetic(planpb.ArithOpType_Div)},
 		{"modulus zero", "export", "division or modulus by zero", arithmetic(planpb.ArithOpType_Mod)},
 	} {
@@ -111,5 +110,49 @@ func TestPipelineMissingVersusAmbiguousOverload(t *testing.T) {
 			}
 			require.True(t, proto.Equal(before, source))
 		})
+	}
+}
+
+// User-supplied NaN comparisons reach validation, without mutating their source.
+func TestPipelineNaNComparisonAdmission(t *testing.T) {
+	for _, dataType := range []schemapb.DataType{schemapb.DataType_Float, schemapb.DataType_Double} {
+		for _, nullable := range []bool{false, true} {
+			helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
+				{FieldID: 101, Name: "score", DataType: dataType, Nullable: nullable},
+			}})
+			require.NoError(t, err)
+			for _, op := range []planpb.OpType{planpb.OpType_Equal, planpb.OpType_NotEqual, planpb.OpType_LessThan, planpb.OpType_LessEqual, planpb.OpType_GreaterThan, planpb.OpType_GreaterEqual} {
+				for _, arithmetic := range []bool{false, true} {
+					column := &planpb.ColumnInfo{FieldId: 101, DataType: dataType, Nullable: nullable}
+					value := &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: math.Float64frombits(0x7ff8000000000042)}}
+					source := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: op, Value: value}}}
+					if arithmetic {
+						source = &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{
+							ColumnInfo: column, ArithOp: planpb.ArithOpType_Add, RightOperand: testutil.Integer(1), Op: op, Value: value,
+						}}}
+					}
+					before, err := proto.Marshal(source)
+					require.NoError(t, err)
+					validations := 0
+					candidate, err := orchestration.Optimize(source, helper, func(e *planpb.Expr) error {
+						validations++
+						if arithmetic {
+							require.Equal(t, op, e.GetBinaryArithOpEvalRangeExpr().GetOp())
+							require.True(t, math.IsNaN(e.GetBinaryArithOpEvalRangeExpr().GetValue().GetFloatVal()))
+						} else {
+							require.Equal(t, op, e.GetUnaryRangeExpr().GetOp())
+							require.True(t, math.IsNaN(e.GetUnaryRangeExpr().GetValue().GetFloatVal()))
+						}
+						return nil
+					})
+					require.NoError(t, err)
+					require.NotNil(t, candidate)
+					require.Equal(t, 1, validations)
+					after, err := proto.Marshal(source)
+					require.NoError(t, err)
+					require.Equal(t, before, after)
+				}
+			}
+		}
 	}
 }

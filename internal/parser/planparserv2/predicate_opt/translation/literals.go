@@ -10,7 +10,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Copies a native scalar into its exact contextual domain, refusing values that need coercion.
+// Copies a native scalar only when it fits its contextual domain exactly.
 // Shape/domain mismatches remain asserted construction preconditions.
 func translateLiteral(source *planpb.GenericValue, typ *semantics.Type, templateName string) (expressions.Expression, error) {
 	assertions.True(source != nil && source.Val != nil, "expected a present native value")
@@ -31,13 +31,11 @@ func translateLiteral(source *planpb.GenericValue, typ *semantics.Type, template
 		value = semantics.NewInteger(typ, payload.Int64Val)
 	case *planpb.GenericValue_FloatVal:
 		assertions.True(payload != nil, "expected a floating-point payload")
-		if math.IsNaN(payload.FloatVal) {
-			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: NaN payload preservation is unsupported")
+		literal := payload.FloatVal
+		if width, floating := typ.FloatWidth(); floating && width == 32 && !math.IsNaN(literal) && float64(float32(literal)) != literal {
+			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: floating literal exceeds contextual width")
 		}
-		if width, floating := typ.FloatWidth(); floating && width == 32 && float64(float32(payload.FloatVal)) != payload.FloatVal {
-			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: floating literal requires native narrowing")
-		}
-		value = semantics.NewFloat(typ, payload.FloatVal)
+		value = semantics.NewFloat(typ, literal)
 	case *planpb.GenericValue_StringVal:
 		assertions.True(payload != nil, "expected a string payload")
 		if bound, bounded := typ.MaxBytes(); bounded && uint64(len(payload.StringVal)) > bound {

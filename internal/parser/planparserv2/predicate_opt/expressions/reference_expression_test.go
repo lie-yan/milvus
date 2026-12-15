@@ -69,3 +69,20 @@ func TestReferenceOwnership(t *testing.T) {
 	differentFlags.IsElementLevel = true
 	require.False(t, reference.Equal(NewReferenceExpression(differentFlags, typ, "name")))
 }
+
+func TestLegacyStringReference(t *testing.T) {
+	for _, nullable := range []bool{false, true} {
+		column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_String, Nullable: nullable}
+		typ := semantics.NewVarCharType(nil, nullable)
+		reference := NewReferenceExpression(column, typ, "legacy")
+		exported, err := reference.ToExpr()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(column, exported.GetColumnExpr().Info))
+		if assertions.Enabled {
+			bound := uint64(8)
+			require.Panics(t, func() { NewReferenceExpression(column, semantics.NewVarCharType(&bound, nullable), "") })
+			require.Panics(t, func() { NewReferenceExpression(column, typ.WithNullability(!nullable), "") })
+			require.Panics(t, func() { NewReferenceExpression(column, semantics.Int64Type.WithNullability(nullable), "") })
+		}
+	}
+}

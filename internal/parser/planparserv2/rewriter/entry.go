@@ -125,8 +125,8 @@ func (v *visitor) visitBinaryExpr(expr *planpb.BinaryExpr) interface{} {
 	}
 }
 
-// mergeOrParts applies the OR rules to visited operands: same-column merges
-// first, then common-factor extraction over the merged operands.
+// mergeOrParts applies the remaining OR rules to visited operands.
+// Common factoring belongs to predicate_opt.
 func (v *visitor) mergeOrParts(parts []*planpb.Expr) *planpb.Expr {
 	parts = combineArrayContains(parts, planpb.JSONContainsExpr_ContainsAny)
 	parts = v.combineOrTextMatchToMerged(parts)
@@ -136,15 +136,10 @@ func (v *visitor) mergeOrParts(parts []*planpb.Expr) *planpb.Expr {
 	parts = v.combineOrInWithIn(parts)
 	parts = v.combineOrInWithNotEqual(parts)
 	parts = v.combineOrInWithEqual(parts)
-	// Constant operands are resolved before factoring: an AlwaysTrue operand
-	// decides the OR, and an AlwaysFalse one must not block a factor that
-	// every other operand shares.
-	operands, alwaysTrue := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalOr)
+	// An AlwaysTrue operand decides the OR.
+	_, alwaysTrue := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalOr)
 	if alwaysTrue {
 		return newAlwaysTrueExpr()
-	}
-	if factored := v.factorCommonOrPredicates(operands); factored != nil {
-		return factored
 	}
 	return foldBinary(planpb.BinaryExpr_LogicalOr, parts)
 }
@@ -179,9 +174,8 @@ func dropLogicalConstants(parts []*planpb.Expr, op planpb.BinaryExpr_BinaryOp) (
 	return out, false
 }
 
-// mergeAndParts applies AND rules to operands that have already been visited:
-// same-column merges first, then common-factor extraction over the OR clauses
-// of the merged operands.
+// mergeAndParts applies the remaining AND rules to visited operands.
+// Common factoring belongs to predicate_opt.
 func (v *visitor) mergeAndParts(parts []*planpb.Expr) *planpb.Expr {
 	parts = combineArrayContains(parts, planpb.JSONContainsExpr_ContainsAll)
 	parts = combineAndRangePredicates(parts, canFoldPredicateToBoolConstant)
@@ -191,16 +185,10 @@ func (v *visitor) mergeAndParts(parts []*planpb.Expr) *planpb.Expr {
 	parts = v.combineAndInWithRange(parts)
 	parts = v.combineAndInWithEqual(parts)
 	parts = v.combineAndNotEqualsToNotIn(parts)
-	// As for OR: an AlwaysFalse operand decides the AND. An AlwaysTrue one is
-	// dropped as well; it cannot block a factor here, since only the clauses
-	// that contain the factor are grouped, but it would still count against
-	// the branch budget.
-	operands, alwaysFalse := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalAnd)
+	// An AlwaysFalse operand decides the AND.
+	_, alwaysFalse := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalAnd)
 	if alwaysFalse {
 		return newAlwaysFalseExpr()
-	}
-	if factored := v.factorCommonAndPredicates(operands); factored != nil {
-		return factored
 	}
 	return foldBinary(planpb.BinaryExpr_LogicalAnd, parts)
 }

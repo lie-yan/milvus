@@ -76,32 +76,7 @@ func evalInNotEqualPlan(t *testing.T, expr *planpb.Expr, value *int64, fieldID i
 }
 
 func TestRewriteInNotEqualThreeValuedSemantics(t *testing.T) {
-	cases := []struct {
-		name, filter string
-		matches      func(int64) bool
-	}{
-		{"and_removes_one", "%s IN [1,2,3] AND %s != 2", func(x int64) bool { return (x == 1 || x == 2 || x == 3) && x != 2 }},
-		{"and_excludes_all", "%s IN [1,2] AND %s != 1 AND %s != 2", func(x int64) bool { return (x == 1 || x == 2) && x != 1 && x != 2 }},
-		{"and_not_in_disjoint", "%s IN [1,2] AND %s NOT IN [3,4]", func(x int64) bool { return x == 1 || x == 2 }},
-		{"and_not_in_overlap", "%s IN [1,2,3] AND %s NOT IN [2,4]", func(x int64) bool { return x == 1 || x == 3 }},
-		{"and_not_in_excludes_all", "%s IN [1,2] AND %s NOT IN [1,2,3]", func(int64) bool { return false }},
-		{"and_equal_not_in_disjoint", "%s == 1 AND %s NOT IN [2,3]", func(x int64) bool { return x == 1 }},
-		{"and_equal_not_in_overlap", "%s IN [1] AND %s NOT IN [1,2]", func(int64) bool { return false }},
-		{"and_not_in_union", "%s NOT IN [1,2] AND %s NOT IN [2,3] AND %s != 4", func(x int64) bool { return x < 1 || x > 4 }},
-		{"or_not_in", "%s IN [1,2] OR %s NOT IN [2,3]", func(x int64) bool { return x != 3 }},
-		{"or_eq_not_in", "%s == 2 OR %s NOT IN [2,3]", func(x int64) bool { return x != 3 }},
-		{"or_eq_in_not_in", "%s == 2 OR %s IN [1,3] OR %s NOT IN [1,2,3,4]", func(x int64) bool { return x != 4 }},
-		{"or_eq_cancels_singleton_exclusion", "%s == 2 OR %s NOT IN [2]", func(int64) bool { return true }},
-		{"or_in_cancels_exclusion", "%s IN [1,2,3] OR %s NOT IN [2,3]", func(int64) bool { return true }},
-		{"or_not_in_intersection", "%s NOT IN [1,2,3] OR %s NOT IN [2,3,4]", func(x int64) bool { return x != 2 && x != 3 }},
-		{"or_not_in_empty_intersection", "%s NOT IN [1,2] OR %s NOT IN [3,4]", func(int64) bool { return true }},
-		{"or_mixed_exclusions", "%s NOT IN [1,2,3] OR %s != 2 OR %s IN [1,3]", func(x int64) bool { return x != 2 }},
-		{"or_hit", "%s IN [1,2] OR %s != 1", func(x int64) bool { return x == 1 || x == 2 || x != 1 }},
-		{"or_miss", "%s IN [1,2] OR %s != 3", func(x int64) bool { return x == 1 || x == 2 || x != 3 }},
-		{"multiple_terms_keep_constraints", "%s IN [1,2] AND %s IN [3,4] AND %s != 1", func(x int64) bool { return (x == 1 || x == 2) && (x == 3 || x == 4) && x != 1 }},
-		{"multiple_terms_partial_exclusion", "%s IN [1,2,3] AND %s IN [2,3,4] AND %s != 2", func(x int64) bool { return (x == 1 || x == 2 || x == 3) && (x == 2 || x == 3 || x == 4) && x != 2 }},
-		{"or_two_exclusions", "%s IN [1,2] OR %s != 3 OR %s != 4", func(int64) bool { return true }},
-	}
+	cases := inNotEqualSemanticCases()
 	for _, nullable := range []bool{false, true} {
 		helper := buildSchemaHelperForRewriteNullableT(t)
 		fieldName := "Int64Field"
@@ -353,21 +328,33 @@ func TestRewriteInNotEqualMissingArrayElementKeepsPredicate(t *testing.T) {
 }
 
 func TestRewriteInNotEqualFloat32KeepsNarrowingSemantics(t *testing.T) {
+	configure := omissionConfig(t)
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
 		{FieldID: 110, Name: "Float32Field", DataType: schemapb.DataType_Float},
 	}})
 	require.NoError(t, err)
-	for _, filter := range []string{
-		`Float32Field IN [1.0,1.00000001] AND Float32Field != 1.0`,
-		`Float32Field IN [1.00000001,2.00000001] OR Float32Field != 1.0`,
+	for _, tc := range []struct {
+		filter string
+	}{
+		{`Float32Field IN [1.0,1.00000001] AND Float32Field != 1.0`},
+		{`Float32Field IN [1.00000001,2.00000001] OR Float32Field != 1.0`},
 	} {
 		// Segcore compares float32 values: distinct float64 literals above narrow
-		// to the same value, so dropping one using float64 equality is unsafe.
-		expr, err := parser.ParseExpr(helper, filter, nil)
+		// to the same value. The legacy rules must not compare them as float64.
+		configure(true, false)
+		expr, err := parser.ParseExpr(helper, tc.filter, nil)
 		require.NoError(t, err)
-		require.NotNil(t, expr.GetBinaryExpr(), filter)
-		require.NotNil(t, findTermExpr(expr), filter)
-		require.NotNil(t, findUnaryRangeExpr(expr, planpb.OpType_NotEqual), filter)
+		require.NotNil(t, expr.GetBinaryExpr(), tc.filter)
+		require.NotNil(t, findTermExpr(expr), tc.filter)
+		require.NotNil(t, findUnaryRangeExpr(expr, planpb.OpType_NotEqual), tc.filter)
+		// Lossy Float32 literals refuse the built-in attempt, preserving the
+		// legacy prefix and its original literal payloads.
+		configure(true, true)
+		optimized, err := parser.ParseExpr(helper, tc.filter, nil)
+		require.NoError(t, err)
+		require.True(t, proto.Equal(expr, optimized), tc.filter)
+		require.NotNil(t, findTermExpr(optimized), tc.filter)
+		require.NotNil(t, findUnaryRangeExpr(optimized, planpb.OpType_NotEqual), tc.filter)
 	}
 }
 
@@ -395,5 +382,38 @@ func TestRewriteInNotEqualNaNAndReverseInKeepPredicates(t *testing.T) {
 			require.NotNil(t, findTermExpr(expr))
 			require.NotNil(t, findUnaryRangeExpr(expr, planpb.OpType_NotEqual))
 		}
+	}
+}
+
+// Shared with joint legacy omission tests; expectations do not depend on either optimizer.
+func inNotEqualSemanticCases() []struct {
+	name, filter string
+	matches      func(int64) bool
+} {
+	return []struct {
+		name, filter string
+		matches      func(int64) bool
+	}{
+		{"and_removes_one", "%s IN [1,2,3] AND %s != 2", func(x int64) bool { return (x == 1 || x == 2 || x == 3) && x != 2 }},
+		{"and_excludes_all", "%s IN [1,2] AND %s != 1 AND %s != 2", func(x int64) bool { return (x == 1 || x == 2) && x != 1 && x != 2 }},
+		{"and_not_in_disjoint", "%s IN [1,2] AND %s NOT IN [3,4]", func(x int64) bool { return x == 1 || x == 2 }},
+		{"and_not_in_overlap", "%s IN [1,2,3] AND %s NOT IN [2,4]", func(x int64) bool { return x == 1 || x == 3 }},
+		{"and_not_in_excludes_all", "%s IN [1,2] AND %s NOT IN [1,2,3]", func(int64) bool { return false }},
+		{"and_equal_not_in_disjoint", "%s == 1 AND %s NOT IN [2,3]", func(x int64) bool { return x == 1 }},
+		{"and_equal_not_in_overlap", "%s IN [1] AND %s NOT IN [1,2]", func(int64) bool { return false }},
+		{"and_not_in_union", "%s NOT IN [1,2] AND %s NOT IN [2,3] AND %s != 4", func(x int64) bool { return x < 1 || x > 4 }},
+		{"or_not_in", "%s IN [1,2] OR %s NOT IN [2,3]", func(x int64) bool { return x != 3 }},
+		{"or_eq_not_in", "%s == 2 OR %s NOT IN [2,3]", func(x int64) bool { return x != 3 }},
+		{"or_eq_in_not_in", "%s == 2 OR %s IN [1,3] OR %s NOT IN [1,2,3,4]", func(x int64) bool { return x != 4 }},
+		{"or_eq_cancels_singleton_exclusion", "%s == 2 OR %s NOT IN [2]", func(int64) bool { return true }},
+		{"or_in_cancels_exclusion", "%s IN [1,2,3] OR %s NOT IN [2,3]", func(int64) bool { return true }},
+		{"or_not_in_intersection", "%s NOT IN [1,2,3] OR %s NOT IN [2,3,4]", func(x int64) bool { return x != 2 && x != 3 }},
+		{"or_not_in_empty_intersection", "%s NOT IN [1,2] OR %s NOT IN [3,4]", func(int64) bool { return true }},
+		{"or_mixed_exclusions", "%s NOT IN [1,2,3] OR %s != 2 OR %s IN [1,3]", func(x int64) bool { return x != 2 }},
+		{"or_hit", "%s IN [1,2] OR %s != 1", func(x int64) bool { return x == 1 || x == 2 || x != 1 }},
+		{"or_miss", "%s IN [1,2] OR %s != 3", func(x int64) bool { return x == 1 || x == 2 || x != 3 }},
+		{"multiple_terms_keep_constraints", "%s IN [1,2] AND %s IN [3,4] AND %s != 1", func(x int64) bool { return (x == 1 || x == 2) && (x == 3 || x == 4) && x != 1 }},
+		{"multiple_terms_partial_exclusion", "%s IN [1,2,3] AND %s IN [2,3,4] AND %s != 2", func(x int64) bool { return (x == 1 || x == 2 || x == 3) && (x == 2 || x == 3 || x == 4) && x != 2 }},
+		{"or_two_exclusions", "%s IN [1,2] OR %s != 3 OR %s != 4", func(int64) bool { return true }},
 	}
 }

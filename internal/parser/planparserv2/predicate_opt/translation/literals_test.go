@@ -56,8 +56,6 @@ func TestTranslateLiteralRefusals(t *testing.T) {
 		{"missing type", integer, nil, true},
 		{"width", integer, semantics.Int8Type, false},
 		{"wrong domain", integer, semantics.BoolType, true},
-		{"precision", semantics.NewFloat(semantics.Float64Type, 0.1).GetGenericValue(), semantics.Float32Type, false},
-		{"nan", semantics.NewFloat(semantics.Float64Type, math.NaN()).GetGenericValue(), semantics.Float64Type, false},
 		{"byte bound", semantics.NewVarChar(semantics.NewVarCharType(nil, false), "é").GetGenericValue(), semantics.NewVarCharType(&bound, false), false},
 		{"array", &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{}}}, semantics.NewArrayType(semantics.Int64Type, false), false},
 		{"bytes", &planpb.GenericValue{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{1}}}, semantics.Int64Type, false},
@@ -81,6 +79,43 @@ func TestTranslateLiteralRefusals(t *testing.T) {
 	if assertions.Enabled {
 		require.Panics(t, func() { _, _ = translateLiteral(nil, semantics.Int64Type, "") })
 		require.Panics(t, func() { _, _ = translateLiteral(&planpb.GenericValue{}, semantics.Int64Type, "") })
+	}
+}
+
+// Import refuses lossy Float32 conversion while preserving exact values and Double literals.
+func TestTranslateFloat32NarrowingRefusal(t *testing.T) {
+	for _, input := range []float64{
+		0.1, -0.1, 1.00000001, 1.00000002,
+		1 + math.Ldexp(1, -24), // halfway between neighboring Float32 values
+		math.MaxFloat32, math.MaxFloat64, -math.MaxFloat64,
+		math.SmallestNonzeroFloat32, math.SmallestNonzeroFloat64, -math.SmallestNonzeroFloat64,
+		0, math.Copysign(0, -1), math.Inf(1), math.Inf(-1),
+	} {
+		for _, nullable := range []bool{false, true} {
+			source := &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: input}}
+			before := proto.Clone(source)
+			typ := semantics.Float32Type.WithNullability(nullable)
+			result, err := translateLiteral(source, typ, "bound")
+			if float64(float32(input)) != input {
+				require.Nil(t, result)
+				require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+			} else {
+				require.NoError(t, err)
+				literal := result.(*expressions.LiteralExpression)
+				require.True(t, literal.Type().Equal(typ))
+				require.Equal(t, "bound", literal.TemplateVariableName())
+				want := math.Float64bits(input)
+				require.Equal(t, want, math.Float64bits(literal.Value().Float()))
+				exported, err := literal.ToExpr()
+				require.NoError(t, err)
+				require.Equal(t, want, math.Float64bits(exported.GetValueExpr().Value.GetFloatVal()))
+				require.Equal(t, "bound", exported.GetValueExpr().TemplateVariableName)
+			}
+			require.True(t, proto.Equal(before, source))
+			double, err := translateLiteral(source, semantics.Float64Type, "")
+			require.NoError(t, err)
+			require.Equal(t, math.Float64bits(input), math.Float64bits(double.(*expressions.LiteralExpression).Value().Float()))
+		}
 	}
 }
 
@@ -141,4 +176,25 @@ func TestBoundTemplateLiteral(t *testing.T) {
 	result, err := translator.FromExpr(source, semantics.BoolType)
 	require.NoError(t, err)
 	require.True(t, result.(*expressions.LiteralExpression).Value().Bool())
+}
+
+// NaN is admitted in both widths and canonicalized by the typed value constructor.
+func TestTranslateNaNLiteral(t *testing.T) {
+	for _, typ := range []*semantics.Type{semantics.Float32Type, semantics.Float64Type} {
+		for _, nullable := range []bool{false, true} {
+			for _, bits := range []uint64{0x7ff8000000000000, 0x7ff8000000000042, 0xfff8000000000042, 0x7ff0000000000001} {
+				source := &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: math.Float64frombits(bits)}}
+				result, err := translateLiteral(source, typ.WithNullability(nullable), "bound")
+				require.NoError(t, err)
+				literal := result.(*expressions.LiteralExpression)
+				require.True(t, literal.Type().Equal(typ.WithNullability(nullable)))
+				require.Equal(t, uint64(0x7ff8000000000000), math.Float64bits(literal.Value().Float()))
+				exported, err := literal.ToExpr()
+				require.NoError(t, err)
+				require.Equal(t, uint64(0x7ff8000000000000), math.Float64bits(exported.GetValueExpr().Value.GetFloatVal()))
+				require.Equal(t, "bound", exported.GetValueExpr().TemplateVariableName)
+				require.Equal(t, bits, math.Float64bits(source.GetFloatVal()))
+			}
+		}
+	}
 }
