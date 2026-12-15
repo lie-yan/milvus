@@ -1,4 +1,4 @@
-package orchestration
+package tests
 
 import (
 	"testing"
@@ -7,6 +7,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
@@ -37,7 +38,7 @@ func TestRoundTripElementFilter(t *testing.T) {
 			source := proto.Clone(test.source).(*planpb.Expr)
 			before := proto.Clone(source)
 			var validated *planpb.Expr
-			candidate, err := RoundTrip(source, helper, func(expr *planpb.Expr) error {
+			candidate, err := orchestration.RoundTrip(source, helper, func(expr *planpb.Expr) error {
 				validated = expr
 				return nil
 			})
@@ -75,7 +76,7 @@ func TestOptimizeElementFilterPredicate(t *testing.T) {
 	source := &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{
 		ElementExpr: element, StructName: "items", Predicate: predicate,
 	}}}
-	candidate, err := Optimize(source, helper, func(*planpb.Expr) error { return nil })
+	candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { return nil })
 	require.NoError(t, err)
 	require.NotNil(t, candidate)
 	filter := candidate.GetElementFilterExpr()

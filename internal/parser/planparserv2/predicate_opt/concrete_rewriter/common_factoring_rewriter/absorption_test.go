@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/bytedance/mockey"
 	"github.com/stretchr/testify/require"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -35,7 +36,7 @@ func TestAbsorptionGroups(t *testing.T) {
 		join := func(children ...expressions.Expression) expressions.Expression { return logical(outer, children...) }
 		ab := group(a, b)
 		abc := group(a, b, c)
-		opaque := admissionOpaque()
+		opaque := admissionSampling()
 		cases := []struct {
 			name         string
 			source, want expressions.Expression
@@ -71,9 +72,8 @@ func TestAbsorptionGroups(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/collision=%t/%s", outer, collision, tc.name), func(t *testing.T) {
 					rule := NewCommonFactoringRewriter(runtime.SharedFunctionContext())
 					if collision {
-						rule.admission.matcher.hash = func(expressions.Expression) expression_fingerprint.Fingerprint {
-							return expression_fingerprint.Fingerprint{}
-						}
+						patch := mockey.Mock((*expression_fingerprint.ExpressionHasher).Hash).Return(expression_fingerprint.Fingerprint{}).Build()
+						defer patch.UnPatch()
 					}
 					before := tc.source.String()
 					result, err := rewriter.NewExpressionTreeRewriter[struct{}](rule).Rewrite(tc.source, struct{}{})
@@ -146,18 +146,17 @@ func TestAbsorptionThreeValuedSemantics(t *testing.T) {
 	}
 }
 
-func TestAbsorptionCatalogFailureIsAtomic(t *testing.T) {
+func TestAbsorptionINWithoutCatalog(t *testing.T) {
 	a, b := absorptionPredicate(t, 1, false), absorptionPredicate(t, 2, false)
 	in := admissionIN(admissionRef(semantics.Int64Type), expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1)))
-	// The first child can simplify before the second child's lookup fails.
-	source := logical(expressions.And, logical(expressions.Or, a, logical(expressions.And, a, b)), logical(expressions.Or, admissionOpaque(), in))
+	// An opaque sibling remains while a separate child simplifies without an IN lookup.
+	source := logical(expressions.And, logical(expressions.Or, a, logical(expressions.And, a, b)), logical(expressions.Or, admissionSampling(), in))
 	before := source.String()
 	ctx := fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil)
 	result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewCommonFactoringRewriter(ctx)).Rewrite(source, struct{}{})
-	require.Nil(t, result)
-	var failure *fc.CatalogError
-	require.ErrorAs(t, err, &failure)
-	require.Equal(t, fc.UnsupportedLookup, failure.Category())
+	require.NoError(t, err)
+	require.Same(t, a, result.ChildAt(0))
+	require.Same(t, source.ChildAt(1), result.ChildAt(1))
 	require.Equal(t, before, source.String())
 }
 
@@ -177,7 +176,7 @@ func TestAbsorptionINAndElementBoundary(t *testing.T) {
 		require.NoError(t, err)
 		require.Same(t, source, result)
 	}
-	element := admissionOpaque()
+	element := admissionSampling()
 	document := logical(expressions.Or, in, logical(expressions.And, same, other))
 	wrapper := expressions.NewElementFilterExpression(element, document, "items")
 	result, err = tree.Rewrite(wrapper, struct{}{})
@@ -189,15 +188,13 @@ func TestAbsorptionINAndElementBoundary(t *testing.T) {
 	require.True(t, wrapper.Type().Equal(filter.Type()))
 }
 
-func TestAbsorptionResidualLookupFailure(t *testing.T) {
+func TestAbsorptionResidualWithoutLookup(t *testing.T) {
 	a := absorptionPredicate(t, 1, false)
 	in := admissionIN(admissionRef(semantics.Int64Type), expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1)))
-	// NOT is not a candidate factor; its IN lookup is reached by omission analysis.
+	// A residual IN under NOT is omitted without resolving equality.
 	source := logical(expressions.Or, a, logical(expressions.And, a, logical(expressions.Not, in)))
 	ctx := fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil)
 	result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewCommonFactoringRewriter(ctx)).Rewrite(source, struct{}{})
-	require.Nil(t, result)
-	var failure *fc.CatalogError
-	require.ErrorAs(t, err, &failure)
-	require.Equal(t, fc.UnsupportedLookup, failure.Category())
+	require.NoError(t, err)
+	require.Same(t, a, result)
 }

@@ -124,11 +124,12 @@ func TestComparisonCallExport(t *testing.T) {
 				}
 				left := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, semantics.Int64TypeNullable, "age")
 				right := NewReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64}, semantics.Int64Type, "limit")
-				literal := NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 18))
+				literal := NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64Type, 18), "threshold")
 				call := exportTestCall(t, operator, builtin, left, literal)
 				native, err := call.ToExpr()
 				require.NoError(t, err)
 				require.Equal(t, test.native, native.GetUnaryRangeExpr().Op)
+				require.Equal(t, "threshold", native.GetUnaryRangeExpr().TemplateVariableName)
 				require.Equal(t, int64(18), native.GetUnaryRangeExpr().Value.GetInt64Val())
 				require.True(t, native.GetUnaryRangeExpr().ColumnInfo.Nullable)
 				require.Same(t, left, call.ChildAt(0))
@@ -136,6 +137,7 @@ func TestComparisonCallExport(t *testing.T) {
 				native, err = reversed.ToExpr()
 				require.NoError(t, err)
 				require.Equal(t, test.reversed, native.GetUnaryRangeExpr().Op)
+				require.Equal(t, "threshold", native.GetUnaryRangeExpr().TemplateVariableName)
 				require.Same(t, literal, reversed.ChildAt(0))
 				replacement, err := call.WithChildren([]Expression{left, right})
 				require.NoError(t, err)
@@ -149,6 +151,7 @@ func TestComparisonCallExport(t *testing.T) {
 				native, err = replacement.ToExpr()
 				require.NoError(t, err)
 				require.Equal(t, int64(21), native.GetUnaryRangeExpr().Value.GetInt64Val())
+				require.Empty(t, native.GetUnaryRangeExpr().TemplateVariableName)
 				native = proto.Clone(native).(*planpb.Expr)
 				native.GetUnaryRangeExpr().ColumnInfo.Reset()
 				native.GetUnaryRangeExpr().Value.Reset()
@@ -156,6 +159,7 @@ func TestComparisonCallExport(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, int64(100), native.GetUnaryRangeExpr().ColumnInfo.FieldId)
 				require.Equal(t, int64(21), native.GetUnaryRangeExpr().Value.GetInt64Val())
+				require.Empty(t, native.GetUnaryRangeExpr().TemplateVariableName)
 			}
 		})
 	}

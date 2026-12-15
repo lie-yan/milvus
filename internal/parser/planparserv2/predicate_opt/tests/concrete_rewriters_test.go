@@ -35,7 +35,7 @@ var missingCompositionInput = compositionEnvironment(func(*expressions.Reference
 // Explicit schedules are test inputs, not a production pipeline or fixpoint policy.
 func composeConcrete(t *testing.T, node expressions.Expression, ctx *fc.FunctionContext, groupingFirst bool) expressions.Expression {
 	t.Helper()
-	normalization := cr.NewArrayMembershipNormalizationRewriter()
+	normalization := cr.NewArrayContainsNormalizationRewriter()
 	grouping := cr.NewArrayExclusionGroupingRewriter()
 	rules := []rewriter.ExpressionRewriter[struct{}]{cr.NewLogicalFlatteningRewriter(), normalization, grouping}
 	if groupingFirst {

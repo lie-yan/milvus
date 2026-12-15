@@ -123,14 +123,23 @@ func TestExpressionHasherExpressionVariants(t *testing.T) {
 }
 
 func TestExpressionHasherSharedDAG(t *testing.T) {
-	var node expressions.Expression = expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
-	const depth = 16
-	for i := 0; i < depth; i++ {
-		node = expressions.NewLogicalExpression(expressions.And, []expressions.Expression{node, node})
+	for _, ordered := range []bool{false, true} {
+		var node expressions.Expression = expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+		const depth = 16
+		for i := 0; i < depth; i++ {
+			children := []expressions.Expression{node, node}
+			if ordered {
+				node = expressions.NewSpecialFormExpression(expressions.In, children)
+			} else {
+				node = expressions.NewLogicalExpression(expressions.And, children)
+			}
+		}
+		var h ExpressionHasher
+		first := h.Hash(node)
+		require.Len(t, h.memo, depth+1)
+		require.Equal(t, first, h.Hash(node))
+		require.Len(t, h.memo, depth+1)
+		var independent ExpressionHasher
+		require.Equal(t, first, independent.Hash(node))
 	}
-	var h ExpressionHasher
-	first := h.Hash(node)
-	require.Len(t, h.memo, depth+1)
-	require.Equal(t, first, h.Hash(node))
-	require.Len(t, h.memo, depth+1)
 }

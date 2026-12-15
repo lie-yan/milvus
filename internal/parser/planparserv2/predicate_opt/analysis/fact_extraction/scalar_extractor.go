@@ -9,7 +9,6 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/facts"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/input_value_set"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/internal/function_admission"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
 	finite "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
@@ -71,8 +70,8 @@ func (e *ScalarExtractor) Extract(predicate expressions.Expression) AnalysisResu
 
 // Dispatches admitted calls to their semantic extraction handler. Comparisons are currently the only supported call family.
 func (e *ScalarExtractor) extractCall(call *expressions.CallExpression) AnalysisResult {
-	operator, present := function_admission.CheckComparison(call)
-	if !present {
+	operator, present := call.Operator()
+	if !present || !operator.IsComparisonOperator() {
 		return NewUnsupportedAnalysisResult(call, "comparison contract is not supported")
 	}
 	return e.extractComparison(call, operator)
@@ -82,7 +81,7 @@ func (e *ScalarExtractor) extractCall(call *expressions.CallExpression) Analysis
 func (e *ScalarExtractor) extractSpecialForm(node *expressions.SpecialFormExpression) AnalysisResult {
 	switch node.Form() {
 	case expressions.In:
-		return e.extractMembership(node)
+		return e.extractInPredicate(node)
 	default:
 		return NewUnsupportedAnalysisResult(node, "special form is not supported")
 	}
@@ -123,7 +122,7 @@ func (e *ScalarExtractor) extractComparison(call *expressions.CallExpression, op
 }
 
 // Summarizes reference IN a nonempty list of admitted literals after checking equality through the configured function context. Its inclusion set deduplicates matches and omits NaN, while the summary preserves the source predicate and its null-input outcome.
-func (e *ScalarExtractor) extractMembership(node *expressions.SpecialFormExpression) AnalysisResult {
+func (e *ScalarExtractor) extractInPredicate(node *expressions.SpecialFormExpression) AnalysisResult {
 	count := node.ChildCount()
 	if count < 2 {
 		return NewUnsupportedAnalysisResult(node, "IN requires nonempty candidates")
@@ -142,22 +141,22 @@ func (e *ScalarExtractor) extractMembership(node *expressions.SpecialFormExpress
 	}
 	// SpecialFormExpression construction establishes equal candidate Types
 	// apart from outer nullability; admission above requires all to be NonNull.
-	admitted, err := e.membershipEquality(operand.Type(), candidates[0].Type())
+	admitted, err := e.isInPredicateEqualitySupported(operand.Type(), candidates[0].Type())
 	if err != nil {
 		var lookup *fc.CatalogError
 		assertions.True(errors.As(err, &lookup) && lookup.Unsupported(), "constructed equality lookup must only fail through refusal or ambiguity")
-		return NewUnsupportedAnalysisResult(node, "membership equality is not supported")
+		return NewUnsupportedAnalysisResult(node, "IN predicate equality is not supported")
 	}
 	if !admitted {
-		return NewUnsupportedAnalysisResult(node, "membership equality is not supported")
+		return NewUnsupportedAnalysisResult(node, "IN predicate equality is not supported")
 	}
 	set, err := finite.NewEquatableValueSet(operand.Type(), equalityEntriesInPlace(candidates))
 	assertions.True(err == nil, "admitted inputs must construct valid outcome regions")
 	return NewExactAnalysisResult(comparisonSummary(operand, set, node))
 }
 
-// membershipEquality routes equality admission through the attempt-local cache.
-func (e *ScalarExtractor) membershipEquality(left, right *semantics.Type) (bool, error) {
+// Checks equality admission through the attempt-local cache.
+func (e *ScalarExtractor) isInPredicateEqualitySupported(left, right *semantics.Type) (bool, error) {
 	return e.comparisons.Check(e.functionContext, fu.Equal, left, right)
 }
 

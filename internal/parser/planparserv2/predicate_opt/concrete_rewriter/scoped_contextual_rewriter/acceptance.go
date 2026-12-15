@@ -87,7 +87,7 @@ func (a *rewriteAttempt) validateResult(result rewriteResult) (reconstruction.Ex
 			size.LiteralOccurrences++
 		case *expressions.SpecialFormExpression:
 			if typed.Form() == expressions.In {
-				size.MembershipEntries += typed.ChildCount() - 1
+				size.InPredicateEntries += typed.ChildCount() - 1
 			}
 		}
 		if cursor < len(result.steps) && slices.Equal(result.steps[cursor].path, path) {
@@ -129,7 +129,7 @@ func (a *rewriteAttempt) validateResult(result rewriteResult) (reconstruction.Ex
 		}
 		if before != after {
 			children := after.Children()
-			admitted, err := canChangeScopedChildren(result.rule.context, before, children)
+			admitted, err := areScopedChildrenReplaceable(result.rule.context, before, children)
 			if err != nil {
 				return err
 			}

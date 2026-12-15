@@ -19,6 +19,7 @@ import (
 	"github.com/milvus-io/milvus/internal/util/segcore"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/proto/segcorepb"
+	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/paramtable"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
@@ -45,6 +46,8 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			FieldID: 103, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true,
 			TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}},
 		},
+		{FieldID: 104, Name: "small", DataType: schemapb.DataType_Float, Nullable: true},
+		{FieldID: 105, Name: "doc", DataType: schemapb.DataType_JSON, Nullable: true},
 	}}
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	require.NoError(t, err)
@@ -79,6 +82,14 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			{FieldId: 101, Type: schemapb.DataType_Int64, Field: &schemapb.FieldData_Scalars{Scalars: x}},
 			{FieldId: 102, Type: schemapb.DataType_Double, Field: &schemapb.FieldData_Scalars{Scalars: f}},
 			{FieldId: 103, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: items}},
+			{FieldId: 104, Type: schemapb.DataType_Float, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{
+				ValidData: []bool{true, true, true, true, true, true, true, false},
+				Data:      &schemapb.ScalarField_FloatData{FloatData: &schemapb.FloatArray{Data: []float32{-1, 0, 1, 1, 2, 3, 4, 0}}},
+			}}},
+			{FieldId: 105, Type: schemapb.DataType_JSON, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{
+				ValidData: []bool{true, true, true, true, true, true, false, true},
+				Data:      &schemapb.ScalarField_JsonData{JsonData: &schemapb.JSONArray{Data: [][]byte{[]byte(`{"a":1}`), []byte(`{}`), []byte(`{"a":null}`), []byte(`{"a":[]}`), []byte(`{"a":{}}`), []byte(`{"a":[1]}`), []byte(`{}`), []byte(`{"b":1}`)}}},
+			}}},
 		}},
 	})
 	require.NoError(t, err)
@@ -94,6 +105,9 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		name, text          string
 		trueRows, falseRows []int64
 	}{
+		{"factoring or", "(x > 1 and pk == 3) or (x > 1 and pk == 4)", []int64{3, 4}, []int64{0, 1, 2, 5, 6, 7}},
+		{"factoring and", "(x > 1 or pk == 1) and (x > 1 or pk == 2)", []int64{3, 4, 5, 6}, []int64{0, 1, 2}},
+		{"factoring absorption", "x > 1 or (x > 1 and pk == 3)", []int64{3, 4, 5, 6}, []int64{0, 1, 2}},
 		{"columns less", "x < pk", []int64{0, 1, 2, 3}, []int64{4, 5, 6}},
 		{"columns reversed", "pk < x", []int64{4, 5, 6}, []int64{0, 1, 2, 3}},
 		{"closed range", "0 <= x <= 2", []int64{1, 2, 3}, []int64{0, 4, 5, 6}},
@@ -102,7 +116,7 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		{"right closed range", "0 < x <= 2", []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
 		{"integer subtraction", "pk - 1 > 2", []int64{4, 5, 6, 7}, []int64{0, 1, 2, 3}},
 		{"floating addition", "f + 1 > 1.0", []int64{4, 5}, []int64{0, 1, 2, 3, 6}},
-		{"membership", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
+		{"in_predicate", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
 		{"nullable guard", "x is null or x > 1", []int64{3, 4, 5, 6, 7}, []int64{0, 1, 2}},
 		{"nullable array", "array_contains_any(items, [1, 2]) and x > 1", []int64{3, 4}, []int64{0, 1, 2, 5}},
 		{"opaque contains all", "array_contains_all(items, [1, 2]) and x > 1", []int64{3}, []int64{0, 1, 2, 4, 5, 7}},
@@ -147,6 +161,40 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			})
 		}
 	}
+	// Isolate the native-only literal refusal and retained EXISTS residual from legacy rewriting.
+	require.NoError(t, params.Save(native.Key, "false"))
+	require.NoError(t, params.Save(serving.Key, "false"))
+	for _, tc := range []struct {
+		name, query         string
+		refused             bool
+		trueRows, falseRows []int64
+	}{
+		{"native float32 narrowing", `small == 1.00000001`, true, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
+		{"factored exists residual", `(x > 1 and exists doc["a"]) or (x > 1 and exists doc["b"])`, false, []int64{5}, []int64{0, 1, 2, 3, 4, 6}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, err := planparserv2.ParseExpr(helper, tc.query, nil)
+			require.NoError(t, err)
+			before := proto.Clone(source)
+			candidate, err := builtin.Optimize(source, helper, validate)
+			if tc.refused {
+				require.Nil(t, candidate)
+				require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+				candidate = builtin.Apply(source, helper, validate)
+				require.Same(t, source, candidate)
+			} else {
+				require.NoError(t, err)
+				require.False(t, proto.Equal(source, candidate))
+			}
+			for _, plan := range []*planpb.Expr{source, candidate} {
+				require.Equal(t, tc.trueRows, retrieveNative(t, collection, segment, plan))
+				negated := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: plan}}}
+				require.Equal(t, tc.falseRows, retrieveNative(t, collection, segment, negated))
+			}
+			require.True(t, proto.Equal(before, source))
+		})
+	}
+
 }
 
 func newNativePlan(collection *segcore.CCollection, predicate *planpb.Expr) (*segcore.RetrievePlan, error) {

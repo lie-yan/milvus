@@ -1,4 +1,4 @@
-package orchestration
+package tests
 
 import (
 	"testing"
@@ -6,6 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration/internal/testutil"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
@@ -34,16 +36,17 @@ func scheduledFactoringTruth(t *testing.T, node *planpb.Expr, values map[int64]i
 }
 
 func TestScheduledFactoringThreeValuedSemantics(t *testing.T) {
-	f, a, b, c := factoringComparison(100, 1), factoringComparison(101, 1), factoringComparison(102, 1), factoringComparison(103, 1)
+	f, a, b, c := testutil.FactoringComparison(100, 1), testutil.FactoringComparison(101, 1), testutil.FactoringComparison(102, 1), testutil.FactoringComparison(103, 1)
 	for _, outer := range []planpb.BinaryExpr_BinaryOp{planpb.BinaryExpr_LogicalAnd, planpb.BinaryExpr_LogicalOr} {
 		inner := planpb.BinaryExpr_LogicalAnd
 		if outer == planpb.BinaryExpr_LogicalAnd {
 			inner = planpb.BinaryExpr_LogicalOr
 		}
 		for _, source := range []*planpb.Expr{
-			factoringLogical(outer, factoringLogical(inner, f, a), factoringLogical(inner, f, b)),
-			factoringLogical(outer, f, factoringLogical(inner, f, a)),
-			factoringLogical(outer, factoringLogical(inner, f, a), factoringLogical(inner, f, factoringLogical(inner, a, c))),
+			testutil.FactoringLogical(outer, testutil.FactoringLogical(inner, f, a), testutil.FactoringLogical(outer, c, testutil.FactoringLogical(inner, f, b))),
+			testutil.FactoringLogical(outer, testutil.FactoringLogical(inner, f, a), testutil.FactoringLogical(inner, f, b)),
+			testutil.FactoringLogical(outer, f, testutil.FactoringLogical(inner, f, a)),
+			testutil.FactoringLogical(outer, testutil.FactoringLogical(inner, f, a), testutil.FactoringLogical(inner, f, testutil.FactoringLogical(inner, a, c))),
 		} {
 			for _, negate := range []bool{false, true} {
 				input := source
@@ -52,11 +55,11 @@ func TestScheduledFactoringThreeValuedSemantics(t *testing.T) {
 				}
 				before := proto.Clone(input)
 				validations := 0
-				result, err := Optimize(input, factoringSchema(t), func(*planpb.Expr) error { validations++; return nil })
+				result, err := orchestration.Optimize(input, testutil.FactoringSchema(t), func(*planpb.Expr) error { validations++; return nil })
 				require.NoError(t, err)
 				require.Equal(t, 1, validations)
-				require.Less(t, logicalBranchCount(factoringImport(t, result)), logicalBranchCount(factoringImport(t, input)))
-				require.True(t, factoringImport(t, input).Type().Equal(factoringImport(t, result).Type()))
+				require.Less(t, testutil.LogicalBranchCount(testutil.FactoringImport(t, result)), testutil.LogicalBranchCount(testutil.FactoringImport(t, input)))
+				require.True(t, testutil.FactoringImport(t, input).Type().Equal(testutil.FactoringImport(t, result).Type()))
 				require.True(t, proto.Equal(before, input))
 				for x := 0; x < 3; x++ {
 					for y := 0; y < 3; y++ {
@@ -73,33 +76,24 @@ func TestScheduledFactoringThreeValuedSemantics(t *testing.T) {
 	}
 }
 
-func TestScheduledFactoringBalancedExport(t *testing.T) {
-	f := factoringComparison(100, 1)
+func TestScheduledFactoringLargeResidualExport(t *testing.T) {
+	f := testutil.FactoringComparison(100, 1)
 	var source *planpb.Expr
 	for value := int64(0); value < 17; value++ {
-		branch := factoringLogical(planpb.BinaryExpr_LogicalAnd, f, factoringComparison(101, value))
+		branch := testutil.FactoringLogical(planpb.BinaryExpr_LogicalAnd, f, testutil.FactoringComparison(101, value))
 		if source == nil {
 			source = branch
 		} else {
-			source = factoringLogical(planpb.BinaryExpr_LogicalOr, source, branch)
+			source = testutil.FactoringLogical(planpb.BinaryExpr_LogicalOr, source, branch)
 		}
 	}
-	result, err := Optimize(source, factoringSchema(t), func(*planpb.Expr) error { return nil })
+	result, err := orchestration.Optimize(source, testutil.FactoringSchema(t), func(*planpb.Expr) error { return nil })
 	require.NoError(t, err)
 	require.True(t, proto.Equal(f, result.GetBinaryExpr().Left))
-	var depth func(*planpb.Expr) (int, int)
-	depth = func(e *planpb.Expr) (int, int) {
-		if b := e.GetBinaryExpr(); b != nil {
-			require.Equal(t, planpb.BinaryExpr_LogicalOr, b.Op)
-			ld, ln := depth(b.Left)
-			rd, rn := depth(b.Right)
-			require.LessOrEqual(t, max(ld, rd)-min(ld, rd), 1)
-			return 1 + max(ld, rd), ln + rn
-		}
-		require.NotNil(t, e.GetUnaryRangeExpr())
-		return 0, 1
+	term := result.GetBinaryExpr().Right.GetTermExpr()
+	require.NotNil(t, term)
+	require.Len(t, term.Values, 17)
+	for i, value := range term.Values {
+		require.Equal(t, int64(i), value.GetInt64Val())
 	}
-	d, n := depth(result.GetBinaryExpr().Right)
-	require.Equal(t, 17, n)
-	require.Equal(t, 5, d)
 }

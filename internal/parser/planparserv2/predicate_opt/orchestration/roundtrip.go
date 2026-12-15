@@ -32,6 +32,9 @@ func attempt(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*
 	if err != nil {
 		return nil, merr.Wrap(err, "predicate orchestration: import")
 	}
+	if err := expressions.CheckSanity(root); err != nil {
+		return nil, merr.Wrap(err, "predicate orchestration: sanity")
+	}
 	if rewrite != nil {
 		root, err = rewrite(root, context)
 		if err != nil {

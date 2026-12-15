@@ -109,8 +109,8 @@ func TestSpecialFormTyping(t *testing.T) {
 	}
 }
 
-// Sort only native membership values, retaining duplicates, signed zeros and semantic candidate order.
-func TestMembershipExportOrdering(t *testing.T) {
+// Sort only native IN predicate values, retaining duplicates, signed zeros and semantic candidate order.
+func TestInPredicateExportOrdering(t *testing.T) {
 	textType := semantics.NewVarCharType(nil, false)
 	for _, values := range [][]*semantics.Value{
 		{semantics.NewInteger(semantics.Int64Type, 21), semantics.NewInteger(semantics.Int64Type, 18), semantics.NewInteger(semantics.Int64Type, 21)},

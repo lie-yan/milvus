@@ -10,7 +10,7 @@ import (
 )
 
 // Admits the original literal candidate list before evaluating the target; every equality runs even after a match.
-func (i *ExpressionInterpreter) evaluateMembership(node *expressions.SpecialFormExpression, environment Environment, partial bool) (Result, error) {
+func (i *ExpressionInterpreter) evaluateInPredicate(node *expressions.SpecialFormExpression, environment Environment, partial bool) (Result, error) {
 	if node.ChildCount() < 2 || i.equalityContext == nil {
 		return unavailable(node, partial, nil)
 	}
@@ -34,7 +34,7 @@ func (i *ExpressionInterpreter) evaluateMembership(node *expressions.SpecialForm
 	}
 	matched, hasNull := false, false
 	for _, candidate := range candidates {
-		equal, err := EvaluateMembershipEquality(i.equalityContext, value, candidate)
+		equal, err := EvaluateInPredicateEquality(i.equalityContext, value, candidate)
 		if err != nil {
 			if retainUnavailable(err, true) {
 				return unavailable(node, partial, err)
@@ -54,7 +54,7 @@ func (i *ExpressionInterpreter) evaluateMembership(node *expressions.SpecialForm
 }
 
 // Resolves SQL scalar equality through the supplied context without coercion or structural Value equality.
-func EvaluateMembershipEquality(context *fc.FunctionContext, left, right *semantics.Value) (*semantics.Value, error) {
+func EvaluateInPredicateEquality(context *fc.FunctionContext, left, right *semantics.Value) (*semantics.Value, error) {
 	assertions.True(context != nil && left != nil && right != nil, "expected equality context and Values")
 	for _, value := range []*semantics.Value{left, right} {
 		switch value.Type().Kind() {

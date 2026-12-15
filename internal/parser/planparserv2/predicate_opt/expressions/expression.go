@@ -18,7 +18,7 @@ const (
 	CallKind
 	// Boolean AND, OR or NOT.
 	LogicalKind
-	// Membership or NULL testing with form-specific semantics.
+	// IN predicate or NULL testing with form-specific semantics.
 	SpecialFormKind
 	// A typed native region preserved without traversing its contents.
 	OpaqueKind

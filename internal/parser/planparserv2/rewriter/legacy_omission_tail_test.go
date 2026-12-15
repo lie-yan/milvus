@@ -113,7 +113,7 @@ func tailTruth(t *testing.T, e *planpb.Expr, atom int) int {
 	return 0
 }
 
-func TestLegacyOmissionTailOpaqueRetention(t *testing.T) {
+func TestLegacyOmissionTailExistsCleanup(t *testing.T) {
 	for _, op := range []planpb.BinaryExpr_BinaryOp{planpb.BinaryExpr_LogicalAnd, planpb.BinaryExpr_LogicalOr} {
 		for _, decisive := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/decisive=%t", op, decisive), func(t *testing.T) {
@@ -136,10 +136,8 @@ func TestLegacyOmissionTailOpaqueRetention(t *testing.T) {
 				require.Same(t, observation.candidate, served)
 				require.True(t, proto.Equal(observation.snapshot, omitted))
 				if decisive {
-					require.NotNil(t, served.GetBinaryExpr(), "opaque computation cannot be omitted")
-					require.False(t, proto.Equal(baseline, served), "legacy absorption is deliberately not reproduced")
-					b := served.GetBinaryExpr()
-					require.True(t, proto.Equal(opaque, b.Left) || proto.Equal(opaque, b.Right))
+					require.Nil(t, served.GetBinaryExpr(), "EXISTS may be omitted")
+					require.Equal(t, tailTruth(t, baseline, 0), tailTruth(t, served, 0))
 				} else {
 					require.True(t, proto.Equal(opaque, served))
 				}
@@ -148,8 +146,7 @@ func TestLegacyOmissionTailOpaqueRetention(t *testing.T) {
 	}
 }
 
-// C16 is a factoring prerequisite, not just duplicated final cleanup: a neutral
-// constant can hide the common factor until after the factoring opportunity.
+// Built-in cleanup exposes the factor hidden by a neutral constant when C16 is omitted.
 func TestLegacyOmissionTailFactoringDependency(t *testing.T) {
 	omissionConfig(t)(true, false)
 	schema := omissionSchema(t)
@@ -185,5 +182,5 @@ func TestLegacyOmissionTailFactoringDependency(t *testing.T) {
 	}
 	require.Equal(t, 1, count(baseline))
 	require.Equal(t, 2, count(omitted))
-	require.Equal(t, 2, count(served), "accepted built-in cleanup does not restore general factoring")
+	require.Equal(t, 1, count(served), "built-in cleanup and factoring restore the EXISTS witness")
 }

@@ -41,14 +41,14 @@ func TestTouchstoneFixture(t *testing.T) {
 				require.Equal(t, element.Kind(), ref.ColumnInfo().ElementType)
 			}
 		}
-		require.Equal(t, reconstruction.ExpressionSize{NodeCount: 111, LiteralOccurrences: 57, MembershipEntries: 46}, reconstruction.MeasureExpression(f.input))
-		require.Equal(t, reconstruction.ExpressionSize{NodeCount: 39, LiteralOccurrences: 22, MembershipEntries: 19}, reconstruction.MeasureExpression(f.expected))
+		require.Equal(t, reconstruction.ExpressionSize{NodeCount: 111, LiteralOccurrences: 57, InPredicateEntries: 46}, reconstruction.MeasureExpression(f.input))
+		require.Equal(t, reconstruction.ExpressionSize{NodeCount: 39, LiteralOccurrences: 22, InPredicateEntries: 19}, reconstruction.MeasureExpression(f.expected))
 		require.Equal(t, 7, f.input.ChildCount())
 		require.Equal(t, 7, f.input.ChildAt(6).ChildCount())
 		require.Equal(t, 6, f.expected.ChildCount())
 		require.NotSame(t, f.input.ChildAt(0), f.expected.ChildAt(0))
 		require.True(t, f.input.ChildAt(0).Equal(f.expected.ChildAt(0)))
-		// Keep the intentionally unsorted long membership intact for later automatic rewriting.
+		// Keep the intentionally unsorted long IN predicate intact for later automatic rewriting.
 		long := f.input.ChildAt(6).ChildAt(1).ChildAt(0).ChildAt(1)
 		var values []string
 		for i := 1; i < long.ChildCount(); i++ {
@@ -143,7 +143,7 @@ func rewriteTouchstone(t *testing.T, f *touchstoneFixture) []expressions.Express
 		{"Contextual rewriting", scoped.NewScopedContextualRewriter(f.context)},
 		{"Boolean cleanup", cr.NewBooleanCleanupRewriter(f.context)},
 		{"Logical flattening", cr.NewLogicalFlatteningRewriter()},
-		{"Array normalization", cr.NewArrayMembershipNormalizationRewriter()},
+		{"Array normalization", cr.NewArrayContainsNormalizationRewriter()},
 		{"Array grouping", cr.NewArrayExclusionGroupingRewriter()},
 	}
 	before := f.evaluations
@@ -152,14 +152,14 @@ func rewriteTouchstone(t *testing.T, f *touchstoneFixture) []expressions.Express
 	originalText := expressions.PrettyPrint(f.input)
 	stages := []expressions.Expression{f.input}
 	size := reconstruction.MeasureExpression(f.input)
-	t.Logf("Input: %d nodes / %d literals / %d IN entries", size.NodeCount, size.LiteralOccurrences, size.MembershipEntries)
+	t.Logf("Input: %d nodes / %d literals / %d IN entries", size.NodeCount, size.LiteralOccurrences, size.InPredicateEntries)
 	for _, pass := range passes {
 		result, err := rewriter.NewExpressionTreeRewriter[struct{}](pass.rule).Rewrite(stages[len(stages)-1], struct{}{})
 		require.NoError(t, err, pass.name)
 		require.True(t, f.input.Type().Equal(result.Type()), pass.name)
 		next := reconstruction.MeasureExpression(result)
 		require.LessOrEqual(t, next.NodeCount, size.NodeCount, pass.name)
-		t.Logf("%s: %d nodes / %d literals / %d IN entries", pass.name, next.NodeCount, next.LiteralOccurrences, next.MembershipEntries)
+		t.Logf("%s: %d nodes / %d literals / %d IN entries", pass.name, next.NodeCount, next.LiteralOccurrences, next.InPredicateEntries)
 		require.Equal(t, before, f.evaluations, pass.name)
 		stages = append(stages, result)
 		size = next
@@ -179,7 +179,7 @@ func TestTouchstoneOptimization(t *testing.T) {
 	result := stages[len(stages)-1]
 	t.Logf("Final generated tree:\n%s", expressions.PrettyPrint(result))
 	require.True(t, result.Equal(f.expected), "generated result differs from independently assembled Expected:\n%s", expressions.PrettyPrint(f.expected))
-	require.Equal(t, reconstruction.ExpressionSize{NodeCount: 39, LiteralOccurrences: 22, MembershipEntries: 19}, reconstruction.MeasureExpression(result))
+	require.Equal(t, reconstruction.ExpressionSize{NodeCount: 39, LiteralOccurrences: 22, InPredicateEntries: 19}, reconstruction.MeasureExpression(result))
 	require.Same(t, f.input.ChildAt(0), result.ChildAt(0))
 	require.Zero(t, f.evaluations)
 }
@@ -237,7 +237,7 @@ func (r touchstoneRow) environment(t *testing.T, f *touchstoneFixture) interpret
 	})
 }
 
-// Uses ordinary memberships and explicit False-over-NULL conjunction, independently of expressions or analysis.
+// Uses ordinary IN predicates and explicit False-over-NULL conjunction, independently of expressions or analysis.
 func (r touchstoneRow) expectedTruth(t *testing.T) semantics.TruthValue {
 	t.Helper()
 	require.False(t, r.nulls[0], "NULL article requires the separate counterexample oracle")

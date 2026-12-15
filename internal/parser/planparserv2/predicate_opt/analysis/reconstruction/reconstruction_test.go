@@ -265,5 +265,5 @@ func TestExpressionSize(t *testing.T) {
 	v := literal(t, semantics.NewInteger(semantics.Int64Type, 1))
 	in := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{x, v, v})
 	tree := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{in, in})
-	require.Equal(t, ExpressionSize{NodeCount: 9, LiteralOccurrences: 4, MembershipEntries: 4}, MeasureExpression(tree))
+	require.Equal(t, ExpressionSize{NodeCount: 9, LiteralOccurrences: 4, InPredicateEntries: 4}, MeasureExpression(tree))
 }

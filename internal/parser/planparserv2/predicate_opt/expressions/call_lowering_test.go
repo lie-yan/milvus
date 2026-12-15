@@ -148,22 +148,29 @@ func TestDedicatedBuiltInExport(t *testing.T) {
 		{functionutils.BuiltInArrayContainsAny, planpb.JSONContainsExpr_ContainsAny, candidates, 3},
 		{functionutils.BuiltInArrayContainsAll, planpb.JSONContainsExpr_ContainsAll, candidates, 3},
 	} {
-		call := loweringCall(t, 0, test.name, semantics.BoolType, field, test.candidate)
-		native, err := call.ToExpr()
-		require.NoError(t, err)
-		node := native.GetJsonContainsExpr()
-		require.Equal(t, test.op, node.Op)
-		require.Len(t, node.Elements, test.count)
-		require.Equal(t, int64(2), node.Elements[0].GetInt64Val())
-		if test.count == 3 {
-			require.Equal(t, int64(1), node.Elements[1].GetInt64Val())
-			require.Equal(t, int64(2), node.Elements[2].GetInt64Val())
+		for _, templateName := range []string{"", "ids"} {
+			candidate := test.candidate
+			if templateName != "" {
+				candidate = NewTemplateLiteralExpression(test.candidate.(*LiteralExpression).Value(), templateName)
+			}
+			call := loweringCall(t, 0, test.name, semantics.BoolType, field, candidate)
+			native, err := call.ToExpr()
+			require.NoError(t, err)
+			node := native.GetJsonContainsExpr()
+			require.Equal(t, test.op, node.Op)
+			require.Equal(t, templateName, node.TemplateVariableName)
+			require.Len(t, node.Elements, test.count)
+			require.Equal(t, int64(2), node.Elements[0].GetInt64Val())
+			if test.count == 3 {
+				require.Equal(t, int64(1), node.Elements[1].GetInt64Val())
+				require.Equal(t, int64(2), node.Elements[2].GetInt64Val())
+			}
+			original := proto.Clone(native)
+			proto.Clone(native).(*planpb.Expr).GetJsonContainsExpr().Elements[0].Reset()
+			native, err = call.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(original, native))
 		}
-		original := proto.Clone(native)
-		proto.Clone(native).(*planpb.Expr).GetJsonContainsExpr().Elements[0].Reset()
-		native, err = call.ToExpr()
-		require.NoError(t, err)
-		require.True(t, proto.Equal(original, native))
 	}
 	length := loweringCall(t, 0, functionutils.BuiltInArrayLength, semantics.Int64Type, field)
 	native, err := length.ToExpr()

@@ -16,6 +16,8 @@ import (
 )
 
 func TestRewriteOrIntegerPointAndRange(t *testing.T) {
+	// Pin legacy output and idempotence without a second optimizer changing shape.
+	omissionConfig(t)(true, false)
 	helper := buildSchemaHelperForRewriteNullableT(t)
 	for _, tc := range []struct{ input, want string }{
 		{"Int64Field == 7 OR Int64Field > 3", "Int64Field > 3"},

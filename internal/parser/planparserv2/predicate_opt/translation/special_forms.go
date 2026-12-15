@@ -8,30 +8,30 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Constructs scalar membership while preserving candidate order and duplicates.
+// Constructs a scalar IN predicate while preserving candidate order and duplicates.
 func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semantics.Type) (expressions.Expression, error) {
 	assertions.True(source != nil, "expected a term payload")
 	if source.IsInField || len(source.Values) == 0 {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: reverse or empty membership is unsupported")
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: reverse or empty IN predicate is unsupported")
 	}
 	reference, err := t.translateReference(source.ColumnInfo, nil)
 	if err != nil {
 		return nil, err
 	}
 	if assertions.Enabled {
-		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected membership result Type consistent with target")
+		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected IN predicate result Type consistent with target")
 	}
 	arguments := make([]expressions.Expression, 1, len(source.Values)+1)
 	arguments[0] = reference
 	for _, value := range source.Values {
-		literal, err := translateInlineLiteral(value, reference.Type())
+		literal, err := translateInlineLiteral(value, reference.Type(), source.TemplateVariableName)
 		if err != nil {
 			return nil, err
 		}
 		arguments = append(arguments, literal)
 	}
-	membership := expressions.NewSpecialFormExpression(expressions.In, arguments)
-	return membership, nil
+	inPredicate := expressions.NewSpecialFormExpression(expressions.In, arguments)
+	return inPredicate, nil
 }
 
 // Constructs a plain-column NULL test, representing IS NOT NULL as NOT(IS_NULL).

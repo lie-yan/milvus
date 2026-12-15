@@ -51,13 +51,13 @@ var sameColumnRewriteCases = []struct {
 	{"case_28", "VarCharField NOT IN [\"a\",\"b\"] OR VarCharField NOT IN [\"c\",\"d\"]", "true", ""},
 	{"case_29", "NullableVarCharField IN [\"a\",\"b\",\"d\"] AND NullableVarCharField NOT IN [\"b\",\"c\"]", "NullableVarCharField IN [\"a\",\"d\"]", ""},
 	{"case_30", "NullableVarCharField IN [\"a\",\"b\"] OR NullableVarCharField NOT IN [\"b\",\"c\"]", "NullableVarCharField != \"c\"", ""},
-	{"case_31", "Int64Field == 7 OR Int64Field > 3", "Int64Field >= 4", ""},
+	{"case_31", "Int64Field == 7 OR Int64Field > 3", "Int64Field > 3", ""}, // Equivalent to >= 4 for Int64; absorption preserves the original bound.
 	{"case_32", "Int64Field == 7 OR Int64Field > 7", "Int64Field >= 7", ""},
 	{"case_33", "Int64Field == 7 OR Int64Field >= 8", "Int64Field >= 7", ""},
 	{"case_34", "Int64Field == 7 OR Int64Field < 7", "Int64Field <= 7", ""},
 	{"case_35", "Int64Field == 7 OR Int64Field <= 6", "Int64Field <= 7", ""},
 	{"case_36", "Int64Field == 7 OR 8 <= Int64Field <= 10", "7 <= Int64Field <= 10", ""},
-	{"case_37", "Int64Field == 7 OR 7 < Int64Field < 10", "7 <= Int64Field <= 9", ""},
+	{"case_37", "Int64Field == 7 OR 7 < Int64Field < 10", "7 <= Int64Field < 10", ""}, // Keep the original exclusive upper bound.
 	{"case_38", "Int64Field == 7 OR Int64Field == 6 OR Int64Field >= 8", "Int64Field >= 6", ""},
 	{"case_39", "Int64Field IN [7] OR Int64Field >= 8", "Int64Field >= 7", ""},
 	{"case_40", "NullableInt64Field == 7 OR NullableInt64Field >= 8", "NullableInt64Field >= 7", ""},

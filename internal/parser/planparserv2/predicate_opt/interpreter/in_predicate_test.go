@@ -18,14 +18,14 @@ func equalityMetadata() *functions.FunctionMetadata {
 	return functions.NewFunctionMetadata(functions.NewFunctionSignature([]*semantics.Type{semantics.Int64Type, semantics.Int64Type}, semantics.BoolType), "equal", utils.Optional[fu.BuiltInFunctionName]{}, utils.Some(fu.Equal), []fu.NullPolicy{fu.PropagateNull, fu.PropagateNull})
 }
 
-func membership(t *testing.T, args ...expressions.Expression) *expressions.SpecialFormExpression {
+func inPredicate(t *testing.T, args ...expressions.Expression) *expressions.SpecialFormExpression {
 	t.Helper()
 	node := expressions.NewSpecialFormExpression(expressions.In, args)
 	return node
 }
 
 // IN uses registered equality, examines all candidates after a match, and admits shape before any input lookup.
-func TestMembership(t *testing.T) {
+func TestInPredicate(t *testing.T) {
 	one := literal(t, semantics.NewInteger(semantics.Int64Type, 1))
 	two := literal(t, semantics.NewInteger(semantics.Int64Type, 2))
 	comparisons := 0
@@ -39,7 +39,7 @@ func TestMembership(t *testing.T) {
 		return semantics.NewBool(semantics.BoolType, args[0].Integer() == args[1].Integer()), nil
 	})
 	i := NewExpressionInterpreterWithFunctionContext(ctx)
-	node := membership(t, one, one, two)
+	node := inPredicate(t, one, one, two)
 	got, err := i.Evaluate(node, emptyEnvironment)
 	require.NoError(t, err)
 	require.True(t, got.Bool())
@@ -52,7 +52,7 @@ func TestMembership(t *testing.T) {
 	env := environmentFunc(func(*expressions.ReferenceExpression) (utils.Optional[*semantics.Value], error) {
 		return utils.Some(semantics.NewNull(nullable.Type())), nil
 	})
-	got, err = i.Evaluate(membership(t, nullable, one, two), env)
+	got, err = i.Evaluate(inPredicate(t, nullable, one, two), env)
 	require.NoError(t, err)
 	require.True(t, got.IsNull())
 	require.True(t, got.Type().Equal(semantics.BoolTypeNullable))
@@ -66,14 +66,14 @@ func TestMembership(t *testing.T) {
 		t.Fatal("gated candidate evaluated")
 		return nil, nil
 	})
-	for _, node := range []*expressions.SpecialFormExpression{membership(t, nullable), membership(t, nullable, dynamic), membership(t, nullable, literal(t, semantics.NewInteger(semantics.Int64TypeNullable, 1)))} {
+	for _, node := range []*expressions.SpecialFormExpression{inPredicate(t, nullable), inPredicate(t, nullable, dynamic), inPredicate(t, nullable, literal(t, semantics.NewInteger(semantics.Int64TypeNullable, 1)))} {
 		result, err := i.PartialEvaluate(node, env)
 		require.NoError(t, err)
 		residual, _ := result.Residual()
 		require.Same(t, node, residual)
 	}
 	require.Zero(t, visits)
-	unknown := membership(t, reference(1, semantics.Int64Type), one)
+	unknown := inPredicate(t, reference(1, semantics.Int64Type), one)
 	result, err := i.PartialEvaluate(unknown, emptyEnvironment)
 	require.NoError(t, err)
 	residual, _ := result.Residual()
@@ -81,9 +81,9 @@ func TestMembership(t *testing.T) {
 }
 
 // Missing equality or execution stays residual, but ambiguous lookup and incorrect results remain errors.
-func TestMembershipAvailability(t *testing.T) {
+func TestInPredicateAvailability(t *testing.T) {
 	one := literal(t, semantics.NewInteger(semantics.Int64Type, 1))
-	node := membership(t, one, one)
+	node := inPredicate(t, one, one)
 	for _, i := range []*ExpressionInterpreter{NewExpressionInterpreter(), NewExpressionInterpreterWithFunctionContext(fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil)), NewExpressionInterpreterWithFunctionContext(contextFor(equalityMetadata(), nil))} {
 		result, err := i.PartialEvaluate(node, emptyEnvironment)
 		require.NoError(t, err)

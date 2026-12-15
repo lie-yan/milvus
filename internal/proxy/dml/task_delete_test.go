@@ -8,11 +8,13 @@ import (
 
 	"github.com/bytedance/mockey"
 	"github.com/cockroachdb/errors"
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -1125,8 +1127,8 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 			patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 				calls++
 				result, err := run(source, schema, validate)
-				s.Require().Error(err, "bound template is retained on refusal")
-				s.Nil(result)
+				s.Require().NoError(err, "bound templates are supported by the optimizer")
+				s.NotNil(result)
 				return result, err
 			}).Build()
 			defer patch.UnPatch()
@@ -1135,12 +1137,14 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 			s.Require().NoError(dr.Init(context.Background()))
 			if enabled == "false" {
 				s.Zero(calls)
+				// Compare the complete bound-template plan, including provenance.
 				legacy = proto.Clone(dr.plan).(*planpb.PlanNode)
 				partitions = append([]int64(nil), dr.partitionIDs...)
 				s.Require().Len(partitions, 1)
 			} else {
 				s.Equal(1, calls)
-				s.True(proto.Equal(legacy, dr.plan))
+				// Export consumes IsTemplate; compare every other field, including names.
+				s.Empty(cmp.Diff(legacy, dr.plan, protocmp.Transform(), protocmp.IgnoreFields(&planpb.Expr{}, "is_template")))
 				s.Equal(partitions, dr.partitionIDs)
 			}
 		})
@@ -1150,6 +1154,9 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 // Exercises Init's post-rewrite guards and Run's dispatch without issuing mutations.
 func TestPredicateOptimizationDeleteRoutingAndSafety(t *testing.T) {
 	params := paramtable.Get()
+	// Isolate this pipeline: the legacy rewriter can also fold the tautology.
+	previousLegacy := params.CommonCfg.EnabledOptimizeExpr.SwapTempValue("false")
+	t.Cleanup(func() { params.CommonCfg.EnabledOptimizeExpr.SwapTempValue(previousLegacy) })
 	item := &params.ProxyCfg.EnablePredicateOptimization
 	previous := item.GetValue()
 	defer params.Save(item.Key, previous)

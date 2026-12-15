@@ -38,7 +38,7 @@ func TestTranslateLiteral(t *testing.T) {
 			require.True(t, value.Equal(literal.Value()))
 		})
 	}
-	result, err := translateInlineLiteral(semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue(), semantics.Int64TypeNullable)
+	result, err := translateInlineLiteral(semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue(), semantics.Int64TypeNullable, "")
 	require.NoError(t, err)
 	require.True(t, result.Type().Equal(semantics.Int64Type))
 }
@@ -54,33 +54,33 @@ func TestTranslateLiteralRefusals(t *testing.T) {
 		assertion bool
 	}{
 		{"missing type", integer, nil, true},
-		{"width", integer, semantics.Int8Type, true},
+		{"width", integer, semantics.Int8Type, false},
 		{"wrong domain", integer, semantics.BoolType, true},
-		{"precision", semantics.NewFloat(semantics.Float64Type, 0.1).GetGenericValue(), semantics.Float32Type, true},
+		{"precision", semantics.NewFloat(semantics.Float64Type, 0.1).GetGenericValue(), semantics.Float32Type, false},
 		{"nan", semantics.NewFloat(semantics.Float64Type, math.NaN()).GetGenericValue(), semantics.Float64Type, false},
-		{"byte bound", semantics.NewVarChar(semantics.NewVarCharType(nil, false), "é").GetGenericValue(), semantics.NewVarCharType(&bound, false), true},
+		{"byte bound", semantics.NewVarChar(semantics.NewVarCharType(nil, false), "é").GetGenericValue(), semantics.NewVarCharType(&bound, false), false},
 		{"array", &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{}}}, semantics.NewArrayType(semantics.Int64Type, false), false},
 		{"bytes", &planpb.GenericValue{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{1}}}, semantics.Int64Type, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if test.assertion {
 				if assertions.Enabled {
-					require.Panics(t, func() { _, _ = translateLiteral(test.value, test.typ) })
+					require.Panics(t, func() { _, _ = translateLiteral(test.value, test.typ, "") })
 				}
 				return
 			}
-			result, err := translateLiteral(test.value, test.typ)
+			result, err := translateLiteral(test.value, test.typ, "")
 			require.Nil(t, result)
 			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 		})
 	}
 	invalidString := semantics.NewVarChar(semantics.NewVarCharType(nil, false), "\xff")
-	result, err := translateLiteral(invalidString.GetGenericValue(), invalidString.Type())
+	result, err := translateLiteral(invalidString.GetGenericValue(), invalidString.Type(), "")
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	if assertions.Enabled {
-		require.Panics(t, func() { _, _ = translateLiteral(nil, semantics.Int64Type) })
-		require.Panics(t, func() { _, _ = translateLiteral(&planpb.GenericValue{}, semantics.Int64Type) })
+		require.Panics(t, func() { _, _ = translateLiteral(nil, semantics.Int64Type, "") })
+		require.Panics(t, func() { _, _ = translateLiteral(&planpb.GenericValue{}, semantics.Int64Type, "") })
 	}
 }
 

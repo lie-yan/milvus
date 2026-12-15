@@ -22,7 +22,7 @@ func (t *Translator) translateUnaryRange(source *planpb.UnaryRangeExpr, expected
 	if err != nil {
 		return nil, err
 	}
-	literal, err := translateInlineLiteral(source.Value, reference.Type())
+	literal, err := translateInlineLiteral(source.Value, reference.Type(), source.TemplateVariableName)
 	if err != nil {
 		return nil, err
 	}

@@ -10,8 +10,9 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Constructs a present scalar under a matching contextual Type; Value constructors assert domain and representability preconditions.
-func translateLiteral(source *planpb.GenericValue, typ *semantics.Type) (expressions.Expression, error) {
+// Copies a native scalar into its exact contextual domain, refusing values that need coercion.
+// Shape/domain mismatches remain asserted construction preconditions.
+func translateLiteral(source *planpb.GenericValue, typ *semantics.Type, templateName string) (expressions.Expression, error) {
 	assertions.True(source != nil && source.Val != nil, "expected a present native value")
 	assertions.True(typ != nil, "expected a complete literal Type")
 	var value *semantics.Value
@@ -21,15 +22,27 @@ func translateLiteral(source *planpb.GenericValue, typ *semantics.Type) (express
 		value = semantics.NewBool(typ, payload.BoolVal)
 	case *planpb.GenericValue_Int64Val:
 		assertions.True(payload != nil, "expected an integer payload")
+		if width, integer := typ.IntegerWidth(); integer && width < 64 {
+			limit := int64(1) << (width - 1)
+			if payload.Int64Val < -limit || payload.Int64Val >= limit {
+				return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: integer literal exceeds contextual width")
+			}
+		}
 		value = semantics.NewInteger(typ, payload.Int64Val)
 	case *planpb.GenericValue_FloatVal:
 		assertions.True(payload != nil, "expected a floating-point payload")
 		if math.IsNaN(payload.FloatVal) {
 			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: NaN payload preservation is unsupported")
 		}
+		if width, floating := typ.FloatWidth(); floating && width == 32 && float64(float32(payload.FloatVal)) != payload.FloatVal {
+			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: floating literal requires native narrowing")
+		}
 		value = semantics.NewFloat(typ, payload.FloatVal)
 	case *planpb.GenericValue_StringVal:
 		assertions.True(payload != nil, "expected a string payload")
+		if bound, bounded := typ.MaxBytes(); bounded && uint64(len(payload.StringVal)) > bound {
+			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: string literal exceeds contextual byte bound")
+		}
 		value = semantics.NewVarChar(typ, payload.StringVal)
 	default:
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported literal payload %T", source.Val)
@@ -37,13 +50,16 @@ func translateLiteral(source *planpb.GenericValue, typ *semantics.Type) (express
 	if !expressions.LiteralEncodable(value) {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported native literal encoding")
 	}
+	if templateName != "" {
+		return expressions.NewTemplateLiteralExpression(value, templateName), nil
+	}
 	return expressions.NewLiteralExpression(value), nil
 }
 
 // Materializes an inline present value in the field domain, removing only outer nullability.
-func translateInlineLiteral(source *planpb.GenericValue, fieldType *semantics.Type) (expressions.Expression, error) {
+func translateInlineLiteral(source *planpb.GenericValue, fieldType *semantics.Type, templateName string) (expressions.Expression, error) {
 	assertions.True(fieldType != nil, "expected a resolved field Type")
-	return translateLiteral(source, fieldType.WithNullability(false))
+	return translateLiteral(source, fieldType.WithNullability(false), templateName)
 }
 
 // Supplies the parser's default numeric literal domain when no contextual Type is provided.

@@ -41,7 +41,7 @@ func (a *rewriteAttempt) proveNullableConjunct(rule *ScopedContextualRewriter, s
 			return source, nil
 		}
 	}
-	eligible, err := rule.canOmit(source)
+	eligible, err := rule.isOmittable(source)
 	if err != nil {
 		return nil, err
 	}

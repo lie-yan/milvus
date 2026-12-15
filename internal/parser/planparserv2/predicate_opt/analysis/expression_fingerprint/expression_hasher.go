@@ -22,7 +22,8 @@ func (h *ExpressionHasher) Hash(expr expressions.Expression) Fingerprint {
 	if h.memo == nil {
 		h.memo = make(map[expressions.Expression]Fingerprint)
 	}
-	encoder := newBasicHasher(uint64(expr.Kind()))
+	var encoder basicHasher
+	encoder.init(uint64(expr.Kind()))
 	encoder.typ(expr.Type())
 	unordered := false
 	switch e := expr.(type) {
@@ -59,17 +60,23 @@ func (h *ExpressionHasher) Hash(expr expressions.Expression) Fingerprint {
 	case *expressions.OpaqueExpression:
 		// Intentionally coarse: exact matching must check occurrence identity.
 	}
-	children := make([]uint64, expr.ChildCount())
-	for i := range children {
-		children[i] = h.Hash(expr.ChildAt(i)).digest
-	}
 	if unordered {
+		children := make([]uint64, expr.ChildCount())
+		for i := range children {
+			children[i] = h.Hash(expr.ChildAt(i)).digest
+		}
 		slices.Sort(children)
 		children = slices.Compact(children)
-	}
-	encoder.uint64(uint64(len(children)))
-	for _, child := range children {
-		encoder.uint64(child)
+		encoder.uint64(uint64(len(children)))
+		for _, child := range children {
+			encoder.uint64(child)
+		}
+	} else {
+		// Ordered children can be encoded directly without a temporary slice.
+		encoder.uint64(uint64(expr.ChildCount()))
+		for i := 0; i < expr.ChildCount(); i++ {
+			encoder.uint64(h.Hash(expr.ChildAt(i)).digest)
+		}
 	}
 	fp := encoder.result()
 	h.memo[expr] = fp

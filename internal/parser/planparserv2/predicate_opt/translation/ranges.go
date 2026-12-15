@@ -53,9 +53,10 @@ func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *sem
 		upper = functionutils.LessThanOrEqual
 	}
 	operators := [2]functionutils.OperatorType{lower, upper}
+	templateNames := [2]string{node.LowerTemplateVariableName, node.UpperTemplateVariableName}
 	children := make([]expressions.Expression, 0, 2)
 	for i, bound := range []*planpb.GenericValue{node.LowerValue, node.UpperValue} {
-		literal, err := translateInlineLiteral(bound, reference.Type())
+		literal, err := translateInlineLiteral(bound, reference.Type(), templateNames[i])
 		if err != nil {
 			return nil, err
 		}

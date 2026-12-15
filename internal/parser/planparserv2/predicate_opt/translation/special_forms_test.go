@@ -24,13 +24,13 @@ func TestTranslateTerm(t *testing.T) {
 		source := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: node}}
 		result, err := translator.FromExpr(source, semantics.BoolType.WithNullability(nullable))
 		require.NoError(t, err)
-		membership := result.(*expressions.SpecialFormExpression)
-		require.Equal(t, expressions.In, membership.Form())
-		require.Equal(t, nullable, membership.Type().Nullable())
-		require.Equal(t, 4, membership.ChildCount())
-		require.Equal(t, int64(100), membership.ChildAt(0).(*expressions.ReferenceExpression).FieldID())
+		inPredicate := result.(*expressions.SpecialFormExpression)
+		require.Equal(t, expressions.In, inPredicate.Form())
+		require.Equal(t, nullable, inPredicate.Type().Nullable())
+		require.Equal(t, 4, inPredicate.ChildCount())
+		require.Equal(t, int64(100), inPredicate.ChildAt(0).(*expressions.ReferenceExpression).FieldID())
 		for i, expected := range []int64{21, 18, 21} {
-			literal := membership.ChildAt(i + 1).(*expressions.LiteralExpression)
+			literal := inPredicate.ChildAt(i + 1).(*expressions.LiteralExpression)
 			require.False(t, literal.Type().Nullable())
 			require.Equal(t, expected, literal.Value().Integer())
 		}
@@ -38,11 +38,11 @@ func TestTranslateTerm(t *testing.T) {
 			require.Panics(t, func() { _, _ = translator.FromExpr(source, semantics.Int64Type) })
 		}
 		node.Values[0].Reset()
-		require.Equal(t, int64(21), membership.ChildAt(1).(*expressions.LiteralExpression).Value().Integer())
+		require.Equal(t, int64(21), inPredicate.ChildAt(1).(*expressions.LiteralExpression).Value().Integer())
 	}
 }
 
-// Bound membership uses the typed path regardless of its template name.
+// A bound IN predicate uses the typed path regardless of its template name.
 func TestTranslateBoundTemplateTerm(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
 	source := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{

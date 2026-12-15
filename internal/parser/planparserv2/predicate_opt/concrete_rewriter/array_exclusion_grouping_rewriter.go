@@ -11,15 +11,15 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 )
 
-// Combines compatible negated array membership calls across an AND region without evaluating them.
-// Grouping requires stable successful reference bindings and pure, stable, total membership semantics.
+// Combines compatible negated array containment calls across an AND region without evaluating them.
+// Grouping requires stable successful reference bindings and pure, stable, total array containment semantics.
 type ArrayExclusionGroupingRewriter struct {
 	rewriter.BaseExpressionRewriter[struct{}]
 }
 
 var _ rewriter.ExpressionRewriter[struct{}] = (*ArrayExclusionGroupingRewriter)(nil)
 
-// Creates a stateless rule using each membership call's retained context.
+// Creates a stateless rule using each array containment call's retained context.
 func NewArrayExclusionGroupingRewriter() *ArrayExclusionGroupingRewriter {
 	return &ArrayExclusionGroupingRewriter{}
 }
@@ -41,11 +41,11 @@ func (r *ArrayExclusionGroupingRewriter) RewriteLogical(node *expressions.Logica
 	return utils.Some(result), nil
 }
 
-// Records a source position and its admitted immutable membership arguments.
+// Records a source position and its admitted immutable array containment arguments.
 type arrayExclusion struct {
 	// Boundary position used for stable replacement placement.
 	index int
-	// Membership invocation beneath logical NOT.
+	// Array containment invocation beneath logical NOT.
 	call *expressions.CallExpression
 	// Ordered candidate Values; nested arrays remain individual candidates.
 	candidates []*semantics.Value
@@ -91,7 +91,7 @@ func recognizeArrayExclusion(index int, node expressions.Expression) (*arrayExcl
 	if err != nil {
 		return nil, err
 	}
-	if !membershipMetadataSupported(metadata, name) {
+	if actual, _ := metadata.BuiltInName().Get(); actual != name {
 		return nil, nil
 	}
 	return &arrayExclusion{index: index, call: call, candidates: candidates}, nil
@@ -191,13 +191,6 @@ func buildArrayExclusion(group []*arrayExclusion) (expressions.Expression, error
 			return nil, nil
 		}
 		return nil, err
-	}
-	metadata, err := ctx.Metadata(handle)
-	if err != nil {
-		return nil, err
-	}
-	if !membershipMetadataSupported(metadata, fu.BuiltInArrayContainsAny) {
-		return nil, nil
 	}
 	call, err := expressions.NewCallExpression(ctx, handle, []expressions.Expression{input, literal})
 	if err != nil {

@@ -10,7 +10,7 @@ import (
 )
 
 // Applies Boolean identities while preserving complete Types and computations outside the omission subset.
-// Omission assumes pure, stable, total admitted functions and stable, successful reference bindings.
+// Opaque descendants govern omission; eliminated ordinary computations need not be evaluated.
 type BooleanCleanupRewriter struct {
 	rewriter.BaseExpressionRewriter[struct{}]
 	// Shared omission policy for affected computations.
@@ -19,9 +19,9 @@ type BooleanCleanupRewriter struct {
 
 var _ rewriter.ExpressionRewriter[struct{}] = (*BooleanCleanupRewriter)(nil)
 
-// Retains the equality context without evaluating expressions.
-func NewBooleanCleanupRewriter(context *functioncontext.FunctionContext) *BooleanCleanupRewriter {
-	return &BooleanCleanupRewriter{analyzer: boolean_cleanup.NewBooleanCleanupAnalyzer(context)}
+// Creates a cleanup rule without evaluating expressions.
+func NewBooleanCleanupRewriter(_ *functioncontext.FunctionContext) *BooleanCleanupRewriter {
+	return &BooleanCleanupRewriter{analyzer: boolean_cleanup.NewBooleanCleanupAnalyzer()}
 }
 
 // Cleans the rebuilt logical node once, retaining accepted child changes on a local miss.
@@ -64,11 +64,7 @@ func (r *BooleanCleanupRewriter) cleanupLogical(node *expressions.LogicalExpress
 		return constant(neutral != decisive)
 	}
 	if decisive {
-		eligible, err := r.analyzer.CanOmit(node)
-		if err != nil {
-			return nil, err
-		}
-		if eligible {
+		if r.analyzer.IsOmittable(node) {
 			return constant(!neutral)
 		}
 	}
