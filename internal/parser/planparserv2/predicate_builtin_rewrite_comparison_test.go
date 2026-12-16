@@ -93,7 +93,9 @@ func TestBuiltinRewriteFromParser(t *testing.T) {
 					require.NotNil(t, original)
 					require.NotNil(t, builtInArray)
 					require.Equal(t, planpb.JSONContainsExpr_ContainsAny, original.GetOp())
-					require.True(t, proto.Equal(original, builtInArray))
+					expected := proto.Clone(original).(*planpb.JSONContainsExpr)
+					expected.Op = planpb.JSONContainsExpr_Contains
+					require.True(t, proto.Equal(expected, builtInArray))
 				}
 				if test.opaqueArithmetic {
 					originalOpaque := findArithmeticPredicates(source)

@@ -11,7 +11,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Represents an immutable bound scalar call; construction does not require an evaluator or native encoding.
+// Represents an immutable scalar call with a resolved handle; construction does not require an evaluator or native encoding.
 // The effective result Type is retained independently of the handle's resolved signature.
 type CallExpression struct {
 	// Complete effective result Type.

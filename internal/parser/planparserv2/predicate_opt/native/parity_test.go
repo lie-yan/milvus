@@ -48,6 +48,10 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		},
 		{FieldID: 104, Name: "small", DataType: schemapb.DataType_Float, Nullable: true},
 		{FieldID: 105, Name: "doc", DataType: schemapb.DataType_JSON, Nullable: true},
+		{
+			FieldID: 106, Name: "reals", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Double, Nullable: true,
+			TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}},
+		},
 	}}
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	require.NoError(t, err)
@@ -74,6 +78,15 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			long(1), long(), long(2), long(1, 2, 2), long(1), long(), long(), long(1),
 		}}},
 	}
+	realArray := func(values ...float64) *schemapb.ScalarField {
+		return &schemapb.ScalarField{Data: &schemapb.ScalarField_DoubleData{DoubleData: &schemapb.DoubleArray{Data: values}}}
+	}
+	reals := &schemapb.ScalarField{
+		ValidData: []bool{true, true, true, true, true, true, false, true},
+		Data: &schemapb.ScalarField_ArrayData{ArrayData: &schemapb.ArrayArray{ElementType: schemapb.DataType_Double, Data: []*schemapb.ScalarField{
+			realArray(1), realArray(), realArray(math.Copysign(0, -1)), realArray(1, 2, 2), realArray(math.Inf(1)), realArray(math.NaN()), realArray(), realArray(.5),
+		}}},
+	}
 	ctx := context.Background()
 	_, err = segment.Insert(ctx, &segcore.InsertRequest{
 		RowIDs: []int64{0, 1, 2, 3, 4, 5, 6, 7}, Timestamps: []uint64{1, 1, 1, 1, 1, 1, 1, 1},
@@ -82,6 +95,7 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			{FieldId: 101, Type: schemapb.DataType_Int64, Field: &schemapb.FieldData_Scalars{Scalars: x}},
 			{FieldId: 102, Type: schemapb.DataType_Double, Field: &schemapb.FieldData_Scalars{Scalars: f}},
 			{FieldId: 103, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: items}},
+			{FieldId: 106, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: reals}},
 			{FieldId: 104, Type: schemapb.DataType_Float, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{
 				ValidData: []bool{true, true, true, true, true, true, true, false},
 				Data:      &schemapb.ScalarField_FloatData{FloatData: &schemapb.FloatArray{Data: []float32{-1, 0, 1, 1, 2, 3, 4, 0}}},
@@ -119,7 +133,15 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		{"in_predicate", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
 		{"nullable guard", "x is null or x > 1", []int64{3, 4, 5, 6, 7}, []int64{0, 1, 2}},
 		{"nullable array", "array_contains_any(items, [1, 2]) and x > 1", []int64{3, 4}, []int64{0, 1, 2, 5}},
-		{"opaque contains all", "array_contains_all(items, [1, 2]) and x > 1", []int64{3}, []int64{0, 1, 2, 4, 5, 7}},
+		{"nullable contains all", "array_contains_all(items, [1, 2]) and x > 1", []int64{3}, []int64{0, 1, 2, 4, 5, 7}},
+		{"contains scalar", "array_contains(items, 1)", []int64{0, 3, 4, 7}, []int64{1, 2, 5}},
+		{"contains duplicates", "array_contains_all(items, [1, 2, 2])", []int64{3}, []int64{0, 1, 2, 4, 5, 7}},
+		{"contains empty any", "array_contains_any(items, [])", nil, []int64{0, 1, 2, 3, 4, 5, 7}},
+		{"contains empty all", "array_contains_all(items, [])", []int64{0, 1, 2, 3, 4, 5, 7}, nil},
+		{"contains mixed floating conversion", "array_contains_any(reals, [1, 0.5])", []int64{0, 3, 7}, []int64{1, 2, 4, 5}},
+		{"contains floating zero", "array_contains(reals, 0.0)", []int64{2}, []int64{0, 1, 3, 4, 5, 7}},
+		{"contains floating duplicates", "array_contains_all(reals, [1.0, 2.0, 2.0])", []int64{3}, []int64{0, 1, 2, 4, 5, 7}},
+		{"contains bound scalar", "array_contains(items, {candidate})", []int64{0, 3, 4, 7}, []int64{1, 2, 5}},
 		{"indexed array stronger bound", "items[0] > 0 and items[0] > 1", []int64{2}, []int64{0, 3, 4, 7}},
 		{"indexed array membership", "items[0] == 1 or items[0] == 3", []int64{0, 3, 4, 7}, []int64{2}},
 		{"indexed array contradiction", "items[0] > 2 and items[0] < 1", nil, []int64{0, 2, 3, 4, 7}},
@@ -134,7 +156,8 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		require.NoError(t, params.Save(native.Key, fmt.Sprint(nativeEnabled)))
 		for _, test := range tests {
 			t.Run(fmt.Sprintf("%s/native=%t", test.name, nativeEnabled), func(t *testing.T) {
-				source, err := planparserv2.ParseExpr(helper, test.text, nil)
+				bindings := map[string]*schemapb.TemplateValue{"candidate": {Val: &schemapb.TemplateValue_Int64Val{Int64Val: 1}}}
+				source, err := planparserv2.ParseExpr(helper, test.text, bindings)
 				require.NoError(t, err)
 				before := proto.Clone(source)
 				plans := map[string]*planpb.Expr{"original": source}
@@ -152,7 +175,7 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 				plans["built-in"] = candidate
 				oldServing := serving.SwapTempValue("true")
 				t.Cleanup(func() { serving.SwapTempValue(oldServing) })
-				served, err := planparserv2.ParseExpr(helper, test.text, nil)
+				served, err := planparserv2.ParseExpr(helper, test.text, bindings)
 				require.NoError(t, err)
 				require.True(t, proto.Equal(candidate, served))
 				plans["parser serving"] = served

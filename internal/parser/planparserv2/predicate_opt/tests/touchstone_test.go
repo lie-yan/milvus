@@ -365,14 +365,18 @@ func TestTouchstoneNullableArticle(t *testing.T) {
 	}
 }
 
-// Collects sealed containment occurrences in stored traversal order without inspecting native children.
-func touchstoneOpaque(root expressions.Expression) []*expressions.OpaqueExpression {
-	var result []*expressions.OpaqueExpression
+// Collects typed containment calls in traversal order.
+func touchstoneContainment(t *testing.T, root expressions.Expression) []*expressions.CallExpression {
+	var result []*expressions.CallExpression
 	var visit func(expressions.Expression)
 	visit = func(node expressions.Expression) {
-		if opaque, ok := node.(*expressions.OpaqueExpression); ok {
-			result = append(result, opaque)
-			return
+		if call, ok := node.(*expressions.CallExpression); ok {
+			native, err := call.ToExpr()
+			require.NoError(t, err)
+			if native.GetJsonContainsExpr() != nil {
+				result = append(result, call)
+				return
+			}
 		}
 		for _, child := range node.Children() {
 			visit(child)
@@ -382,7 +386,7 @@ func touchstoneOpaque(root expressions.Expression) []*expressions.OpaqueExpressi
 	return result
 }
 
-// Native handoff preserves payload ownership and opaque containment, with schema-bound VARCHAR typing on import.
+// Native handoff preserves typed containment and schema-bound VARCHAR typing.
 func TestTouchstoneNativeHandoff(t *testing.T) {
 	f := newTouchstoneFixture(t, false)
 	stages := rewriteTouchstone(t, f)
@@ -400,9 +404,9 @@ func TestTouchstoneNativeHandoff(t *testing.T) {
 	}
 	translator := compositionTranslator(t, ctx, fields...)
 	for _, tc := range []struct {
-		name        string
-		source      expressions.Expression
-		opaqueCount int
+		name             string
+		source           expressions.Expression
+		containmentCount int
 	}{
 		{"generated", stages[len(stages)-1], 3},
 		{"original", f.input, 10},
@@ -428,10 +432,10 @@ func TestTouchstoneNativeHandoff(t *testing.T) {
 			findArticle(imported)
 			require.NotNil(t, article)
 			require.True(t, semantics.NewVarCharType(&bound, false).Equal(article.Type()))
-			opaque := touchstoneOpaque(imported)
-			require.Len(t, opaque, tc.opaqueCount)
-			for _, node := range opaque {
-				require.Zero(t, node.ChildCount())
+			calls := touchstoneContainment(t, imported)
+			require.Len(t, calls, tc.containmentCount)
+			for _, node := range calls {
+				require.Equal(t, 2, node.ChildCount())
 				payload, err := node.ToExpr()
 				require.NoError(t, err)
 				require.NotNil(t, payload.GetJsonContainsExpr())
@@ -439,36 +443,28 @@ func TestTouchstoneNativeHandoff(t *testing.T) {
 			again, err := imported.ToExpr()
 			require.NoError(t, err)
 			require.True(t, proto.Equal(snapshot, again))
-			// Re-import creates fresh opaque occurrences with the same owned payloads.
+			// Re-import retains typed call identity and native payloads.
 			fresh, err := translator.FromExpr(again, imported.Type())
 			require.NoError(t, err)
-			freshOpaque := touchstoneOpaque(fresh)
-			require.Len(t, freshOpaque, len(opaque))
-			for i, node := range freshOpaque {
-				require.NotSame(t, opaque[i], node)
-				left, err := opaque[i].ToExpr()
+			freshCalls := touchstoneContainment(t, fresh)
+			require.Len(t, freshCalls, len(calls))
+			for i, node := range freshCalls {
+				require.True(t, calls[i].Equal(node))
+				left, err := calls[i].ToExpr()
 				require.NoError(t, err)
 				right, err := node.ToExpr()
 				require.NoError(t, err)
 				require.True(t, proto.Equal(left, right))
 			}
-			// Cleanup may omit ordinary opaque predicates in eliminated branches.
-			// Surviving payloads must retain their original ownership and order.
 			importedFixture := &touchstoneFixture{context: ctx, input: imported}
 			before := f.evaluations
 			rewritten := rewriteTouchstone(t, importedFixture)
 			result := rewritten[len(rewritten)-1]
-			retained := touchstoneOpaque(result)
-			next := 0
-			for _, node := range retained {
-				for next < len(opaque) && opaque[next] != node {
-					next++
-				}
-				require.Less(t, next, len(opaque), "retained opaque must be an original occurrence in source order")
-				next++
-			}
 			exported, err := result.ToExpr()
 			require.NoError(t, err)
+			expected, err := f.expected.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(expected, exported))
 			roundTrip, err := translator.FromExpr(exported, result.Type())
 			require.NoError(t, err)
 			require.True(t, result.Type().Equal(roundTrip.Type()))
@@ -476,7 +472,7 @@ func TestTouchstoneNativeHandoff(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, proto.Equal(exported, stable))
 			require.Equal(t, before, f.evaluations)
-			t.Logf("native %s: %d opaque occurrences; imported %+v; rewritten %+v", tc.name, len(opaque), reconstruction.MeasureExpression(imported), reconstruction.MeasureExpression(result))
+			t.Logf("native %s: %d containment calls; imported %+v; rewritten %+v", tc.name, len(calls), reconstruction.MeasureExpression(imported), reconstruction.MeasureExpression(result))
 			// Clone exported protobufs before mutating them while retaining their expression trees.
 			native = proto.Clone(native).(*planpb.Expr)
 			exported = proto.Clone(exported).(*planpb.Expr)

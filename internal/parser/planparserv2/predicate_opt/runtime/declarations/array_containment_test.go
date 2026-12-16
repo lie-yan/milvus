@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
@@ -160,10 +161,10 @@ func TestArrayContainmentNativeBoundaries(t *testing.T) {
 		}}}}
 		translated, err := translation.NewTranslator(helper, ctx).FromExpr(native, nil)
 		require.NoError(t, err)
-		require.Equal(t, expressions.OpaqueKind, translated.Kind())
+		require.Equal(t, expressions.CallKind, translated.Kind())
 		exported, err := translated.ToExpr()
 		require.NoError(t, err)
-		require.Same(t, native, exported)
+		require.True(t, proto.Equal(native, exported))
 		// Whole-array reference translation is still a prerequisite for named calls.
 		translated, err = translation.NewTranslator(helper, ctx).FromExpr(named, nil)
 		require.Nil(t, translated)

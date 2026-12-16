@@ -205,7 +205,7 @@ func TestConcreteArrayComposition(t *testing.T) {
 		imported, err := translator.FromExpr(native, result.Type())
 		require.NoError(t, err)
 		require.True(t, imported.Type().Equal(result.Type()))
-		require.Equal(t, expressions.OpaqueKind, imported.ChildAt(0).Kind())
+		require.Equal(t, expressions.CallKind, imported.ChildAt(0).Kind())
 		again, err := imported.ToExpr()
 		require.NoError(t, err)
 		require.True(t, proto.Equal(native, again))
