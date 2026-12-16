@@ -2,6 +2,7 @@ package rewriter
 
 import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/paramtable"
 )
@@ -15,8 +16,7 @@ func RewriteExprWithConfig(e *planpb.Expr, optimizeEnabled bool) *planpb.Expr {
 	if e == nil {
 		return nil
 	}
-	e = normalizeTermExprs(e)
-	e = normalizeEmptyArrayComparisons(e)
+	e = normalization.Normalize(e)
 	v := &visitor{optimizeEnabled: optimizeEnabled}
 	res := v.visitExpr(e)
 	if out, ok := res.(*planpb.Expr); ok && out != nil {
@@ -232,7 +232,6 @@ func (v *visitor) visitUnaryExpr(expr *planpb.UnaryExpr) interface{} {
 	// Skip bool types here — they are handled via visitTermExpr bool optimization + NOT simplification.
 	if expr.GetOp() == planpb.UnaryExpr_Not {
 		if te := expr.GetChild().GetTermExpr(); te != nil {
-			sortTermValues(te)
 			col := te.GetColumnInfo()
 			if v.optimizeEnabled && effectiveDataType(col) == schemapb.DataType_Bool {
 				if !canFoldPredicateToBoolConstant(col) && boolValuesCoverDomain(te.GetValues()) {
@@ -298,7 +297,6 @@ func (v *visitor) visitUnaryExpr(expr *planpb.UnaryExpr) interface{} {
 }
 
 func (v *visitor) visitTermExpr(expr *planpb.TermExpr) interface{} {
-	sortTermValues(expr)
 	if !v.optimizeEnabled {
 		return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: expr}}
 	}

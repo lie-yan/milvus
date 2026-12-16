@@ -1,4 +1,4 @@
-package rewriter
+package normalization
 
 import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -7,11 +7,8 @@ import (
 
 var jsonTermKindOrder = []string{"bool", "int64", "float", "string", "array"}
 
-// normalizeTermExprs enforces the execution invariant that every TermExpr can
-// be dispatched to one scalar executor. JSON terms are partitioned by concrete
-// value kind, while whole-ARRAY membership is lowered to array equality
-// branches because segcore has no array-valued TermExpr executor. This is
-// correctness normalization, not an optional optimization.
+// Splits JSON membership by value kind and lowers array-valued membership to equalities.
+// These native execution requirements apply independently of optional optimization.
 func normalizeTermExprs(expr *planpb.Expr) *planpb.Expr {
 	if expr == nil {
 		return nil
@@ -67,7 +64,7 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 			parts = append(parts, newUnaryRangeExpr(
 				columnInfo, planpb.OpType_Equal, value))
 		}
-		return foldBinary(planpb.BinaryExpr_LogicalOr, parts)
+		return joinMembership(parts)
 	}
 
 	if columnInfo.GetDataType() != schemapb.DataType_JSON {
@@ -129,5 +126,5 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 	if len(parts) == 0 {
 		return original
 	}
-	return foldBinary(planpb.BinaryExpr_LogicalOr, parts)
+	return joinMembership(parts)
 }

@@ -19,12 +19,12 @@ The rewriter can be configured via the following parameter (refreshable at runti
 
 The independent `proxy.enablePredicateOptimization` switch controls the subsequent typed `predicate_opt` pipeline. Scalar algebra, common factoring and scoped MATCH/ELEMENT_FILTER body optimization belong to that pipeline. Disabled or refused attempts retain the normalized source without those reductions.
 
-**IMPORTANT**: IN/NOT IN value list sorting and deduplication **always** runs regardless of this configuration setting, because the execution engine depends on sorted value lists.
+Required membership lowering, empty-array lowering and IN/NOT IN value ordering now belong to [normalization](../normalization/README.md). The entry invokes that package regardless of this configuration setting, before the optional visitor, preserving the existing traversal boundaries.
 
 ### Implemented Rules
 
 1) IN / NOT IN handling (`entry.go`, `util.go`)
-- Sort and deduplicate membership lists regardless of the legacy switch.
+- Consume membership lists already ordered by unconditional normalization.
 - Retain unary/singleton normalization and Boolean handling in the visitor.
 - C01–C08 implementations are deleted, including the former scoped C01 caller.
   Supported scalar union, intersection and exclusion reductions run in `predicate_opt`.
@@ -94,4 +94,4 @@ pipeline when enabled; import, rewrite, export or validation failure retains its
 
 ### Remaining migration work
 - Retire ARRAY/TEXT rules and remaining visitor responsibilities separately.
-- Keep required normalization and parser validation utilities until their owners move.
+- Required normalization is owned by `normalization`; moving parser validation and balancing utilities is next.

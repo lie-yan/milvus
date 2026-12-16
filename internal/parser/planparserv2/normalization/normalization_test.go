@@ -1,0 +1,91 @@
+package normalization
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+)
+
+func integer(v int64) *planpb.GenericValue {
+	return &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: v}}
+}
+
+func TestNormalizeTraversal(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sorted bool
+		wrap   func(*planpb.Expr) *planpb.Expr
+		body   func(*planpb.Expr) *planpb.Expr
+	}{
+		{"root", true, func(e *planpb.Expr) *planpb.Expr { return e }, func(e *planpb.Expr) *planpb.Expr { return e }},
+		{"binary", true, func(e *planpb.Expr) *planpb.Expr {
+			return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: e, Right: &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}}}}
+		}, func(e *planpb.Expr) *planpb.Expr { return e.GetBinaryExpr().Left }},
+		{"not", true, func(e *planpb.Expr) *planpb.Expr {
+			return &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: e}}}
+		}, func(e *planpb.Expr) *planpb.Expr { return e.GetUnaryExpr().Child }},
+		{"sampling", true, func(e *planpb.Expr) *planpb.Expr {
+			return &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{Predicate: e}}}
+		}, func(e *planpb.Expr) *planpb.Expr { return e.GetRandomSampleExpr().Predicate }},
+		{"element body", true, func(e *planpb.Expr) *planpb.Expr {
+			return &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{ElementExpr: e}}}
+		}, func(e *planpb.Expr) *planpb.Expr { return e.GetElementFilterExpr().ElementExpr }},
+		{"element predicate", true, func(e *planpb.Expr) *planpb.Expr {
+			return &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{Predicate: e}}}
+		}, func(e *planpb.Expr) *planpb.Expr { return e.GetElementFilterExpr().Predicate }},
+		{"match", false, func(e *planpb.Expr) *planpb.Expr {
+			return &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{Predicate: e}}}
+		}, func(e *planpb.Expr) *planpb.Expr { return e.GetMatchExpr().Predicate }},
+		{"call", false, func(e *planpb.Expr) *planpb.Expr {
+			return &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionParameters: []*planpb.Expr{e}}}}
+		}, func(e *planpb.Expr) *planpb.Expr { return e.GetCallExpr().FunctionParameters[0] }},
+		{"arithmetic", false, func(e *planpb.Expr) *planpb.Expr {
+			return &planpb.Expr{Expr: &planpb.Expr_BinaryArithExpr{BinaryArithExpr: &planpb.BinaryArithExpr{Left: e}}}
+		}, func(e *planpb.Expr) *planpb.Expr { return e.GetBinaryArithExpr().Left }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			column := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_JSON, NestedPath: []string{"p"}, Nullable: true}
+			source := tc.wrap(newTermExpr(column, []*planpb.GenericValue{integer(3), integer(1), integer(3), {Val: &planpb.GenericValue_StringVal{StringVal: "a"}}}))
+			result := Normalize(source)
+			split := tc.body(result).GetBinaryExpr()
+			require.NotNil(t, split)
+			require.Equal(t, planpb.BinaryExpr_LogicalOr, split.Op)
+			term := split.Left.GetTermExpr()
+			require.NotNil(t, term)
+			expected := []*planpb.GenericValue{integer(3), integer(1), integer(3)}
+			if tc.sorted {
+				expected = []*planpb.GenericValue{integer(1), integer(3)}
+			}
+			require.True(t, proto.Equal(&planpb.TermExpr{ColumnInfo: column, Values: expected}, term))
+			require.Equal(t, "a", split.Right.GetUnaryRangeExpr().Value.GetStringVal())
+			require.Same(t, column, split.Right.GetUnaryRangeExpr().ColumnInfo)
+			snapshot := proto.Clone(result)
+			require.True(t, proto.Equal(snapshot, Normalize(result)))
+
+			// Empty-array equalities created by membership lowering must reach the next pass.
+			arrayColumn := &planpb.ColumnInfo{FieldId: 2, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true}
+			arrays := tc.wrap(newTermExpr(arrayColumn, []*planpb.GenericValue{{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{SameType: true}}}}))
+			length := tc.body(Normalize(arrays)).GetBinaryArithOpEvalRangeExpr()
+			require.NotNil(t, length)
+			require.Equal(t, planpb.ArithOpType_ArrayLength, length.ArithOp)
+			require.Equal(t, planpb.OpType_Equal, length.Op)
+			require.Equal(t, int64(0), length.Value.GetInt64Val())
+			require.Same(t, arrayColumn, length.ColumnInfo)
+		})
+	}
+}
+
+func TestNormalizeBoundaries(t *testing.T) {
+	require.Nil(t, Normalize(nil))
+	unbound := &planpb.Expr{IsTemplate: true, Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: &planpb.ColumnInfo{DataType: schemapb.DataType_JSON}, TemplateVariableName: "values"}}}
+	opaque := &planpb.Expr{Expr: &planpb.Expr_JsonContainsExpr{JsonContainsExpr: &planpb.JSONContainsExpr{Elements: []*planpb.GenericValue{integer(3), integer(1), integer(3)}}}}
+	for _, source := range []*planpb.Expr{unbound, opaque} {
+		snapshot := proto.Clone(source)
+		require.Same(t, source, Normalize(source))
+		require.True(t, proto.Equal(snapshot, source))
+	}
+}

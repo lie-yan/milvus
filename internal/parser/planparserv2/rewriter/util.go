@@ -2,11 +2,7 @@ package rewriter
 
 import (
 	"fmt"
-	"math"
-	"sort"
 	"strings"
-
-	"github.com/samber/lo"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -86,61 +82,6 @@ func isNumericType(dt schemapb.DataType) bool {
 		return false
 	}
 	return typeutil.IsArithmetic(dt)
-}
-
-func sortTermValues(term *planpb.TermExpr) {
-	if term == nil || len(term.GetValues()) <= 1 {
-		return
-	}
-	term.Values = sortGenericValues(term.Values)
-}
-
-// sort and deduplicate a list of generic values.
-func sortGenericValues(values []*planpb.GenericValue) []*planpb.GenericValue {
-	if len(values) <= 1 {
-		return values
-	}
-	var kind string
-	for _, v := range values {
-		if v == nil || v.GetVal() == nil {
-			continue
-		}
-		kind = valueCase(v)
-		if kind != "" && kind != "other" && kind != "array" {
-			break
-		}
-	}
-	switch kind {
-	case "bool":
-		sort.Slice(values, func(i, j int) bool {
-			return !values[i].GetBoolVal() && values[j].GetBoolVal()
-		})
-		values = lo.UniqBy(values, func(v *planpb.GenericValue) bool { return v.GetBoolVal() })
-	case "int64":
-		sort.Slice(values, func(i, j int) bool {
-			return values[i].GetInt64Val() < values[j].GetInt64Val()
-		})
-		values = lo.UniqBy(values, func(v *planpb.GenericValue) int64 { return v.GetInt64Val() })
-	case "float":
-		sort.Slice(values, func(i, j int) bool {
-			a, b := values[i].GetFloatVal(), values[j].GetFloatVal()
-			// NaN sorts last to maintain strict weak ordering required by sort.Slice
-			if math.IsNaN(a) {
-				return false
-			}
-			if math.IsNaN(b) {
-				return true
-			}
-			return a < b
-		})
-		values = lo.UniqBy(values, func(v *planpb.GenericValue) float64 { return v.GetFloatVal() })
-	case "string":
-		sort.Slice(values, func(i, j int) bool {
-			return values[i].GetStringVal() < values[j].GetStringVal()
-		})
-		values = lo.UniqBy(values, func(v *planpb.GenericValue) string { return v.GetStringVal() })
-	}
-	return values
 }
 
 func newTermExpr(col *planpb.ColumnInfo, values []*planpb.GenericValue) *planpb.Expr {
