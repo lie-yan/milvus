@@ -24,6 +24,12 @@ func NewExpressionMatcher() *ExpressionMatcher {
 	return &ExpressionMatcher{hash: hasher.Hash}
 }
 
+// Reuses the cached fingerprint; matches still require exact equivalence checks.
+// Scoped fingerprints are comparable only within this matcher.
+func (m *ExpressionMatcher) Fingerprint(expr expressions.Expression) expression_fingerprint.Fingerprint {
+	return m.hash(expr)
+}
+
 // Checks membership exactly, using fingerprints to filter larger candidate lists.
 func (m *ExpressionMatcher) Contains(candidates []expressions.Expression, target expressions.Expression) bool {
 	if len(candidates) <= smallSetSize {

@@ -1,6 +1,9 @@
 package common_factoring_rewriter
 
-import "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
+import (
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/expression_fingerprint"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
+)
 
 // Keeps source occurrences for rebuilding and a set view for intersection.
 // With admitted scalar predicates A–E, the first two clauses share factors A and C:
@@ -175,6 +178,16 @@ func (r *CommonFactoringRewriter) extractSelected(node *expressions.LogicalExpre
 // Chooses f⋆ = argmax (f ∈ factors) |{g ∈ groups : f ∈ g.factors}|, breaking ties by first occurrence,
 // and returns the matching group indices and factor index; no matches yields (nil, -1).
 func (r *CommonFactoringRewriter) selectMostFrequentFactor(groups []factoringGroup, factors []expressions.Expression) ([]int, int) {
+	if len(factors) == 0 {
+		return nil, -1
+	}
+	if len(groups) > factorIndexThreshold {
+		return r.selectMostFrequentFactorIndexed(groups, factors)
+	}
+	return r.selectMostFrequentFactorDirect(groups, factors)
+}
+
+func (r *CommonFactoringRewriter) selectMostFrequentFactorDirect(groups []factoringGroup, factors []expressions.Expression) ([]int, int) {
 	var selected []int
 	picked := -1
 	for index, factor := range factors {
@@ -189,6 +202,40 @@ func (r *CommonFactoringRewriter) selectMostFrequentFactor(groups []factoringGro
 		if len(occurrences) > len(selected) {
 			selected = occurrences
 			picked = index
+		}
+	}
+	return selected, picked
+}
+
+// Small regions avoid the allocation and hashing cost of an inverted index.
+const factorIndexThreshold = 16
+
+// Indexes branch membership with exact collision checks, retaining candidate and branch order.
+func (r *CommonFactoringRewriter) selectMostFrequentFactorIndexed(groups []factoringGroup, factors []expressions.Expression) ([]int, int) {
+	buckets := make(map[expression_fingerprint.Fingerprint][]int, len(factors))
+	for i, factor := range factors {
+		fingerprint := r.analyzer.matcher.Fingerprint(factor)
+		buckets[fingerprint] = append(buckets[fingerprint], i)
+	}
+	occurrences := make([][]int, len(factors))
+	for groupIndex, group := range groups {
+		for _, operand := range group.factors {
+			for _, index := range buckets[r.analyzer.matcher.Fingerprint(operand)] {
+				if !operand.EquivalentConservatively(factors[index]) {
+					continue
+				}
+				members := occurrences[index]
+				if len(members) == 0 || members[len(members)-1] != groupIndex {
+					occurrences[index] = append(members, groupIndex)
+				}
+			}
+		}
+	}
+	var selected []int
+	picked := -1
+	for index, members := range occurrences {
+		if len(members) > len(selected) {
+			selected, picked = members, index
 		}
 	}
 	return selected, picked
