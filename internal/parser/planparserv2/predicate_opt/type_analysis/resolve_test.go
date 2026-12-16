@@ -30,7 +30,7 @@ func TestResolveContextDomains(t *testing.T) {
 	membership := func(values ...*planpb.GenericValue) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: values}}}
 	}
-	numeric := semantics.JsonNumericDomain.WithNullability(true)
+	numeric := semantics.JSONNumericDomain.WithNullability(true)
 	cases := []struct {
 		name string
 		expr *planpb.Expr

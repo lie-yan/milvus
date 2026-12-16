@@ -32,7 +32,7 @@ import (
 func TestPredicateNativeScalarIndexParity(t *testing.T) {
 	paramtable.Init()
 	params := paramtable.Get()
-	root := t.TempDir()
+	root := nativeStorageRoot
 	settings := []*paramtable.ParamItem{
 		&params.CommonCfg.StorageType, &params.LocalStorageCfg.Path,
 		&params.ProxyCfg.EnablePredicateOptimization,

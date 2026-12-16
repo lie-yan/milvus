@@ -59,7 +59,7 @@ func ScalarComparisonDeclarations() []declarations.FunctionDeclaration {
 		}
 	}
 	// Keep concrete literal domains; the union operand does not coerce payloads.
-	numeric := declarations.NewConcreteTypeSignature(semantics.JsonNumericDomain)
+	numeric := declarations.NewConcreteTypeSignature(semantics.JSONNumericDomain)
 	for _, literal := range []*semantics.Type{semantics.Int64Type, semantics.Float64Type} {
 		for _, reversed := range []bool{false, true} {
 			args := []*declarations.TypeSignature{numeric, declarations.NewConcreteTypeSignature(literal)}

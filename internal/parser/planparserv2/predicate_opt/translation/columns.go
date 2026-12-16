@@ -92,8 +92,10 @@ func (t *Translator) translateElementReference(column *planpb.ColumnInfo, expect
 	assertions.True(typeutil.IsStructSubField(field.Name) && field.DataType == schemapb.DataType_Array &&
 		column.ElementType == field.ElementType && (column.DataType == field.ElementType || column.DataType == schemapb.DataType_Array),
 		"expected parser-resolved element metadata")
-	element := &schemapb.FieldSchema{DataType: field.ElementType, Nullable: column.Nullable,
-		TypeParams: field.TypeParams, IndexParams: field.IndexParams, TypeSchema: field.TypeSchema}
+	element := &schemapb.FieldSchema{
+		DataType: field.ElementType, Nullable: column.Nullable,
+		TypeParams: field.TypeParams, IndexParams: field.IndexParams, TypeSchema: field.TypeSchema,
+	}
 	typ, err := referenceType(element, expectedType)
 	if err != nil {
 		return nil, err
@@ -116,8 +118,10 @@ func translateArrayReference(column *planpb.ColumnInfo, field *schemapb.FieldSch
 	index, err := strconv.ParseInt(column.NestedPath[0], 10, 64)
 	assertions.True(err == nil && index >= 0, "expected a parsed nonnegative int64 array index")
 	// Missing indexes are nullable even when the array row and its elements are not.
-	element := &schemapb.FieldSchema{DataType: field.ElementType, Nullable: true,
-		TypeParams: field.TypeParams, IndexParams: field.IndexParams, TypeSchema: field.TypeSchema}
+	element := &schemapb.FieldSchema{
+		DataType: field.ElementType, Nullable: true,
+		TypeParams: field.TypeParams, IndexParams: field.IndexParams, TypeSchema: field.TypeSchema,
+	}
 	typ, err := referenceType(element, expectedType)
 	if err != nil {
 		return nil, err

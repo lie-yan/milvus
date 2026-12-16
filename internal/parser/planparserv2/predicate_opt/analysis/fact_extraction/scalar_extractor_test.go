@@ -329,7 +329,7 @@ func TestInPredicateAndLogicalAdmission(t *testing.T) {
 }
 
 func TestComparisonCacheDistinguishesUnions(t *testing.T) {
-	numeric := semantics.JsonNumericDomain.WithNullability(true)
+	numeric := semantics.JSONNumericDomain.WithNullability(true)
 	other := semantics.NewUnionType([]*semantics.Type{semantics.Int64Type, semantics.BoolType}, true)
 	for _, first := range []bool{true, false} {
 		var cache ComparisonAdmission
@@ -351,7 +351,7 @@ func TestComparisonCacheDistinguishesUnions(t *testing.T) {
 }
 
 func TestNumericJSONLogicalConstants(t *testing.T) {
-	typ := semantics.JsonNumericDomain.WithNullability(true)
+	typ := semantics.JSONNumericDomain.WithNullability(true)
 	ref := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_JSON, NestedPath: []string{"p"}}, typ, "j")
 	ctx := runtime.SharedFunctionContext()
 	value := semantics.NewInteger(semantics.Int64Type, 1)
@@ -386,7 +386,7 @@ func TestNumericJSONMembershipRequiresBothOverloads(t *testing.T) {
 		}
 	}
 	ctx := fc.NewFunctionContext(fc.NewFunctionCatalog(ds), nil)
-	typ := semantics.JsonNumericDomain.WithNullability(true)
+	typ := semantics.JSONNumericDomain.WithNullability(true)
 	ref := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_JSON, NestedPath: []string{"p"}}, typ, "j")
 	integer := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
 	floating := expressions.NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, 2.5))

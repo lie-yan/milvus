@@ -576,9 +576,10 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 					} else {
 						merged, changed := omissionDomainMerge(t, raw, helper)
 						require.Equal(t, tc.name != "int64_endpoints", changed, "nullable universal range must stay intact")
-						if tc.name == "json_path" {
+						switch tc.name {
+						case "json_path":
 							require.True(t, proto.Equal(parseRaw(t, helper, `j["k"] in [1,3]`), merged))
-						} else if tc.name == "array_index" {
+						case "array_index":
 							require.True(t, proto.Equal(parseRaw(t, helper, `a[0] in [1.5,2.5]`), merged))
 						}
 						rows := make([]oracleRow, 0, len(tc.rows))
