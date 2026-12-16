@@ -9,12 +9,13 @@ import (
 )
 
 // Constructs a scalar IN predicate while preserving candidate order and duplicates.
-func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) translateTerm(context *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.GetTermExpr()
 	assertions.True(source != nil, "expected a term payload")
 	if source.IsInField || len(source.Values) == 0 {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: reverse or empty IN predicate is unsupported")
 	}
-	reference, err := t.translateReference(source.ColumnInfo, nil)
+	reference, err := t.translateReference(source.ColumnInfo, nil, context)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +36,8 @@ func (t *Translator) translateTerm(source *planpb.TermExpr, expectedType *semant
 }
 
 // Constructs a plain-column NULL test, representing IS NOT NULL as NOT(IS_NULL).
-func (t *Translator) translateNull(source *planpb.NullExpr, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) translateNull(context *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.GetNullExpr()
 	assertions.True(source != nil, "expected a null-test payload")
 	if assertions.Enabled {
 		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected a nonnullable Bool null-test result")
@@ -43,7 +45,7 @@ func (t *Translator) translateNull(source *planpb.NullExpr, expectedType *semant
 	if source.Op != planpb.NullExpr_IsNull && source.Op != planpb.NullExpr_IsNotNull {
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported null operator %s", source.Op)
 	}
-	reference, err := t.translateReference(source.ColumnInfo, nil)
+	reference, err := t.translateReference(source.ColumnInfo, nil, context)
 	if err != nil {
 		return nil, err
 	}

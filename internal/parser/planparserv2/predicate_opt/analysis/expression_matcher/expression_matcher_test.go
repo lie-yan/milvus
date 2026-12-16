@@ -133,9 +133,9 @@ func TestExpressionMatcherReferencesAndLiterals(t *testing.T) {
 		{"complete_type", plain, nullable, false},
 		{"literal", literal, expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 7)), true},
 		{"payload", literal, expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 8)), false},
-		{"template", literal, expressions.NewTemplateLiteralExpression(value, "x"), false},
+		{"template", literal, expressions.NewTemplateLiteralExpression(value, "x"), true},
 		{"same_template", expressions.NewTemplateLiteralExpression(value, "x"), expressions.NewTemplateLiteralExpression(value, "x"), true},
-		{"template_name", expressions.NewTemplateLiteralExpression(value, "x"), expressions.NewTemplateLiteralExpression(value, "y"), false},
+		{"template_name", expressions.NewTemplateLiteralExpression(value, "x"), expressions.NewTemplateLiteralExpression(value, "y"), true},
 		{"signed_zero", floatLiteral(semantics.Float64Type, 0), floatLiteral(semantics.Float64Type, math.Copysign(0, -1)), false},
 		{"float_width", floatLiteral(semantics.Float32Type, 1), floatLiteral(semantics.Float64Type, 1), false},
 		{"canonical_nan", floatLiteral(semantics.Float64Type, math.NaN()), floatLiteral(semantics.Float64Type, math.Float64frombits(0x7ff0000000000001)), true},
@@ -572,5 +572,21 @@ func TestExpressionMatcherSmallAndGeneralPathsAgree(t *testing.T) {
 				}
 			}
 		}
+	})
+}
+
+// Force the fingerprint path as well as exact matching for bound constants.
+func TestBoundTemplateMatchingAcrossNames(t *testing.T) {
+	matcherModes(t, func(t *testing.T, matcher *ExpressionMatcher) {
+		value := semantics.NewInteger(semantics.Int64Type, 7)
+		plain := expressions.NewLiteralExpression(value)
+		operands := []expressions.Expression{plain}
+		for _, name := range []string{"a", "b", "c", "d", "e"} {
+			operands = append(operands, expressions.NewTemplateLiteralExpression(value, name))
+		}
+		differentValue := expressions.NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64Type, 8), "a")
+		differentType := expressions.NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 7), "a")
+		operands = append(operands, differentValue, differentType)
+		require.Equal(t, []expressions.Expression{plain, differentValue, differentType}, matcher.Deduplicate(operands))
 	})
 }

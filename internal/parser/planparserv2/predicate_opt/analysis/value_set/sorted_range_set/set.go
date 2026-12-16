@@ -31,11 +31,15 @@ type SortedRangeSet struct {
 func NewSortedRangeSet(typ *semantics.Type, input []*ranges.Range, includesNaN bool) (*SortedRangeSet, error) {
 	assertions.True(typ != nil, "expected a constructed Type")
 	switch typ.Kind() {
-	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
+	case semantics.UnionKind:
+		if !typ.IsJSONNumeric() {
+			return nil, analysis.NewError(analysis.Unsupported, "range set: unsupported union domain", nil)
+		}
+	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
 	default:
 		return nil, analysis.NewError(analysis.Unsupported, "range set: unsupported ordered domain", nil)
 	}
-	if _, floating := typ.FloatWidth(); includesNaN && !floating {
+	if _, floating := typ.FloatWidth(); includesNaN && !floating && !typ.IsJSONNumeric() {
 		return nil, analysis.NewError(analysis.InvalidInput, "range set: NaN requires a float domain", nil)
 	}
 	typ = typ.WithNullability(false)
@@ -86,7 +90,7 @@ func (s *SortedRangeSet) Contains(value *semantics.Value) bool {
 	s.assertConstructed()
 	value, err := scalar.Normalize(s.typ, value)
 	assertions.True(err == nil, "constructed compatible inputs must permit exact set operations")
-	if _, floating := s.typ.FloatWidth(); floating && math.IsNaN(value.Float()) {
+	if _, floating := value.Type().FloatWidth(); floating && math.IsNaN(value.Float()) {
 		return s.includesNaN
 	}
 	point, err := ranges.NewRangeEndpoint(value, true)
@@ -123,7 +127,7 @@ func (s *SortedRangeSet) IsUniversal() bool {
 		return false
 	}
 	_, floating := s.typ.FloatWidth()
-	return !floating || s.includesNaN
+	return !(floating || s.typ.IsJSONNumeric()) || s.includesNaN
 }
 
 // Renders normalized intervals and NaN without the Type; text is not identity or serialization.

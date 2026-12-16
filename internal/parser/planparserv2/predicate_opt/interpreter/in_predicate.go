@@ -58,7 +58,7 @@ func EvaluateInPredicateEquality(context *fc.FunctionContext, left, right *seman
 	assertions.True(context != nil && left != nil && right != nil, "expected equality context and Values")
 	for _, value := range []*semantics.Value{left, right} {
 		switch value.Type().Kind() {
-		case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
+		case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
 		default:
 			return nil, fc.NewEvaluationError(fc.EvaluationUnavailable, nil)
 		}

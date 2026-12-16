@@ -56,7 +56,7 @@ func TestExpressionHasherLiteralPayloads(t *testing.T) {
 	}
 	require.NotEqual(t, h.Hash(integer(-1)), h.Hash(integer(1)))
 	value := semantics.NewInteger(semantics.Int64Type, 7)
-	require.NotEqual(t, h.Hash(expressions.NewLiteralExpression(value)), h.Hash(expressions.NewTemplateLiteralExpression(value, "x")))
+	require.Equal(t, h.Hash(expressions.NewLiteralExpression(value)), h.Hash(expressions.NewTemplateLiteralExpression(value, "x")))
 	zero := uint64(0)
 	for _, typ := range []*semantics.Type{semantics.NewVarCharType(nil, false), semantics.NewVarCharType(&zero, false)} {
 		a := expressions.NewLiteralExpression(semantics.NewVarChar(typ, ""))
@@ -142,4 +142,36 @@ func TestExpressionHasherSharedDAG(t *testing.T) {
 		var independent ExpressionHasher
 		require.Equal(t, first, independent.Hash(node))
 	}
+}
+
+func TestUnionReferenceFingerprint(t *testing.T) {
+	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_JSON, NestedPath: []string{"p"}}
+	reference := func(types ...*semantics.Type) expressions.Expression {
+		return expressions.NewReferenceExpression(column, semantics.NewUnionType(types, true), "j")
+	}
+	left := reference(semantics.Int64Type, semantics.Float64Type)
+	right := reference(semantics.Float64Type, semantics.Int64Type)
+	different := reference(semantics.Int64Type, semantics.BoolType)
+	var hasher ExpressionHasher
+	require.True(t, left.Equal(right))
+	require.Equal(t, hasher.Hash(left), hasher.Hash(right))
+	require.NotEqual(t, hasher.Hash(left), hasher.Hash(different))
+}
+
+func TestReferencePathFingerprint(t *testing.T) {
+	makeReference := func(kind schemapb.DataType, path ...string) *expressions.ReferenceExpression {
+		return expressions.NewReferenceExpression(&planpb.ColumnInfo{
+			FieldId: 100, DataType: kind, ElementType: schemapb.DataType_Int64, NestedPath: path,
+		}, semantics.Int64Type, "")
+	}
+	var h ExpressionHasher
+	for _, kind := range []schemapb.DataType{schemapb.DataType_Array, schemapb.DataType_JSON} {
+		a, b := makeReference(kind, "0"), makeReference(kind, "0")
+		require.True(t, a.Equal(b))
+		require.Equal(t, h.Hash(a), h.Hash(b))
+		require.NotEqual(t, h.Hash(a), h.Hash(makeReference(kind, "1")))
+	}
+	require.NotEqual(t, h.Hash(makeReference(schemapb.DataType_Array, "0")), h.Hash(makeReference(schemapb.DataType_JSON, "0")))
+	require.NotEqual(t, h.Hash(makeReference(schemapb.DataType_JSON, "a", "b")), h.Hash(makeReference(schemapb.DataType_JSON, "b", "a")))
+	require.NotEqual(t, h.Hash(makeReference(schemapb.DataType_JSON, "a", "b")), h.Hash(makeReference(schemapb.DataType_JSON, "ab")))
 }

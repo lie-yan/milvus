@@ -35,7 +35,7 @@ func (t *Translator) translateCall(source *planpb.Expr, expectedType *semantics.
 	arguments := make([]*semantics.Type, len(node.FunctionParameters))
 	typed := true
 	for i, parameter := range node.FunctionParameters {
-		argument, err := t.FromExpr(parameter, nil)
+		argument, err := t.fromExpr(parameter, nil, source)
 		if err != nil {
 			var unavailable *unavailableTypeError
 			if errors.As(err, &unavailable) {

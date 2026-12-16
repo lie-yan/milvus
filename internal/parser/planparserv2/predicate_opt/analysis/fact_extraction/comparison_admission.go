@@ -22,13 +22,15 @@ type comparisonKey struct {
 	right    typeIdentity
 }
 
-// Captures the scalar identity that determines comparison admission.
+// Captures scalar structure and immutable composite identity for comparison admission.
 type typeIdentity struct {
 	kind     schemapb.DataType
 	nullable bool
 	// VarChar byte bound; bounded distinguishes an explicit zero bound from unbounded.
 	bound   uint64
 	bounded bool
+	// Pointer identity preserves every composite parameter without conflating unions.
+	composite *semantics.Type
 }
 
 // Retains one resolved admission outcome, including refusals and catalog errors.
@@ -41,6 +43,9 @@ func typeIdentityOf(typ *semantics.Type) typeIdentity {
 	identity := typeIdentity{kind: typ.Kind(), nullable: typ.Nullable()}
 	if typ.Kind() == schemapb.DataType_VarChar {
 		identity.bound, identity.bounded = typ.MaxBytes()
+	}
+	if typ.IsUnion() || typ.Kind() == schemapb.DataType_Array || typ.Kind() == schemapb.DataType_Struct {
+		identity.composite = typ
 	}
 	return identity
 }

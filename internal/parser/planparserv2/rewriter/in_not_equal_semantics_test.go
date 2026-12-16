@@ -62,11 +62,26 @@ func evalInNotEqualPlan(t *testing.T, expr *planpb.Expr, value *int64, fieldID i
 	case *planpb.Expr_UnaryRangeExpr:
 		checkColumn(node.UnaryRangeExpr.GetColumnInfo())
 		require.IsType(t, &planpb.GenericValue_Int64Val{}, node.UnaryRangeExpr.GetValue().GetVal())
-		matched := value != nil && *value == node.UnaryRangeExpr.GetValue().GetInt64Val()
-		if node.UnaryRangeExpr.GetOp() == planpb.OpType_NotEqual {
-			matched = !matched
-		} else {
-			require.Equal(t, planpb.OpType_Equal, node.UnaryRangeExpr.GetOp())
+		if value == nil {
+			return 1
+		}
+		bound := node.UnaryRangeExpr.GetValue().GetInt64Val()
+		matched := false
+		switch node.UnaryRangeExpr.GetOp() {
+		case planpb.OpType_Equal:
+			matched = *value == bound
+		case planpb.OpType_NotEqual:
+			matched = *value != bound
+		case planpb.OpType_LessThan:
+			matched = *value < bound
+		case planpb.OpType_LessEqual:
+			matched = *value <= bound
+		case planpb.OpType_GreaterThan:
+			matched = *value > bound
+		case planpb.OpType_GreaterEqual:
+			matched = *value >= bound
+		default:
+			t.Fatalf("unexpected comparison: %v", node.UnaryRangeExpr.GetOp())
 		}
 		return truth(matched)
 	default:
@@ -162,16 +177,16 @@ func TestRewriteIntegerExclusions(t *testing.T) {
 		{"single_in_excluded", "Int64Field IN [7] AND Int64Field NOT IN [9,7]", "false"},
 		{"equal_with_not_equal", "Int64Field == 7 AND Int64Field != 8", "Int64Field == 7"},
 		{"nullable_equal_retained", "NullableInt64Field == 7 AND NullableInt64Field NOT IN [9,8]", "NullableInt64Field == 7"},
-		{"exclusions_union", "Int64Field NOT IN [2,1] AND Int64Field NOT IN [3,2]", "Int64Field NOT IN [1,2,3]"},
-		{"union_with_not_equal", "Int64Field NOT IN [2,1] AND Int64Field != 3", "Int64Field NOT IN [1,2,3]"},
-		{"in_restores_excluded_value", "Int64Field IN [1,2] OR Int64Field NOT IN [4,3,2]", "Int64Field NOT IN [3,4]"},
+		{"exclusions_union", "Int64Field NOT IN [2,1] AND Int64Field NOT IN [3,2]", "Int64Field <= 0 OR Int64Field >= 4"},
+		{"union_with_not_equal", "Int64Field NOT IN [2,1] AND Int64Field != 3", "Int64Field <= 0 OR Int64Field >= 4"},
+		{"in_restores_excluded_value", "Int64Field IN [1,2] OR Int64Field NOT IN [4,3,2]", "Int64Field <= 2 OR Int64Field >= 5"},
 		{"equal_restores_excluded_value", "Int64Field == 2 OR Int64Field NOT IN [2,3]", "Int64Field != 3"},
-		{"singleton_in_restores_excluded_value", "Int64Field IN [2] OR Int64Field NOT IN [2,3,4]", "Int64Field NOT IN [3,4]"},
+		{"singleton_in_restores_excluded_value", "Int64Field IN [2] OR Int64Field NOT IN [2,3,4]", "Int64Field <= 2 OR Int64Field >= 5"},
 		{"equal_and_in_restore_excluded_values", "NullableInt64Field == 2 OR NullableInt64Field IN [1,3] OR NullableInt64Field NOT IN [1,2,3,4]", "NullableInt64Field != 4"},
 		{"equal_matches_singleton_exclusion", "Int64Field == 2 OR Int64Field NOT IN [2]", "true"},
 		{"in_restores_single_value", "NullableInt64Field IN [1,2] OR NullableInt64Field NOT IN [2,3]", "NullableInt64Field != 3"},
 		{"in_restores_all_values", "Int64Field IN [1,2,3] OR Int64Field NOT IN [3,2]", "true"},
-		{"exclusions_intersection", "Int64Field NOT IN [3,2,1] OR Int64Field NOT IN [4,3,2]", "Int64Field NOT IN [2,3]"},
+		{"exclusions_intersection", "Int64Field NOT IN [3,2,1] OR Int64Field NOT IN [4,3,2]", "Int64Field <= 1 OR Int64Field >= 4"},
 		{"exclusions_disjoint", "Int64Field NOT IN [1,2] OR Int64Field NOT IN [3,4]", "true"},
 		{"intersect_before_subtract", "Int64Field NOT IN [1,2,3] OR Int64Field NOT IN [2,3,4] OR Int64Field IN [1,2]", "Int64Field != 3"},
 	}

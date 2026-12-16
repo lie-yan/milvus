@@ -11,22 +11,24 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
+	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
 func TestRewriteOrIntegerPointAndRange(t *testing.T) {
-	// Pin legacy output and idempotence without a second optimizer changing shape.
-	omissionConfig(t)(true, false)
+	// Exercise the typed replacement through the parser.
+	omissionConfig(t)(true, true)
 	helper := buildSchemaHelperForRewriteNullableT(t)
 	for _, tc := range []struct{ input, want string }{
-		{"Int64Field == 7 OR Int64Field > 3", "Int64Field > 3"},
+		{"Int64Field == 7 OR Int64Field > 3", "Int64Field >= 4"},
 		{"Int64Field == 7 OR Int64Field > 7", "Int64Field >= 7"},
 		{"Int64Field == 7 OR Int64Field >= 8", "Int64Field >= 7"},
 		{"Int64Field == 7 OR Int64Field < 7", "Int64Field <= 7"},
 		{"Int64Field == 7 OR Int64Field <= 6", "Int64Field <= 7"},
-		{"Int64Field == 7 OR 8 <= Int64Field <= 10", "7 <= Int64Field <= 10"},
-		{"Int64Field == 7 OR 7 < Int64Field < 10", "7 <= Int64Field < 10"},
+		{"Int64Field == 7 OR 8 <= Int64Field <= 10", "Int64Field >= 7 AND Int64Field <= 10"},
+		{"Int64Field == 7 OR 7 < Int64Field < 10", "Int64Field >= 7 AND Int64Field <= 9"},
 		{"Int64Field == 7 OR Int64Field == 6 OR Int64Field >= 8", "Int64Field >= 6"},
 		{"Int64Field IN [7] OR Int64Field >= 8", "Int64Field >= 7"},
 		{"NullableInt64Field == 7 OR NullableInt64Field >= 8", "NullableInt64Field >= 7"},
@@ -35,10 +37,13 @@ func TestRewriteOrIntegerPointAndRange(t *testing.T) {
 		t.Run(tc.input, func(t *testing.T) {
 			got, err := parser.ParseExpr(helper, tc.input, nil)
 			require.NoError(t, err)
-			want, err := parser.ParseExpr(helper, tc.want, nil)
-			require.NoError(t, err)
+			// Build the expected tree without the typed optimizer under test.
+			want := rewriter.RewriteExprWithConfig(parseRaw(t, helper, tc.want), true)
 			require.True(t, proto.Equal(want, got), "want %v, got %v", want, got)
 			require.True(t, proto.Equal(got, rewriter.RewriteExprWithConfig(proto.CloneOf(got), true)))
+			again, err := builtin.Optimize(got, helper, func(*planpb.Expr) error { return nil })
+			require.NoError(t, err)
+			require.True(t, proto.Equal(got, again), "typed replacement must remain stable for this simplified fixture")
 		})
 	}
 }
@@ -76,18 +81,19 @@ func TestRewriteVarCharEqualityAndRange(t *testing.T) {
 	}
 }
 
-func TestRewriteOrIntegerPointAndRangePreservesGapsAndOrder(t *testing.T) {
+func TestRewriteOrIntegerPointAndRangePreservesGaps(t *testing.T) {
 	column := edgeTestRangeColumn(schemapb.DataType_Int64)
 	point := edgeTestUnaryRange(column, planpb.OpType_Equal, edgeTestIntValue(7))
-	first := orUnionRange(column, orUnionInterval{30, 35, true, true})
-	last := orUnionRange(column, orUnionInterval{20, 25, true, true})
-	got := rewriter.RewriteExprWithConfig(orUnionChain(first, point, last,
-		orUnionRange(column, orUnionInterval{8, 10, true, true})), true)
-	want := []*planpb.Expr{first, orUnionRange(column, orUnionInterval{7, 10, true, true}), last}
-	leaves := orUnionLeaves(got)
-	require.Len(t, leaves, len(want))
-	for i, leaf := range leaves {
-		require.True(t, proto.Equal(want[i], leaf), "want %v, got %v", want[i], leaf)
+	source := orUnionChain(orUnionRange(column, orUnionInterval{30, 35, true, true}), point,
+		orUnionRange(column, orUnionInterval{20, 25, true, true}), orUnionRange(column, orUnionInterval{8, 10, true, true}))
+	output, changed := omissionDomainMerge(t, source, rangeUnionSchema(t, column))
+	require.True(t, changed)
+	require.Equal(t, 6, omissionAtomCount(output))
+	require.Equal(t, 6, scalarRangeLiteralCount(output))
+	assertExactIntegerUnion(t, column, output, []orUnionInterval{{7, 10, true, true}, {20, 25, true, true}, {30, 35, true, true}})
+	for x := int64(0); x <= 40; x++ {
+		want := x >= 7 && x <= 10 || x >= 20 && x <= 25 || x >= 30 && x <= 35
+		require.Equal(t, boolTri(want), evalOracle(t, output, oracleRow{101: x}, nil), "x=%d", x)
 	}
 }
 
@@ -112,7 +118,7 @@ func orUnionChain(parts ...*planpb.Expr) *planpb.Expr {
 }
 
 func orUnionLeaves(expr *planpb.Expr) []*planpb.Expr {
-	if binary := expr.GetBinaryExpr(); binary != nil {
+	if binary := expr.GetBinaryExpr(); binary != nil && binary.GetOp() == planpb.BinaryExpr_LogicalOr {
 		return append(orUnionLeaves(binary.GetLeft()), orUnionLeaves(binary.GetRight())...)
 	}
 	return []*planpb.Expr{expr}
@@ -134,30 +140,7 @@ func TestRewriteOrRangeUnionManyIntervals(t *testing.T) {
 		{"disjoint_clusters", []orUnionInterval{{20, 21, true, true}, {1, 3, true, true}, {12, 15, true, true}, {0, 2, true, true}, {10, 13, true, true}}, []orUnionInterval{{0, 3, true, true}, {10, 15, true, true}, {20, 21, true, true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			parts := make([]*planpb.Expr, len(tc.input))
-			for i, interval := range tc.input {
-				parts[i] = orUnionRange(column, interval)
-			}
-			output := rewriter.RewriteExprWithConfig(orUnionChain(parts...), true)
-			var got []orUnionInterval
-			for _, leaf := range orUnionLeaves(output) {
-				predicate := leaf.GetBinaryRangeExpr()
-				require.NotNil(t, predicate)
-				got = append(got, orUnionInterval{predicate.GetLowerValue().GetInt64Val(), predicate.GetUpperValue().GetInt64Val(), predicate.GetLowerInclusive(), predicate.GetUpperInclusive()})
-			}
-			require.ElementsMatch(t, tc.want, got)
-			for sample := int64(-1); sample <= 22; sample++ {
-				matches := func(intervals []orUnionInterval) bool {
-					for _, interval := range intervals {
-						if (sample > interval.lower || sample == interval.lower && interval.lowerInc) &&
-							(sample < interval.upper || sample == interval.upper && interval.upperInc) {
-							return true
-						}
-					}
-					return false
-				}
-				require.Equal(t, matches(tc.input), matches(got), "sample=%d", sample)
-			}
+			assertTypedRangeUnion(t, column, tc.input, tc.want, 2*len(tc.want))
 		})
 	}
 }
@@ -165,31 +148,22 @@ func TestRewriteOrRangeUnionManyIntervals(t *testing.T) {
 // A missing/null numeric value is UNKNOWN for every source range and for the
 // merged range. NOT must retain that UNKNOWN rather than turn it into true.
 func TestRewriteOrRangeUnionNullableUnderNot(t *testing.T) {
-	for _, dataType := range []schemapb.DataType{schemapb.DataType_Int64, schemapb.DataType_JSON} {
-		t.Run(dataType.String(), func(t *testing.T) {
-			column := edgeTestRangeColumn(dataType)
-			column.Nullable = true
-			input := []orUnionInterval{{4, 8, false, false}, {0, 3, true, true}, {2, 6, false, true}}
-			parts := make([]*planpb.Expr, len(input))
-			for i, interval := range input {
-				parts[i] = orUnionRange(column, interval)
-			}
-			output := rewriter.RewriteExprWithConfig(&planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{
-				Op: planpb.UnaryExpr_Not, Child: orUnionChain(parts...),
-			}}}, true)
-			not := output.GetUnaryExpr()
-			require.NotNil(t, not)
-			require.Equal(t, planpb.UnaryExpr_Not, not.GetOp())
-			merged := not.GetChild().GetBinaryRangeExpr()
-			require.NotNil(t, merged)
-			require.Same(t, column, merged.GetColumnInfo())
-			require.True(t, merged.GetColumnInfo().GetNullable())
-			require.Equal(t, column.GetNestedPath(), merged.GetColumnInfo().GetNestedPath())
-			require.False(t, rewriter.IsAlwaysTrueExpr(output))
-			require.False(t, rewriter.IsAlwaysFalseExpr(output))
-			require.Equal(t, int64(0), merged.GetLowerValue().GetInt64Val())
-			require.Equal(t, int64(8), merged.GetUpperValue().GetInt64Val())
-		})
+	column := edgeTestRangeColumn(schemapb.DataType_Int64)
+	column.Nullable = true
+	input := []orUnionInterval{{4, 8, false, false}, {0, 3, true, true}, {2, 6, false, true}}
+	assertTypedRangeUnion(t, column, input, []orUnionInterval{{0, 8, true, false}}, 2)
+	parts := make([]*planpb.Expr, len(input))
+	for i, interval := range input {
+		parts[i] = orUnionRange(column, interval)
+	}
+	source := notExpr(orUnionChain(parts...))
+	output, changed := omissionDomainMerge(t, source, rangeUnionSchema(t, column))
+	require.True(t, changed)
+	require.Equal(t, planpb.UnaryExpr_Not, output.GetUnaryExpr().GetOp())
+	assertExactIntegerUnion(t, column, output.GetUnaryExpr().GetChild(), []orUnionInterval{{0, 8, true, false}})
+	require.Equal(t, triUnknown, evalOracle(t, output, oracleRow{}, nil))
+	for x := int64(-1); x <= 9; x++ {
+		require.Equal(t, boolTri(x < 0 || x >= 8), evalOracle(t, output, oracleRow{101: x}, nil))
 	}
 }
 
@@ -206,26 +180,34 @@ func TestRewriteOrRangeUnionKeepsColumnsAndJSONKindsSeparate(t *testing.T) {
 	for _, bounds := range [][2]string{{"a", "d"}, {"c", "f"}, {"e", "h"}} {
 		parts = append(parts, edgeTestBinaryRange(first, edgeTestStringValue(bounds[0]), edgeTestStringValue(bounds[1])))
 	}
-	output := rewriter.RewriteExprWithConfig(orUnionChain(parts...), true)
-	leaves := orUnionLeaves(output)
-	require.Len(t, leaves, 3)
-	seen := map[string]bool{}
-	for _, leaf := range leaves {
-		predicate := leaf.GetBinaryRangeExpr()
-		require.NotNil(t, predicate)
-		key := fmt.Sprint(predicate.GetColumnInfo().GetNestedPath())
-		if _, ok := predicate.GetLowerValue().GetVal().(*planpb.GenericValue_StringVal); ok {
-			key += "/string"
-			require.Equal(t, "a", predicate.GetLowerValue().GetStringVal())
-			require.Equal(t, "h", predicate.GetUpperValue().GetStringVal())
-		} else {
-			key += "/numeric"
-			require.Equal(t, int64(0), predicate.GetLowerValue().GetInt64Val())
-			require.Equal(t, int64(5), predicate.GetUpperValue().GetInt64Val())
-		}
-		seen[key] = true
+	source := orUnionChain(parts...)
+	want := rewriter.BalanceLogicalExpr(proto.CloneOf(source))
+	output := rewriter.RewriteExprWithConfig(source, true)
+	require.True(t, proto.Equal(want, output), "OR, paths, types and every bound must survive")
+	got, err := builtin.Optimize(output, rangeUnionSchema(t, first), func(*planpb.Expr) error { return nil })
+	require.NoError(t, err)
+	expected := []*planpb.Expr{}
+	for _, column := range []*planpb.ColumnInfo{first, second} {
+		expected = append(expected, edgeTestLogical(planpb.BinaryExpr_LogicalAnd,
+			edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(0)),
+			edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(5))))
 	}
-	require.Len(t, seen, 3)
+	expected = append(expected, edgeTestLogical(planpb.BinaryExpr_LogicalAnd,
+		edgeTestUnaryRange(first, planpb.OpType_GreaterEqual, edgeTestStringValue("a")),
+		edgeTestUnaryRange(first, planpb.OpType_LessEqual, edgeTestStringValue("h"))))
+	leaves := orUnionLeaves(got)
+	require.Len(t, leaves, len(expected))
+	for _, part := range expected {
+		require.Equal(t, 1, countEqual(got, part), "missing exact range %s in %s", part, got)
+	}
+	rows := []oracleRow{{}, {101: map[string]any{}}}
+	for _, value := range []any{nil, int64(-1), int64(0), 1.5, int64(5), 5.5, "a", "d", "h", "z", true, []any{}, math.NaN()} {
+		for _, other := range []any{nil, int64(-1), 2.5, int64(5), "d"} {
+			rows = append(rows, oracleRow{101: map[string]any{"value": value, "other": other}})
+		}
+	}
+	requireSameThreeValued(t, source, got, rows, "different paths and contexts")
+	requireSameThreeValued(t, notExpr(source), notExpr(got), rows, "NOT different paths and contexts")
 }
 
 func TestRewriteOrRangeUnionSkipsUnsafeGroups(t *testing.T) {
@@ -276,8 +258,7 @@ func TestRewriteOrRangeUnionLargeParserChain(t *testing.T) {
 }
 
 // Integer domains have no values between v and v+1, so [a,v] and [v+1,b]
-// cover a gap-free range. The rewriter decides adjacency from the
-// inclusive-normalized bounds but emits only literals that appear in the input.
+// cover a gap-free range. The typed replacement may normalize integer bounds.
 func TestRewriteOrRangeUnionIntegerAdjacent(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -302,32 +283,9 @@ func TestRewriteOrRangeUnionIntegerAdjacent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			column := tc.column
-			parts := make([]*planpb.Expr, len(tc.input))
-			for i, interval := range tc.input {
-				parts[i] = orUnionRange(column, interval)
-			}
-			output := rewriter.RewriteExprWithConfig(orUnionChain(parts...), true)
-			var got []orUnionInterval
-			for _, leaf := range orUnionLeaves(output) {
-				predicate := leaf.GetBinaryRangeExpr()
-				require.NotNil(t, predicate)
-				require.Equal(t, column.GetDataType(), predicate.GetColumnInfo().GetDataType())
-				require.Equal(t, column.GetIsElementLevel(), predicate.GetColumnInfo().GetIsElementLevel())
-				got = append(got, orUnionInterval{predicate.GetLowerValue().GetInt64Val(), predicate.GetUpperValue().GetInt64Val(), predicate.GetLowerInclusive(), predicate.GetUpperInclusive()})
-			}
-			require.ElementsMatch(t, tc.want, got)
-			matches := func(sample int64, intervals []orUnionInterval) bool {
-				for _, interval := range intervals {
-					if (sample > interval.lower || sample == interval.lower && interval.lowerInc) &&
-						(sample < interval.upper || sample == interval.upper && interval.upperInc) {
-						return true
-					}
-				}
-				return false
-			}
-			for sample := int64(-130); sample <= 130; sample++ {
-				require.Equal(t, matches(sample, tc.input), matches(sample, got), "sample=%d", sample)
-			}
+			literalLimit := 2 * len(tc.want)
+
+			assertTypedRangeUnion(t, column, tc.input, tc.want, literalLimit)
 		})
 	}
 }
@@ -344,18 +302,7 @@ func TestRewriteOrRangeUnionIntegerAdjacentAtInt64Limits(t *testing.T) {
 		{"max_exclusive_gap", []orUnionInterval{{math.MaxInt64 - 3, math.MaxInt64 - 1, true, false}, {math.MaxInt64 - 1, math.MaxInt64, false, true}}, []orUnionInterval{{math.MaxInt64 - 3, math.MaxInt64 - 1, true, false}, {math.MaxInt64 - 1, math.MaxInt64, false, true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			parts := make([]*planpb.Expr, len(tc.input))
-			for i, interval := range tc.input {
-				parts[i] = orUnionRange(column, interval)
-			}
-			output := rewriter.RewriteExprWithConfig(orUnionChain(parts...), true)
-			var got []orUnionInterval
-			for _, leaf := range orUnionLeaves(output) {
-				predicate := leaf.GetBinaryRangeExpr()
-				require.NotNil(t, predicate)
-				got = append(got, orUnionInterval{predicate.GetLowerValue().GetInt64Val(), predicate.GetUpperValue().GetInt64Val(), predicate.GetLowerInclusive(), predicate.GetUpperInclusive()})
-			}
-			require.ElementsMatch(t, tc.want, got)
+			assertTypedRangeUnion(t, column, tc.input, tc.want, 2*len(tc.want))
 		})
 	}
 }
@@ -399,7 +346,7 @@ func TestRewriteOrRangeUnionNonIntegerAdjacentKept(t *testing.T) {
 }
 
 // Issue #54693: a range split into 1000 unit subranges must collapse back to
-// one range check instead of 1000.
+// one compact interval instead of a long membership list.
 func TestRewriteOrRangeUnionSplitUnitRanges(t *testing.T) {
 	const count = 1000
 	parts := make([]string, count)
@@ -408,22 +355,245 @@ func TestRewriteOrRangeUnionSplitUnitRanges(t *testing.T) {
 	}
 	expr, err := parser.ParseExpr(buildSchemaHelperForRewriteT(t), strings.Join(parts, " or "), nil)
 	require.NoError(t, err)
-	assertAndUnaryRange(t, expr,
-		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 1},
-		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: count})
-
-	// Removing one subrange leaves a gap, so the union stays split into two
-	// disconnected intervals.
+	column := edgeTestRangeColumn(schemapb.DataType_Int64)
+	expected := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(1)), edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(count)))
+	require.True(t, proto.Equal(expected, expr), "expected %s; got %s", expected, expr)
+	// Removing one point retains exactly that gap in two compact intervals.
 	gapped := append(append([]string{}, parts[:499]...), parts[500:]...)
 	expr, err = parser.ParseExpr(buildSchemaHelperForRewriteT(t), strings.Join(gapped, " or "), nil)
 	require.NoError(t, err)
-	be := expr.GetBinaryExpr()
-	require.NotNil(t, be, "gapped unit ranges must not merge into one interval")
-	require.Equal(t, planpb.BinaryExpr_LogicalOr, be.GetOp())
-	assertAndUnaryRange(t, be.GetLeft(),
-		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 1},
-		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: 499})
-	assertAndUnaryRange(t, be.GetRight(),
-		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 501},
-		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: 1000})
+	expected = edgeTestLogical(planpb.BinaryExpr_LogicalOr, edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(1)), edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(499))), edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(501)), edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(count))))
+	require.True(t, proto.Equal(expected, expr), "expected %s; got %s", expected, expr)
+}
+
+func rangeUnionSchema(t *testing.T, column *planpb.ColumnInfo) *typeutil.SchemaHelper {
+	t.Helper()
+	schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{
+		FieldID: column.FieldId, Name: "x", DataType: column.DataType, Nullable: column.Nullable,
+	}}})
+	require.NoError(t, err)
+	return schema
+}
+
+// Reuse the interval corpus with a full-domain integer oracle and require actual
+// reduction independently of the exported representation.
+func assertTypedRangeUnion(t *testing.T, column *planpb.ColumnInfo, input, want []orUnionInterval, literalLimit int) {
+	t.Helper()
+	parts := make([]*planpb.Expr, len(input))
+	for i, interval := range input {
+		parts[i] = orUnionRange(column, interval)
+		// Native BinaryRangeExpr requires ordered endpoints. Represent the
+		// synthetic empty interval as comparisons, as the parser would.
+		if interval.lower == interval.upper && (!interval.lowerInc || !interval.upperInc) {
+			lower, upper := planpb.OpType_GreaterThan, planpb.OpType_LessThan
+			if interval.lowerInc {
+				lower = planpb.OpType_GreaterEqual
+			}
+			if interval.upperInc {
+				upper = planpb.OpType_LessEqual
+			}
+			parts[i] = edgeTestLogical(planpb.BinaryExpr_LogicalAnd,
+				edgeTestUnaryRange(column, lower, edgeTestIntValue(interval.lower)),
+				edgeTestUnaryRange(column, upper, edgeTestIntValue(interval.upper)))
+		}
+	}
+	source := orUnionChain(parts...)
+	if column.GetIsElementLevel() {
+		parts := make([]*planpb.Expr, len(input))
+		for i, interval := range input {
+			parts[i] = orUnionRange(column, interval)
+		}
+		output := rewriter.RewriteExprWithConfig(orUnionChain(parts...), true)
+		var got []orUnionInterval
+		for _, leaf := range orUnionLeaves(output) {
+			predicate := leaf.GetBinaryRangeExpr()
+			require.NotNil(t, predicate)
+			require.Equal(t, column.GetDataType(), predicate.GetColumnInfo().GetDataType())
+			require.Equal(t, column.GetIsElementLevel(), predicate.GetColumnInfo().GetIsElementLevel())
+			got = append(got, orUnionInterval{predicate.GetLowerValue().GetInt64Val(), predicate.GetUpperValue().GetInt64Val(), predicate.GetLowerInclusive(), predicate.GetUpperInclusive()})
+		}
+		require.ElementsMatch(t, want, got)
+		matches := func(sample int64, intervals []orUnionInterval) bool {
+			for _, interval := range intervals {
+				if (sample > interval.lower || sample == interval.lower && interval.lowerInc) &&
+					(sample < interval.upper || sample == interval.upper && interval.upperInc) {
+					return true
+				}
+			}
+			return false
+		}
+		for sample := int64(-130); sample <= 130; sample++ {
+			require.Equal(t, matches(sample, input), matches(sample, got), "sample=%d", sample)
+		}
+		return
+	}
+
+	output, changed := omissionDomainMerge(t, source, rangeUnionSchema(t, column))
+	if len(want) < len(input) {
+		require.True(t, changed, "replacement must reduce the interval group")
+	}
+	require.LessOrEqual(t, omissionAtomCount(output), 2*len(want))
+	assertExactIntegerUnion(t, column, output, want)
+	require.LessOrEqual(t, scalarRangeLiteralCount(output), literalLimit, "standalone expression must remain compact")
+	validations := 0
+	served, err := builtin.Optimize(source, rangeUnionSchema(t, column), func(*planpb.Expr) error { validations++; return nil })
+	require.NoError(t, err)
+	require.Equal(t, 1, validations)
+	require.LessOrEqual(t, omissionAtomCount(served), 2*len(want))
+	assertExactIntegerUnion(t, column, served, want)
+	require.LessOrEqual(t, scalarRangeLiteralCount(served), literalLimit, "serving expression must remain compact")
+	samples := map[int64]bool{}
+	for _, interval := range append(append([]orUnionInterval{}, input...), want...) {
+		for _, v := range []int64{interval.lower, interval.upper} {
+			samples[v] = true
+			if v > math.MinInt64 {
+				samples[v-1] = true
+			}
+			if v < math.MaxInt64 {
+				samples[v+1] = true
+			}
+		}
+	}
+	for x := range samples {
+		if column.DataType == schemapb.DataType_Int8 && (x < -128 || x > 127) {
+			continue
+		}
+		matches := false
+		for _, interval := range want {
+			matches = matches || ((x > interval.lower || x == interval.lower && interval.lowerInc) &&
+				(x < interval.upper || x == interval.upper && interval.upperInc))
+		}
+		for _, expr := range []*planpb.Expr{source, output} {
+			require.Equal(t, boolTri(matches), evalOracle(t, expr, oracleRow{101: x}, nil), "x=%d", x)
+			require.Equal(t, triNot(boolTri(matches)), evalOracle(t, notExpr(expr), oracleRow{101: x}, nil))
+		}
+	}
+	if column.Nullable {
+		require.Equal(t, triUnknown, evalOracle(t, output, oracleRow{}, nil))
+		require.Equal(t, triUnknown, evalOracle(t, notExpr(output), oracleRow{}, nil))
+	}
+}
+
+func TestRewriteOrRangeUnionNullableJSONUnderNot(t *testing.T) {
+	column := edgeTestRangeColumn(schemapb.DataType_JSON)
+	column.Nullable = true
+	parts := []*planpb.Expr{}
+	for _, interval := range []orUnionInterval{{4, 8, false, false}, {0, 3, true, true}, {2, 6, false, true}} {
+		parts = append(parts, orUnionRange(column, interval))
+	}
+	source := notExpr(orUnionChain(parts...))
+	snapshot := proto.CloneOf(source)
+	validations := 0
+	served, err := builtin.Optimize(source, rangeUnionSchema(t, column), func(*planpb.Expr) error { validations++; return nil })
+	require.NoError(t, err)
+	require.Equal(t, 1, validations)
+	want := notExpr(edgeTestLogical(planpb.BinaryExpr_LogicalAnd,
+		edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(0)),
+		edgeTestUnaryRange(column, planpb.OpType_LessThan, edgeTestIntValue(8))))
+	require.True(t, proto.Equal(want, served), "want %s, got %s", want, served)
+	rows := []oracleRow{{}, {101: map[string]any{}}}
+	for _, value := range []any{nil, "a", true, []any{}, map[string]any{}, int64(-1), int64(0), 1.5, int64(3), 3.5, int64(4), int64(6), 7.5, int64(8), math.NaN()} {
+		rows = append(rows, oracleRow{101: map[string]any{"value": value}})
+	}
+	requireSameThreeValued(t, source, served, rows, "nullable JSON union under NOT")
+	require.True(t, proto.Equal(snapshot, source))
+}
+
+// Integer comparisons/membership can change truth only at a literal boundary.
+// Inspect the complete output grammar and its column descriptors, then check
+// every boundary from BOTH the expected union and the candidate, its neighbors,
+// and the domain extrema. This covers every constant-truth region of the integer
+// domain, including unexpected new cut points; it is not a finite sample corpus.
+func assertExactIntegerUnion(t *testing.T, column *planpb.ColumnInfo, output *planpb.Expr, want []orUnionInterval) {
+	t.Helper()
+	lower, upper := int64(math.MinInt64), int64(math.MaxInt64)
+	switch column.DataType {
+	case schemapb.DataType_Int8:
+		lower, upper = math.MinInt8, math.MaxInt8
+	case schemapb.DataType_Int16:
+		lower, upper = math.MinInt16, math.MaxInt16
+	case schemapb.DataType_Int32:
+		lower, upper = math.MinInt32, math.MaxInt32
+	case schemapb.DataType_Int64:
+	default:
+		t.Fatalf("integer oracle cannot admit %v", column.DataType)
+	}
+	samples := map[int64]bool{lower: true, upper: true, 0: true}
+	addBoundary := func(v int64) {
+		samples[v] = true
+		if v > math.MinInt64 {
+			samples[v-1] = true
+		}
+		if v < math.MaxInt64 {
+			samples[v+1] = true
+		}
+	}
+	literal := func(value *planpb.GenericValue) {
+		require.NotNil(t, value)
+		require.IsType(t, &planpb.GenericValue_Int64Val{}, value.Val)
+		addBoundary(value.GetInt64Val())
+	}
+	walkExpr(output, func(expr *planpb.Expr) {
+		switch node := expr.Expr.(type) {
+		case *planpb.Expr_BinaryExpr:
+			require.Contains(t, []planpb.BinaryExpr_BinaryOp{planpb.BinaryExpr_LogicalAnd, planpb.BinaryExpr_LogicalOr}, node.BinaryExpr.Op)
+		case *planpb.Expr_UnaryExpr:
+			require.Equal(t, planpb.UnaryExpr_Not, node.UnaryExpr.Op)
+		case *planpb.Expr_UnaryRangeExpr:
+			u := node.UnaryRangeExpr
+			require.True(t, proto.Equal(column, u.ColumnInfo), "column changed: %v", u.ColumnInfo)
+			require.Contains(t, []planpb.OpType{planpb.OpType_Equal, planpb.OpType_NotEqual, planpb.OpType_GreaterThan, planpb.OpType_GreaterEqual, planpb.OpType_LessThan, planpb.OpType_LessEqual}, u.Op)
+			literal(u.Value)
+		case *planpb.Expr_BinaryRangeExpr:
+			b := node.BinaryRangeExpr
+			require.True(t, proto.Equal(column, b.ColumnInfo), "column changed: %v", b.ColumnInfo)
+			literal(b.LowerValue)
+			literal(b.UpperValue)
+		case *planpb.Expr_TermExpr:
+			term := node.TermExpr
+			require.True(t, proto.Equal(column, term.ColumnInfo), "column changed: %v", term.ColumnInfo)
+			require.False(t, term.IsInField)
+			for _, value := range term.Values {
+				literal(value)
+			}
+		case *planpb.Expr_AlwaysTrueExpr:
+		default:
+			t.Fatalf("unexpected integer union node %T", node)
+		}
+	})
+	for _, interval := range want {
+		addBoundary(interval.lower)
+		addBoundary(interval.upper)
+	}
+	for x := range samples {
+		if x < lower || x > upper {
+			continue
+		}
+		matches := false
+		for _, interval := range want {
+			matches = matches || ((x > interval.lower || x == interval.lower && interval.lowerInc) &&
+				(x < interval.upper || x == interval.upper && interval.upperInc))
+		}
+		require.Equal(t, boolTri(matches), evalOracle(t, output, oracleRow{column.FieldId: x}, nil), "x=%d output=%v", x, output)
+		require.Equal(t, triNot(boolTri(matches)), evalOracle(t, notExpr(output), oracleRow{column.FieldId: x}, nil), "NOT, x=%d", x)
+	}
+	if column.Nullable {
+		require.Equal(t, triUnknown, evalOracle(t, output, oracleRow{}, nil))
+		require.Equal(t, triUnknown, evalOracle(t, notExpr(output), oracleRow{}, nil))
+	}
+}
+
+func scalarRangeLiteralCount(expr *planpb.Expr) int {
+	count := 0
+	walkExpr(expr, func(node *planpb.Expr) {
+		switch {
+		case node.GetUnaryRangeExpr() != nil:
+			count++
+		case node.GetBinaryRangeExpr() != nil:
+			count += 2
+		case node.GetTermExpr() != nil:
+			count += len(node.GetTermExpr().Values)
+		}
+	})
+	return count
 }

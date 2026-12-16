@@ -1592,14 +1592,22 @@ func TestExpr_JSONBinaryRangePreciseBoundValidation(t *testing.T) {
 			expr, err := ParseExpr(helper, exprStr, nil)
 			require.NoError(t, err)
 
-			binaryRange := expr.GetBinaryRangeExpr()
-			require.NotNil(t, binaryRange)
-			assert.IsType(t, &planpb.GenericValue_FloatVal{}, binaryRange.GetLowerValue().GetVal())
-			assert.Equal(t, float64(9007199254740992), binaryRange.GetLowerValue().GetFloatVal())
-			assert.IsType(t, &planpb.GenericValue_Int64Val{}, binaryRange.GetUpperValue().GetVal())
-			assert.Equal(t, int64(9007199254740993), binaryRange.GetUpperValue().GetInt64Val())
-			assert.True(t, binaryRange.GetLowerInclusive())
-			assert.False(t, binaryRange.GetUpperInclusive())
+			bounds := expr.GetBinaryExpr()
+			require.NotNil(t, bounds)
+			require.Equal(t, planpb.BinaryExpr_LogicalAnd, bounds.GetOp())
+			lower, upper := bounds.GetLeft().GetUnaryRangeExpr(), bounds.GetRight().GetUnaryRangeExpr()
+			require.NotNil(t, lower)
+			require.NotNil(t, upper)
+			assert.Equal(t, planpb.OpType_GreaterEqual, lower.GetOp())
+			assert.Equal(t, planpb.OpType_LessThan, upper.GetOp())
+			assert.IsType(t, &planpb.GenericValue_FloatVal{}, lower.GetValue().GetVal())
+			assert.Equal(t, float64(9007199254740992), lower.GetValue().GetFloatVal())
+			assert.IsType(t, &planpb.GenericValue_Int64Val{}, upper.GetValue().GetVal())
+			assert.Equal(t, int64(9007199254740993), upper.GetValue().GetInt64Val())
+			assert.Equal(t, int64(dynamicFieldID), lower.GetColumnInfo().GetFieldId())
+			assert.Equal(t, schemapb.DataType_JSON, lower.GetColumnInfo().GetDataType())
+			assert.Equal(t, []string{"A"}, lower.GetColumnInfo().GetNestedPath())
+			assert.True(t, proto.Equal(lower.GetColumnInfo(), upper.GetColumnInfo()))
 		})
 	}
 
@@ -5106,19 +5114,29 @@ func TestExpr_ElementLevelNullExprCombinations(t *testing.T) {
 	t.Run("element_nullable predicates are not folded", func(t *testing.T) {
 		expr := `element_filter(struct_array, $[en] in [1, 2] && $[en] in [3])`
 		and := requireBinaryExpr(t, expr, elementExpr(t, expr), planpb.BinaryExpr_LogicalAnd)
-		require.NotNil(t, and.GetLeft().GetUnaryRangeExpr(), expr)
-		assertEnOperandColumn(t, expr, and.GetLeft().GetUnaryRangeExpr().GetColumnInfo())
-		require.NotNil(t, and.GetRight().GetTermExpr(), expr)
-		assertEnOperandColumn(t, expr, and.GetRight().GetTermExpr().GetColumnInfo())
+		require.NotNil(t, and.GetRight().GetUnaryRangeExpr(), expr)
+		assertEnOperandColumn(t, expr, and.GetRight().GetUnaryRangeExpr().GetColumnInfo())
+		require.NotNil(t, and.GetLeft().GetTermExpr(), expr)
+		assertEnOperandColumn(t, expr, and.GetLeft().GetTermExpr().GetColumnInfo())
 
 		expr = `element_filter(struct_array, not ($[en] in [1, 2] && $[en] in [3]))`
 		not := elementExpr(t, expr).GetUnaryExpr()
 		require.NotNil(t, not, expr)
 		requireBinaryExpr(t, expr, not.GetChild(), planpb.BinaryExpr_LogicalAnd)
 
-		// Elements of a sub-field that is not element_nullable are never null.
+		// Nonnullable elements also retain this contradiction now that generic
+		// IN intersection is retired; the two constraints still have no common hit.
 		expr = `element_filter(struct_array, $[sub_int] in [1, 2] && $[sub_int] in [3])`
-		assert.True(t, rewriter.IsAlwaysFalseExpr(elementExpr(t, expr)), expr)
+		remaining := requireBinaryExpr(t, expr, elementExpr(t, expr), planpb.BinaryExpr_LogicalAnd)
+		comparison := remaining.GetRight().GetUnaryRangeExpr()
+		require.NotNil(t, comparison)
+		require.Equal(t, planpb.OpType_Equal, comparison.GetOp())
+		require.Equal(t, int64(3), comparison.GetValue().GetInt64Val())
+		term := remaining.GetLeft().GetTermExpr()
+		require.NotNil(t, term)
+		require.Len(t, term.GetValues(), 2)
+		require.Equal(t, int64(1), term.GetValues()[0].GetInt64Val())
+		require.Equal(t, int64(2), term.GetValues()[1].GetInt64Val())
 	})
 }
 
@@ -6449,7 +6467,17 @@ func TestElementPredicateRewrite(t *testing.T) {
 		"y": {Val: &schemapb.TemplateValue_StringVal{StringVal: "b"}},
 	})
 	require.NoError(t, err)
-	require.Len(t, filterPlan.GetElementFilterExpr().GetElementExpr().GetTermExpr().GetValues(), 2)
+	remaining := filterPlan.GetElementFilterExpr().GetElementExpr().GetBinaryExpr()
+	require.NotNil(t, remaining)
+	require.Equal(t, planpb.BinaryExpr_LogicalOr, remaining.GetOp())
+	require.ElementsMatch(t, []string{"x", "y"}, []string{
+		remaining.GetLeft().GetUnaryRangeExpr().GetTemplateVariableName(),
+		remaining.GetRight().GetUnaryRangeExpr().GetTemplateVariableName(),
+	})
+	require.ElementsMatch(t, []string{"a", "b"}, []string{
+		remaining.GetLeft().GetUnaryRangeExpr().GetValue().GetStringVal(),
+		remaining.GetRight().GetUnaryRangeExpr().GetValue().GetStringVal(),
+	})
 	// IN uses stored FLOAT values. 2^24 and 2^24+1 compare equal there.
 	for _, predicate := range []string{
 		`$[weight] in [16777217.0, 9.0] && $[weight] == 16777216.0`,

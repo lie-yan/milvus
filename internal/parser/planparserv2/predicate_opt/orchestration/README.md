@@ -1,11 +1,24 @@
 # Predicate rewrite schedule
 
-`Optimize` imports the source, checks the typed tree, runs the following schedule, exports, and validates
+`Optimize` infers contextual types, imports the source, checks the typed tree, runs the following schedule, exports, and validates
 the complete candidate. `Apply` retains the post-legacy source on any error.
 The parser invokes it behind the existing predicate-optimization switch; no
 other legacy rewrite is removed and the switch's default is unchanged. The two
 legacy common-factoring calls are disconnected; factoring runs only in the
 built-in attempt.
+
+`RoundTrip` and `Optimize` import through `Translator.FromExpr`, which internally
+runs inference once on the normalized bound native tree. Recursive translation
+reuses the private per-invocation results and preserves containing-expression
+pointers for contextual lookup. Orchestration does not manage inference state. JSON-path
+comparisons, ranges and scalar membership now use inferred reference types and
+compatible native export. JSON domain extraction supports numeric, string and Boolean contexts. Numeric
+ranges compare Int64 and Double bounds exactly and preserve fractional inputs;
+nullable missing/null/type-mismatch outcomes prevent unconditional constant
+folding. Heterogeneous unions remain outside domain algebra.
+Inference also visits opaque bodies: unresolved JSON uses refuse the whole
+attempt, and `Apply` retains the unchanged source. Resolved opaque contexts such
+as JSON-path EXISTS still round-trip.
 
 1. Logical flattening.
 2. Scoped contextual rewriting.
@@ -27,9 +40,9 @@ scheduled. The array passes retain their order and run once afterward.
 This finite sequence is not a fixed point. For example, merging the residual in
 `(F AND x = 1) OR (F AND x = 2) OR (G AND x IN [1, 2])` exposes the shared IN
 factor only after factoring has run. A subsequent optimization can extract it;
-this schedule deliberately does not repeat factoring. Nullable contradictions,
-template-derived atoms and unsupported scalar domains retain their existing
-conservative handling.
+this schedule deliberately does not repeat factoring. Nullable contradictions and unsupported scalar domains retain their existing
+conservative handling. Bound template literals participate in optimization just
+like inline constants.
 
 The tree service validates complete replacement types. Factoring, export and
 validation errors fail the whole attempt, preserving their causes; `Apply` retains
@@ -103,8 +116,8 @@ contracts live in `legacy_omission_export_test.go`.
 ### Preserved helpers and accepted coverage differences
 
 Sampling bodies, unsupported domains and opaque scopes may receive less factoring.
-Sampling remains an accepted opaque expression, preserving its wrapper and body;
-unwrapped controls still factor. ELEMENT_FILTER and MATCH retain their existing
+After successful inference, sampling remains an accepted opaque expression,
+preserving its wrapper and body; unwrapped controls still factor. ELEMENT_FILTER and MATCH retain their existing
 scope rules. These differences do not require restoring legacy factoring.
 
 Legacy common-factor tests and their restoration harness have been removed.
@@ -146,7 +159,7 @@ and literal representability before constructing typed values. Float32 compariso
 and IN literals that would change under Float32 conversion refuse import; the
 attempt retains its original fallback rather than narrowing before analysis.
 Exactly representable Float32 values remain admitted, and Float32 domain merging
-retains the same nullability and template-provenance checks as other scalar types. Double
+retains the same nullability checks as other scalar types. Double
 literals are unchanged except that NaNs are canonicalized by the typed value constructor.
 NaN literals are accepted at import and comparison export in both floating widths,
 including comparisons against arithmetic results. IN export and arithmetic operands
@@ -187,3 +200,26 @@ variants, including EXISTS and untranslated calls, may be omitted under the
 accepted valid-input execution assumption. Classification examines the opaque
 root's native variant without traversing its sealed payload. Ordinary expression
 parents remain protected when an exposed descendant is random sampling.
+
+## Timestamp comparisons
+
+Top-level Timestamptz comparisons and membership use a distinct timestamp domain
+with signed Unix-microsecond values. The catalog registers all six same-domain
+comparisons with NULL propagation. Discrete set algebra and range analysis can
+produce IN/NOT IN and simplified bounds while export preserves Timestamptz column
+metadata. Timestamp values are not implicitly coerced to Int64; calendar
+arithmetic retains its existing opaque native representation.
+
+## Bound templates
+
+Template binding completes before optimization. Bound literals use their typed
+values for semantic equivalence and fingerprinting; template names do not block
+factoring, deduplication or domain merging. Domain reconstruction can consume
+names, for example `x IN [1,2,3] AND x NOT IN {excluded}` with `{excluded}=[2,5]`
+becomes `x IN [1,3]`.
+
+Unchanged nodes can retain template names for diagnostics and round trips.
+Structural `Equal` continues to compare metadata, while
+`EquivalentConservatively` ignores names on bound literals. Optimized plans are
+bound results, not reusable unbound templates. Failed attempts still return the
+unmodified bound input. Opaque payloads retain their existing treatment.

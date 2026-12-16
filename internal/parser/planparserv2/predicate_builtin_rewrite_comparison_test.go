@@ -485,7 +485,8 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 		fault      string
 	}{
 		{"accepted", "Int64Field > 1 and Int64Field > 2", nil, ""},
-		{"unsupported", `JSONField["key"] == 1`, nil, ""},
+		{"json comparison", `JSONField["key"] == 1`, nil, ""},
+		{"unsupported", `JSONField["key"] == [1]`, nil, ""},
 		{"bound template", "Int64Field > {threshold}", map[string]*schemapb.TemplateValue{
 			"threshold": {Val: &schemapb.TemplateValue_Int64Val{Int64Val: 7}},
 		}, ""},
@@ -529,7 +530,7 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 			require.Equal(t, 1, calls)
 			require.True(t, proto.Equal(baseline, source))
 			require.True(t, proto.Equal(before, source))
-			if test.name == "accepted" || test.name == "bound template" {
+			if test.name == "accepted" || test.name == "json comparison" || test.name == "bound template" {
 				require.NoError(t, attemptErr)
 				require.Equal(t, 1, validations)
 				require.Same(t, candidate, got)

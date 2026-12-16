@@ -19,6 +19,7 @@ type ReferenceExpression struct {
 	// Owned frozen column representation and complete result Type.
 	typ     *semantics.Type
 	carrier *planpb.Expr
+	path    []PathComponent
 	// Diagnostic label, excluded from structural identity.
 	displayName string
 }
@@ -26,8 +27,21 @@ type ReferenceExpression struct {
 var _ Expression = (*ReferenceExpression)(nil)
 
 // Copies a trusted resolved column descriptor and shares its immutable Type.
-// Callers establish path/missing semantics and consistent Types for each field/path within an optimization context; this does not resolve schemas.
+// Callers establish contextual path typing and missing-value semantics; separate uses of the same path may have different Types.
 func NewReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, displayName string) *ReferenceExpression {
+	return newReferenceExpression(column, typ, displayName, referencePath(column))
+}
+
+// Retains a trusted native array descriptor with an already-parsed constant index.
+func NewIndexedReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, displayName string, index int64) *ReferenceExpression {
+	assertions.True(column != nil && column.DataType == schemapb.DataType_Array && !column.IsElementLevel && len(column.NestedPath) == 1, "expected a fixed-index array descriptor")
+	if assertions.Enabled {
+		assertions.True(slices.Equal(referencePath(column), []PathComponent{NewIndexComponent(index)}), "expected index consistent with native path")
+	}
+	return newReferenceExpression(column, typ, displayName, []PathComponent{NewIndexComponent(index)})
+}
+
+func newReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, displayName string, path []PathComponent) *ReferenceExpression {
 	assertions.True(column != nil && typ != nil, "expected a resolved column and constructed Type")
 	if assertions.Enabled && len(column.NestedPath) == 0 && !column.IsElementLevel {
 		_, bounded := typ.MaxBytes()
@@ -38,7 +52,15 @@ func NewReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, disp
 		}
 	}
 	carrier := &planpb.Expr{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: proto.Clone(column).(*planpb.ColumnInfo)}}}
-	return &ReferenceExpression{typ: typ, carrier: carrier, displayName: displayName}
+	return &ReferenceExpression{typ: typ, carrier: carrier, path: path, displayName: displayName}
+}
+
+// Recognizes scalar fixed-index accesses whose missing elements are represented as NULL.
+func (e *ReferenceExpression) isIndexedArrayElement() bool {
+	column := e.carrier.GetColumnExpr().Info
+	return column.DataType == schemapb.DataType_Array && !column.IsElementLevel &&
+		len(e.path) == 1 && e.path[0].Kind() == IndexComponent && e.typ.Nullable() &&
+		(e.typ.Kind() == column.ElementType || column.ElementType == schemapb.DataType_String && e.typ.Kind() == schemapb.DataType_VarChar)
 }
 
 // Returns the native field identifier, interpreted with its path in the current optimization context.
@@ -48,6 +70,11 @@ func (e *ReferenceExpression) FieldID() int64 { return e.carrier.GetColumnExpr()
 func (e *ReferenceExpression) NestedPath() []string {
 	return append([]string(nil), e.carrier.GetColumnExpr().Info.NestedPath...)
 }
+
+func (e *ReferenceExpression) PathLength() int { return len(e.path) }
+
+// Returns a component by value without exposing the owned slice.
+func (e *ReferenceExpression) PathComponentAt(index int) PathComponent { return e.path[index] }
 
 // Returns an owned descriptor, including native flags and unknown fields.
 func (e *ReferenceExpression) ColumnInfo() *planpb.ColumnInfo {
@@ -90,7 +117,7 @@ func (e *ReferenceExpression) Equal(other Expression) bool {
 		return false
 	}
 	left, right := e.carrier.GetColumnExpr().Info, reference.carrier.GetColumnExpr().Info
-	return left.FieldId == right.FieldId && left.IsElementLevel == right.IsElementLevel && slices.Equal(left.NestedPath, right.NestedPath)
+	return left.FieldId == right.FieldId && left.IsElementLevel == right.IsElementLevel && slices.Equal(e.path, reference.path)
 }
 
 // Returns diagnostic text, not serialization or an identity key.
@@ -98,9 +125,12 @@ func (e *ReferenceExpression) String() string {
 	return fmt.Sprintf("reference(field=%d, path=%q, type=%s, name=%q)", e.FieldID(), e.NestedPath(), e.Type(), e.displayName)
 }
 
+// Returns the carried native expression; callers must not mutate it.
+func (e *ReferenceExpression) GetExpr() *planpb.Expr { return e.carrier }
+
 // Returns the retained native column expression for terminal export.
 func (e *ReferenceExpression) ToExpr() (*planpb.Expr, error) {
-	return e.carrier, nil
+	return e.GetExpr(), nil
 }
 
 // Marks a package-owned expression variant.

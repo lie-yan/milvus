@@ -2,6 +2,7 @@ package value_set_test
 
 import (
 	"math"
+	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,6 +10,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis"
 	vs "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
 	equatable "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/factory"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/ranges"
 	sorted "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/sorted_range_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
@@ -275,5 +277,103 @@ func TestOperationPreconditions(t *testing.T) {
 		}
 		require.Panics(t, func() { set.Contains(semantics.NewNull(semantics.Int64TypeNullable)) })
 		require.Panics(t, func() { set.Contains(semantics.NewInteger(semantics.Int32Type, 1)) })
+	}
+}
+
+func TestMixedNumericRangeAlgebra(t *testing.T) {
+	typ := semantics.JsonNumericDomain
+	integer := func(v int64) *semantics.Value { return semantics.NewInteger(semantics.Int64Type, v) }
+	floating := func(v float64) *semantics.Value { return semantics.NewFloat(semantics.Float64Type, v) }
+	values := []*semantics.Value{integer(math.MinInt64), floating(-0x1p63), floating(math.Nextafter(-0x1p63, math.Inf(-1))), integer(-9007199254740993), floating(-9007199254740992), integer(-1), floating(-0.5), integer(0), floating(math.Copysign(0, -1)), floating(math.SmallestNonzeroFloat64), integer(1), floating(1.5), integer(2), integer(9007199254740992), integer(9007199254740993), floating(9007199254740994), integer(math.MaxInt64), floating(0x1p63), floating(math.Inf(-1)), floating(math.Inf(1))}
+	// Rational comparison is independent of the production mixed-number comparator.
+	compare := func(a, b *semantics.Value) int {
+		rational := func(v *semantics.Value) *big.Rat {
+			if v.Type().Kind() == semantics.Int64Type.Kind() {
+				return new(big.Rat).SetInt64(v.Integer())
+			}
+			return new(big.Rat).SetFloat64(v.Float())
+		}
+		if a.Type().Kind() == semantics.Float64Type.Kind() && math.IsInf(a.Float(), 0) {
+			if b.Type().Kind() == semantics.Float64Type.Kind() && a.Float() == b.Float() {
+				return 0
+			}
+			if math.IsInf(a.Float(), -1) {
+				return -1
+			}
+			return 1
+		}
+		if b.Type().Kind() == semantics.Float64Type.Kind() && math.IsInf(b.Float(), 0) {
+			if math.IsInf(b.Float(), -1) {
+				return 1
+			}
+			return -1
+		}
+		return rational(a).Cmp(rational(b))
+	}
+	for _, lower := range values {
+		for _, upper := range values {
+			for _, inclusive := range []bool{false, true} {
+				optional, err := ranges.NewRange(typ, cut(t, lower, inclusive), cut(t, upper, inclusive))
+				require.NoError(t, err)
+				var intervals []*ranges.Range
+				if r, present := optional.Get(); present {
+					intervals = append(intervals, r)
+				}
+				set := rangeSet(t, typ, intervals, false)
+				inverse := set.Complement()
+				require.True(t, set.Intersect(inverse).IsEmpty())
+				require.True(t, set.Union(inverse).IsUniversal())
+				for _, value := range values {
+					low, high := compare(value, lower), compare(value, upper)
+					want := (low > 0 || inclusive && low == 0) && (high < 0 || inclusive && high == 0)
+					require.Equal(t, want, set.Contains(value), "%s in %s..%s inclusive=%t", value, lower, upper, inclusive)
+					require.Equal(t, !want, inverse.Contains(value))
+				}
+				require.False(t, set.Contains(floating(math.NaN())))
+				require.True(t, inverse.Contains(floating(math.NaN())))
+			}
+		}
+	}
+	// No Float64 lies between these bounds, but the exact odd integer does.
+	r := interval(t, typ, cut(t, floating(9007199254740992), false), cut(t, floating(9007199254740994), false))
+	require.True(t, rangeSet(t, typ, []*ranges.Range{r}, false).Contains(integer(9007199254740993)))
+}
+
+func TestValueSetFactories(t *testing.T) {
+	numeric := semantics.JsonNumericDomain.WithNullability(true)
+	integer := semantics.NewInteger(semantics.Int64Type, 9007199254740993)
+	nan := semantics.NewFloat(semantics.Float64Type, math.NaN())
+	for _, typ := range []*semantics.Type{semantics.Int64Type, numeric} {
+		values := []*semantics.Value{integer, integer}
+		if typ.IsJSONNumeric() {
+			values = append(values, nan)
+		}
+		included, err := factory.NewValueSet(typ, values)
+		require.NoError(t, err)
+		excluded, err := factory.NewExcludedValueSet(typ, values)
+		require.NoError(t, err)
+		require.True(t, included.Contains(integer))
+		require.False(t, excluded.Contains(integer))
+		require.True(t, included.Complement().EqualsTo(excluded))
+		if typ.IsJSONNumeric() {
+			require.True(t, included.Contains(nan))
+			require.False(t, excluded.Contains(nan))
+			rounded := semantics.NewFloat(semantics.Float64Type, 9007199254740992)
+			require.False(t, included.Contains(rounded))
+			require.True(t, excluded.Contains(rounded))
+		}
+		empty, err := factory.NewValueSet(typ, nil)
+		require.NoError(t, err)
+		require.True(t, empty.IsEmpty())
+		universal, err := factory.NewExcludedValueSet(typ, nil)
+		require.NoError(t, err)
+		require.True(t, universal.IsUniversal())
+	}
+	for _, create := range []func(*semantics.Type, []*semantics.Value) (vs.ValueSet, error){factory.NewValueSet, factory.NewExcludedValueSet} {
+		for _, invalid := range []*semantics.Value{semantics.NewBool(semantics.BoolType, true), semantics.NewNull(semantics.Float64TypeNullable)} {
+			set, err := create(numeric, []*semantics.Value{invalid})
+			require.Error(t, err)
+			require.Nil(t, set)
+		}
 	}
 }

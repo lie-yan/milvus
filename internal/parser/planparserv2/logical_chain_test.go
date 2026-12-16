@@ -154,13 +154,22 @@ func TestParseLogicalOREqualityChain(t *testing.T) {
 	const n = 4096
 	expr, err := ParseExpr(helper, buildLogicalChain(n, "OR", "Int64Field == %d"), nil)
 	require.NoError(t, err)
-	term := expr.GetTermExpr()
-	require.NotNil(t, term, "OR equalities on one column should still combine into IN")
-	require.Len(t, term.GetValues(), n)
-	for i, value := range term.GetValues() {
-		require.Equal(t, int64(i+1), value.GetInt64Val())
-	}
-	requireLogicalChainRoundTrip(t, expr, 1)
+	conjunction := expr.GetBinaryExpr()
+	require.NotNil(t, conjunction, "consecutive equalities should form two compact bounds")
+	require.Equal(t, planpb.BinaryExpr_LogicalAnd, conjunction.Op)
+	lower, upper := conjunction.Left.GetUnaryRangeExpr(), conjunction.Right.GetUnaryRangeExpr()
+	require.NotNil(t, lower)
+	require.NotNil(t, upper)
+	field, err := helper.GetFieldFromName("Int64Field")
+	require.NoError(t, err)
+	expectedColumn := &planpb.ColumnInfo{FieldId: field.FieldID, DataType: schemapb.DataType_Int64}
+	require.True(t, proto.Equal(expectedColumn, lower.ColumnInfo))
+	require.True(t, proto.Equal(expectedColumn, upper.ColumnInfo))
+	require.Equal(t, planpb.OpType_GreaterEqual, lower.Op)
+	require.Equal(t, planpb.OpType_LessEqual, upper.Op)
+	require.Equal(t, int64(1), lower.Value.GetInt64Val())
+	require.Equal(t, int64(n), upper.Value.GetInt64Val())
+	requireLogicalChainRoundTrip(t, expr, 2)
 }
 
 func TestParseLogicalChainTemplates(t *testing.T) {

@@ -53,8 +53,7 @@ func TestReferenceOwnership(t *testing.T) {
 	first, err := reference.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(expected, first.GetColumnExpr().Info))
-	second, err := reference.ToExpr()
-	require.NoError(t, err)
+	second := reference.GetExpr()
 	require.Same(t, first, second)
 	require.True(t, proto.Equal(expected, second.GetColumnExpr().Info))
 	require.Same(t, typ, reference.Type())
@@ -84,5 +83,53 @@ func TestLegacyStringReference(t *testing.T) {
 			require.Panics(t, func() { NewReferenceExpression(column, typ.WithNullability(!nullable), "") })
 			require.Panics(t, func() { NewReferenceExpression(column, semantics.Int64Type.WithNullability(nullable), "") })
 		}
+	}
+}
+
+func TestReferenceComponentPaths(t *testing.T) {
+	makeReference := func(kind schemapb.DataType, path ...string) *ReferenceExpression {
+		return NewReferenceExpression(&planpb.ColumnInfo{
+			FieldId: 100, DataType: kind, ElementType: schemapb.DataType_Int64, NestedPath: path,
+		}, semantics.Int64Type, "")
+	}
+	plain := makeReference(schemapb.DataType_Int64)
+	require.Zero(t, plain.PathLength())
+
+	source := []string{"items", "0"}
+	json := makeReference(schemapb.DataType_JSON, source...)
+	source[0] = "changed"
+	require.Equal(t, 2, json.PathLength())
+	require.Equal(t, NewJSONTokenComponent("items"), json.PathComponentAt(0))
+	require.Equal(t, NewJSONTokenComponent("0"), json.PathComponentAt(1))
+	component := json.PathComponentAt(0)
+	component.text = "changed copy"
+	require.True(t, json.Equal(makeReference(schemapb.DataType_JSON, "items", "0")))
+	require.False(t, json.Equal(makeReference(schemapb.DataType_JSON, "0", "items")))
+	require.False(t, json.Equal(makeReference(schemapb.DataType_JSON, "items")))
+
+	array := makeReference(schemapb.DataType_Array, "0")
+	require.Equal(t, NewIndexComponent(0), array.PathComponentAt(0))
+	require.True(t, array.Equal(makeReference(schemapb.DataType_Array, "0")))
+	require.False(t, array.Equal(makeReference(schemapb.DataType_Array, "1")))
+	require.False(t, array.Equal(makeReference(schemapb.DataType_JSON, "0")))
+	require.Equal(t, int64(9223372036854775807), makeReference(schemapb.DataType_Array, "9223372036854775807").PathComponentAt(0).Index())
+	exported, err := array.ToExpr()
+	require.NoError(t, err)
+	require.Equal(t, []string{"0"}, exported.GetColumnExpr().Info.NestedPath)
+	require.Equal(t, schemapb.DataType_Array, exported.GetColumnExpr().Info.DataType)
+}
+
+func TestPathComponentKinds(t *testing.T) {
+	field, index, token := NewFieldComponent("0"), NewIndexComponent(0), NewJSONTokenComponent("0")
+	require.Equal(t, "0", field.Text())
+	require.Equal(t, int64(0), index.Index())
+	require.Equal(t, "0", token.Text())
+	require.NotEqual(t, field, index)
+	require.NotEqual(t, field, token)
+	require.NotEqual(t, index, token)
+	if assertions.Enabled {
+		require.Panics(t, func() { field.Index() })
+		require.Panics(t, func() { index.Text() })
+		require.Panics(t, func() { PathComponent{}.Text() })
 	}
 }

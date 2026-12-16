@@ -67,6 +67,10 @@ func TestTemplateLiteralExpression(t *testing.T) {
 	require.False(t, templated.Equal(NewTemplateLiteralExpression(value, "other")))
 	require.False(t, templated.Equal(NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64Type, 8), "ids")))
 	require.False(t, templated.Equal(NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 7), "ids")))
+	// Bound names distinguish structural identity, but not semantic equivalence.
+	require.True(t, plain.EquivalentConservatively(templated))
+	require.True(t, templated.EquivalentConservatively(NewTemplateLiteralExpression(value, "other")))
+	require.False(t, templated.EquivalentConservatively(NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64Type, 8), "ids")))
 	// Value-only equality remains available to evaluation and folding callers.
 	require.True(t, plain.Value().Equal(templated.Value()))
 	left := NewSpecialFormExpression(In, []Expression{plain, templated})

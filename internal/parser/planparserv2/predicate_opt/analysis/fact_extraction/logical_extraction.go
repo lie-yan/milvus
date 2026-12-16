@@ -3,7 +3,7 @@ package fact_extraction
 import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/facts"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/input_value_set"
-	finite "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/factory"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -56,8 +56,8 @@ func (e *ScalarExtractor) extractLogical(node *expressions.LogicalExpression) An
 		if summary != nil {
 			child = predicateInputSets{summary.TrueSet(), summary.NullSet()}
 		} else {
-			empty, createErr := finite.NewEquatableValueSet(operand.Type(), nil)
-			assertions.True(createErr == nil, "admitted operand must support empty outcomes")
+			empty, createErr := factory.NewValueSet(operand.Type(), nil)
+			assertions.True(createErr == nil, "admitted domain must support empty outcomes")
 			emptyOutcome, createErr := input_value_set.NewInputValueSet(operand.Type(), empty, false)
 			assertions.True(createErr == nil, "admitted operand must support empty outcomes")
 			child = predicateInputSets{emptyOutcome, emptyOutcome}

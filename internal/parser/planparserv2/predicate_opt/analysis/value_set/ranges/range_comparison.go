@@ -52,15 +52,18 @@ func compareEndpoints(left, right RangeEndpoint, lower bool) (int, error) {
 
 // Checks bounded ordered domains before using storage comparison, which otherwise admits NaN.
 func compareRangeValues(left, right *semantics.Value) (int, error) {
-	if !left.Type().Equal(right.Type()) {
+	mixed := semantics.IsInt64DoublePair(left.Type(), right.Type())
+	if !left.Type().Equal(right.Type()) && !mixed {
 		return 0, analysis.NewError(analysis.IncompatibleTypes, "range: incompatible endpoint domains", nil)
 	}
-	switch left.Type().Kind() {
-	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_VarChar:
-	case schemapb.DataType_Float, schemapb.DataType_Double:
-		if math.IsNaN(left.Float()) || math.IsNaN(right.Float()) {
+	for _, value := range []*semantics.Value{left, right} {
+		if _, floating := value.Type().FloatWidth(); floating && math.IsNaN(value.Float()) {
 			return 0, analysis.NewError(analysis.InvalidInput, "range: NaN is not ordered", nil)
 		}
+	}
+	switch left.Type().Kind() {
+	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz, schemapb.DataType_VarChar:
+	case schemapb.DataType_Float, schemapb.DataType_Double:
 	default:
 		return 0, analysis.NewError(analysis.Unsupported, "range: unsupported endpoint comparison", nil)
 	}

@@ -53,7 +53,7 @@ func TestGeneratedResiduals(t *testing.T) {
 				source, want *planpb.Expr
 			}{
 				{"equal_union", or(and(f, eq(1)), and(f, eq(2))), and(f, term(1, 2))},
-				{"nested_chains", or(and(f, or(eq(1), eq(2))), and(f, eq(3))), and(f, term(1, 2, 3))},
+				{"nested_chains", or(and(f, or(eq(1), eq(2))), and(f, eq(3))), and(f, and(atom(101, planpb.OpType_GreaterEqual, 1), atom(101, planpb.OpType_LessEqual, 3)))},
 				{"in_intersection", and(or(f, term(1, 2)), or(f, term(2, 3))), or(f, eq(2))},
 				{"range_union", or(and(f, atom(101, planpb.OpType_GreaterThan, 1)), and(f, atom(101, planpb.OpType_GreaterThan, 3))), and(f, atom(101, planpb.OpType_GreaterEqual, 2))},
 				{"range_intersection", and(or(f, atom(101, planpb.OpType_GreaterThan, 1)), or(f, atom(101, planpb.OpType_GreaterThan, 3))), or(f, atom(101, planpb.OpType_GreaterEqual, 4))},
@@ -107,7 +107,7 @@ func TestGeneratedResiduals(t *testing.T) {
 				b.GetUnaryRangeExpr().TemplateVariableName = "b"
 				result, err := orchestration.Optimize(or(and(f, a), and(f, b)), helper, func(*planpb.Expr) error { return nil })
 				require.NoError(t, err)
-				require.True(t, proto.Equal(and(f, or(a, b)), result), "%s", result)
+				require.True(t, proto.Equal(and(f, term(1, 2)), result), "%s", result)
 			})
 		})
 	}
@@ -136,6 +136,8 @@ func residualTruth(t *testing.T, e *planpb.Expr, row map[int64]int64) int {
 			match = v > a.Value.GetInt64Val()
 		case planpb.OpType_GreaterEqual:
 			match = v >= a.Value.GetInt64Val()
+		case planpb.OpType_LessEqual:
+			match = v <= a.Value.GetInt64Val()
 		default:
 			t.Fatalf("unsupported operator %v", a.Op)
 		}

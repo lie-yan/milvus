@@ -5,7 +5,7 @@ import (
 
 	inputs "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/input_value_set"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/scoped_reasoning"
-	finite "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/factory"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -66,8 +66,8 @@ func newRewriteAttempt(source *expressions.LogicalExpression, guard guardCandida
 		return absent, err
 	}
 	operand := guard.summary.Operand()
-	universe, err := finite.NewExcludedEquatableValueSet(operand.Type(), nil)
-	assertions.True(err == nil, "exact scalar guard must admit its universe")
+	universe, err := factory.NewExcludedValueSet(operand.Type(), nil)
+	assertions.True(err == nil, "exact guard must admit its universe")
 	region, err := inputs.NewInputValueSet(operand.Type(), universe, operand.Type().Nullable())
 	assertions.True(err == nil, "universe must match the guard operand")
 	scope := scoped.NewScope()

@@ -60,9 +60,11 @@ func TestUnaryRangeExtraValuesPrecondition(t *testing.T) {
 			source := &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, Op: op, Value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 7}}, ExtraValues: []*planpb.GenericValue{{Val: &planpb.GenericValue_Int64Val{Int64Val: 91}}}}
 			before := proto.Clone(source)
 			if assertions.Enabled {
-				require.Panics(t, func() { _, _ = translator.translateUnaryRange(source, nil) })
+				require.Panics(t, func() {
+					_, _ = translator.translateUnaryRange(&planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: source}}, nil)
+				})
 			} else {
-				result, err := translator.translateUnaryRange(source, nil)
+				result, err := translator.translateUnaryRange(&planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: source}}, nil)
 				require.NoError(t, err)
 				exported, err := result.ToExpr()
 				require.NoError(t, err)

@@ -16,14 +16,16 @@ import (
 func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
 	node := source.GetBinaryRangeExpr()
 	assertions.True(node != nil && node.LowerValue != nil && node.UpperValue != nil, "expected populated range operands")
-	reference, err := t.translateReference(node.ColumnInfo, nil)
+	reference, err := t.translateReference(node.ColumnInfo, nil, source)
 	if err != nil {
 		return nil, err
 	}
 	_, integer := reference.Type().IntegerWidth()
+	integer = integer || reference.Type().Kind() == schemapb.DataType_Timestamptz
 	_, floating := reference.Type().FloatWidth()
 	textual := reference.Type().Kind() == schemapb.DataType_VarChar
-	if !integer && !floating && !textual {
+	mixed := reference.Type().IsJSONNumeric()
+	if !integer && !floating && !textual && !mixed {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: range requires a known numeric or VARCHAR domain")
 	}
 	typ := semantics.BoolType.WithNullability(reference.Type().Nullable())
@@ -33,7 +35,7 @@ func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *sem
 	if !rangeBoundRepresentable(node.LowerValue, reference.Type()) || !rangeBoundRepresentable(node.UpperValue, reference.Type()) {
 		return expressions.NewOpaqueExpression(source, typ, "range with native-only bounds"), nil
 	}
-	if assertions.Enabled {
+	if assertions.Enabled && !mixed {
 		var ordered, equal bool
 		switch {
 		case integer:
@@ -76,10 +78,20 @@ func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *sem
 // Selects whole-range preservation for native numeric bounds that cannot be copied into the field's exact domain.
 func rangeBoundRepresentable(value *planpb.GenericValue, typ *semantics.Type) bool {
 	assertions.True(value.Val != nil, "expected a present range bound")
-	if width, integer := typ.IntegerWidth(); integer {
+	if typ.IsJSONNumeric() {
+		switch payload := value.Val.(type) {
+		case *planpb.GenericValue_Int64Val:
+			return true
+		case *planpb.GenericValue_FloatVal:
+			return !math.IsNaN(payload.FloatVal)
+		default:
+			return false
+		}
+	}
+	if width, integer := typ.IntegerWidth(); integer || typ.Kind() == schemapb.DataType_Timestamptz {
 		payload, ok := value.Val.(*planpb.GenericValue_Int64Val)
 		assertions.True(ok && payload != nil, "expected an integer range bound")
-		if width == 64 {
+		if width == 64 || typ.Kind() == schemapb.DataType_Timestamptz {
 			return true
 		}
 		limit := int64(1) << (width - 1)

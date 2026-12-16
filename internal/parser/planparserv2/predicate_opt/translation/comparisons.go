@@ -5,20 +5,22 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
 // Constructs an ordinary comparison with field-first operands and catalog-derived effective typing.
-func (t *Translator) translateUnaryRange(source *planpb.UnaryRangeExpr, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) translateUnaryRange(context *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.GetUnaryRangeExpr()
 	assertions.True(source != nil, "expected a unary range payload")
 	operator, err := comparisonOperator(source.Op)
 	if err != nil {
 		return nil, err
 	}
 	assertions.True(len(source.ExtraValues) == 0, "expected an ordinary comparison without extra values")
-	reference, err := t.translateReference(source.ColumnInfo, nil)
+	reference, err := t.translateReference(source.ColumnInfo, nil, context)
 	if err != nil {
 		return nil, err
 	}
@@ -26,25 +28,26 @@ func (t *Translator) translateUnaryRange(source *planpb.UnaryRangeExpr, expected
 	if err != nil {
 		return nil, err
 	}
-	return t.bindComparison(operator, reference, literal, expectedType, &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: source}})
+	return t.bindComparison(operator, reference, literal, expectedType, context)
 }
 
 // Resolves two columns in native order without casts or implicit widening.
-func (t *Translator) translateCompare(source *planpb.CompareExpr, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) translateCompare(context *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.GetCompareExpr()
 	assertions.True(source != nil, "expected a column comparison payload")
 	operator, err := comparisonOperator(source.Op)
 	if err != nil {
 		return nil, err
 	}
-	left, err := t.translateReference(source.LeftColumnInfo, nil)
+	left, err := t.translateReference(source.LeftColumnInfo, nil, context)
 	if err != nil {
 		return nil, err
 	}
-	right, err := t.translateReference(source.RightColumnInfo, nil)
+	right, err := t.translateReference(source.RightColumnInfo, nil, context)
 	if err != nil {
 		return nil, err
 	}
-	return t.bindComparison(operator, left, right, expectedType, &planpb.Expr{Expr: &planpb.Expr_CompareExpr{CompareExpr: source}})
+	return t.bindComparison(operator, left, right, expectedType, context)
 }
 
 // Binds admitted scalar domains and constructs a call with the catalog's effective result Type.
@@ -59,7 +62,7 @@ func (t *Translator) bindComparison(operator functionutils.OperatorType, left, r
 
 // Binds a comparison without choosing the enclosing native preservation boundary.
 func (t *Translator) bindComparisonCall(operator functionutils.OperatorType, left, right expressions.Expression, expectedType *semantics.Type) (expressions.Expression, error) {
-	if !left.Type().EqualIgnoringOuterNullability(right.Type()) {
+	if !left.Type().EqualIgnoringOuterNullability(right.Type()) && !functions.IsUnionNumericComparison(operator, left.Type(), right.Type()) {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: comparison requires matching operand domains")
 	}
 	if left.Type().Kind() == schemapb.DataType_Bool &&

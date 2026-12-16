@@ -5,8 +5,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
@@ -157,18 +159,28 @@ func TestRewrite_JSONBinaryRangeMixedBoundTypesSkipMerge(t *testing.T) {
 	}
 }
 
-func TestRewrite_JSONBinaryRangeMixedNumericBoundsMerge(t *testing.T) {
+func TestRewrite_JSONBinaryRangeMixedNumericBounds(t *testing.T) {
 	t.Run("and", func(t *testing.T) {
 		column := edgeTestRangeColumn(schemapb.DataType_JSON)
 		left := edgeTestBinaryRange(column, edgeTestIntValue(1), edgeTestFloatValue(5.5))
 		right := edgeTestBinaryRange(column, edgeTestFloatValue(2.5), edgeTestIntValue(4))
 
-		result := rewriter.RewriteExprWithConfig(edgeTestLogical(planpb.BinaryExpr_LogicalAnd, left, right), true)
-
-		binaryRange := result.GetBinaryRangeExpr()
-		require.NotNil(t, binaryRange)
-		require.InDelta(t, 2.5, binaryRange.GetLowerValue().GetFloatVal(), 1e-9)
-		require.Equal(t, int64(4), binaryRange.GetUpperValue().GetInt64Val())
+		source := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, left, right)
+		snapshot := proto.CloneOf(source)
+		result := rewriter.RewriteExprWithConfig(source, true)
+		require.True(t, proto.Equal(snapshot, result), "operator, bounds and column descriptors must survive")
+		got, err := builtin.Optimize(result, rangeUnionSchema(t, column), func(*planpb.Expr) error { return nil })
+		require.NoError(t, err)
+		want := edgeTestLogical(planpb.BinaryExpr_LogicalAnd,
+			edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestFloatValue(2.5)),
+			edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(4)))
+		require.True(t, proto.Equal(want, got), "want %s, got %s", want, got)
+		rows := []oracleRow{{}, {101: map[string]any{}}}
+		for _, value := range []any{nil, "a", true, int64(1), 1.5, 2.5, int64(3), 3.5, int64(4), int64(5), 5.5, int64(6), math.NaN()} {
+			rows = append(rows, oracleRow{101: map[string]any{"value": value}})
+		}
+		requireSameThreeValued(t, source, got, rows, "mixed numeric range")
+		requireSameThreeValued(t, notExpr(source), notExpr(got), rows, "NOT mixed numeric range")
 	})
 
 	t.Run("or", func(t *testing.T) {
@@ -176,12 +188,22 @@ func TestRewrite_JSONBinaryRangeMixedNumericBoundsMerge(t *testing.T) {
 		left := edgeTestBinaryRange(column, edgeTestIntValue(1), edgeTestFloatValue(3.5))
 		right := edgeTestBinaryRange(column, edgeTestFloatValue(2.5), edgeTestIntValue(5))
 
-		result := rewriter.RewriteExprWithConfig(edgeTestLogical(planpb.BinaryExpr_LogicalOr, left, right), true)
-
-		binaryRange := result.GetBinaryRangeExpr()
-		require.NotNil(t, binaryRange)
-		require.Equal(t, int64(1), binaryRange.GetLowerValue().GetInt64Val())
-		require.Equal(t, int64(5), binaryRange.GetUpperValue().GetInt64Val())
+		source := edgeTestLogical(planpb.BinaryExpr_LogicalOr, left, right)
+		snapshot := proto.CloneOf(source)
+		result := rewriter.RewriteExprWithConfig(source, true)
+		require.True(t, proto.Equal(snapshot, result), "operator, bounds and column descriptors must survive")
+		got, err := builtin.Optimize(result, rangeUnionSchema(t, column), func(*planpb.Expr) error { return nil })
+		require.NoError(t, err)
+		want := edgeTestLogical(planpb.BinaryExpr_LogicalAnd,
+			edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(1)),
+			edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(5)))
+		require.True(t, proto.Equal(want, got), "want %s, got %s", want, got)
+		rows := []oracleRow{{}, {101: map[string]any{}}}
+		for _, value := range []any{nil, "a", true, int64(1), 1.5, 2.5, int64(3), 3.5, int64(4), int64(5), 5.5, int64(6), math.NaN()} {
+			rows = append(rows, oracleRow{101: map[string]any{"value": value}})
+		}
+		requireSameThreeValued(t, source, got, rows, "mixed numeric range")
+		requireSameThreeValued(t, notExpr(source), notExpr(got), rows, "NOT mixed numeric range")
 	})
 }
 

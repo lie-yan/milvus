@@ -35,6 +35,7 @@ func ScalarComparisonDeclarations() []declarations.FunctionDeclaration {
 		{"i16", declarations.NewConcreteTypeSignature(semantics.Int16Type), true},
 		{"i32", declarations.NewConcreteTypeSignature(semantics.Int32Type), true},
 		{"i64", declarations.NewConcreteTypeSignature(semantics.Int64Type), true},
+		{"timestamptz", declarations.NewConcreteTypeSignature(semantics.TimestamptzType), true},
 		{"f32", declarations.NewConcreteTypeSignature(semantics.Float32Type), true},
 		{"f64", declarations.NewConcreteTypeSignature(semantics.Float64Type), true},
 		{"varchar", text, true},
@@ -55,6 +56,24 @@ func ScalarComparisonDeclarations() []declarations.FunctionDeclaration {
 				utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(operator.op),
 				[]functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull},
 			))
+		}
+	}
+	// Keep concrete literal domains; the union operand does not coerce payloads.
+	numeric := declarations.NewConcreteTypeSignature(semantics.JsonNumericDomain)
+	for _, literal := range []*semantics.Type{semantics.Int64Type, semantics.Float64Type} {
+		for _, reversed := range []bool{false, true} {
+			args := []*declarations.TypeSignature{numeric, declarations.NewConcreteTypeSignature(literal)}
+			suffix := "_bound"
+			if reversed {
+				args[0], args[1] = args[1], args[0]
+				suffix = "_source"
+			}
+			signature := declarations.NewDeclarationSignature(args, declarations.NewConcreteTypeSignature(semantics.BoolType))
+			for _, operator := range operators {
+				name := "json_numeric." + literal.Kind().String() + suffix + "." + operator.name
+				result = append(result, declarations.NewFunctionDeclaration(functionutils.NewFunctionName("milvus.scalar.v1", name), signature, name,
+					utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(operator.op), []functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull}))
+			}
 		}
 	}
 	return result

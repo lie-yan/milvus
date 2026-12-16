@@ -18,7 +18,7 @@ func missingOverload(err error) bool {
 	return errors.As(err, &lookup) && lookup.Category() == functioncontext.UnsupportedLookup
 }
 
-// Retains plain-array length predicates without imposing a nonexistent right arithmetic operand.
+// Retains array length predicates without interpreting their paths or arithmetic operands.
 func (t *Translator) preserveArrayLengthComparison(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
 	node := source.GetBinaryArithOpEvalRangeExpr()
 	field, err := t.resolveColumn(node.ColumnInfo)
@@ -26,10 +26,10 @@ func (t *Translator) preserveArrayLengthComparison(source *planpb.Expr, expected
 		return nil, err
 	}
 	if field.DataType != schemapb.DataType_Array {
-		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: array length fallback requires a plain array field")
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: array length fallback requires an array field")
 	}
 	assertions.True(node.Value != nil, "expected an array length comparison value")
-	typ := semantics.BoolType.WithNullability(field.Nullable)
+	typ := semantics.BoolType.WithNullability(field.Nullable || len(node.ColumnInfo.NestedPath) != 0)
 	if assertions.Enabled {
 		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected array length comparison result Type")
 	}

@@ -1,9 +1,11 @@
 package rewriter_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
@@ -105,33 +107,6 @@ func TestRewrite_JSON_RootValue_DynamicTypeKeepsThreeValuedPredicates(t *testing
 	}
 }
 
-func TestRewrite_JSON_InWithRangeUsesLiteralType(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-
-	expr, err := parser.ParseExpr(helper,
-		`JSONField["v"] in [1, 2, 3] and JSONField["v"] >= 2`, nil)
-	require.NoError(t, err)
-	term := expr.GetTermExpr()
-	require.NotNil(t, term)
-	require.Len(t, term.GetValues(), 2)
-	require.Equal(t, []int64{2, 3}, []int64{
-		term.GetValues()[0].GetInt64Val(),
-		term.GetValues()[1].GetInt64Val(),
-	})
-}
-
-func TestRewrite_JSON_InWithRangePreservesLargeInt64Precision(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-
-	expr, err := parser.ParseExpr(helper,
-		`JSONField["v"] in [9007199254740992, 9007199254740993] and JSONField["v"] >= 9007199254740993`, nil)
-	require.NoError(t, err)
-	term := expr.GetTermExpr()
-	require.NotNil(t, term)
-	require.Len(t, term.GetValues(), 1)
-	require.Equal(t, int64(9007199254740993), term.GetValues()[0].GetInt64Val())
-}
-
 func TestRewrite_JSON_InWithRangeTypeMismatchSkipsOptimization(t *testing.T) {
 	helper := buildSchemaHelperWithJSON(t)
 
@@ -184,181 +159,6 @@ func TestRewrite_JSON_NestedPath_ArrayNotEqualsKeepPredicates(t *testing.T) {
 	require.NotNil(t, expr.GetBinaryExpr(), "array-valued JSON != chain must not become NOT(IN)")
 }
 
-// Test JSON field with int comparison - AND tightening
-func TestRewrite_JSON_Int_AND_Strengthen(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `JSONField["price"] > 10 and JSONField["price"] > 20`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure, "should merge to single unary range")
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, int64(20), ure.GetValue().GetInt64Val())
-	// Verify column info
-	require.Equal(t, schemapb.DataType_JSON, ure.GetColumnInfo().GetDataType())
-	require.Equal(t, []string{"price"}, ure.GetColumnInfo().GetNestedPath())
-}
-
-func TestRewrite_JSON_IntRangePreservesLargeInt64Precision(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-
-	for _, exprStr := range []string{
-		`JSONField["v"] >= 9007199254740992 and JSONField["v"] >= 9007199254740993`,
-		`JSONField["v"] >= 9007199254740993 and JSONField["v"] >= 9007199254740992`,
-		`JSONField["v"] >= 9007199254740992.0 and JSONField["v"] >= 9007199254740993`,
-	} {
-		expr, err := parser.ParseExpr(helper, exprStr, nil)
-		require.NoError(t, err, exprStr)
-		unaryRange := expr.GetUnaryRangeExpr()
-		require.NotNil(t, unaryRange, exprStr)
-		require.Equal(t, planpb.OpType_GreaterEqual, unaryRange.GetOp(), exprStr)
-		require.Equal(t, int64(9007199254740993), unaryRange.GetValue().GetInt64Val(), exprStr)
-	}
-}
-
-func TestRewrite_JSON_IntOrRangePreservesLargeInt64Precision(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-
-	for _, exprStr := range []string{
-		`JSONField["v"] >= 9007199254740993 or JSONField["v"] >= 9007199254740992`,
-		`JSONField["v"] >= 9007199254740992 or JSONField["v"] >= 9007199254740993`,
-	} {
-		expr, err := parser.ParseExpr(helper, exprStr, nil)
-		require.NoError(t, err, exprStr)
-		unaryRange := expr.GetUnaryRangeExpr()
-		require.NotNil(t, unaryRange, exprStr)
-		require.Equal(t, planpb.OpType_GreaterEqual, unaryRange.GetOp(), exprStr)
-		require.Equal(t, int64(9007199254740992), unaryRange.GetValue().GetInt64Val(), exprStr)
-	}
-}
-
-func TestRewrite_JSON_AndBinaryRangesPreservesLargeInt64Precision(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper,
-		`(JSONField["v"] >= 9007199254740992 and JSONField["v"] <= 9007199254740996) and `+
-			`(JSONField["v"] >= 9007199254740993 and JSONField["v"] <= 9007199254740995)`, nil)
-	require.NoError(t, err)
-
-	binaryRange := expr.GetBinaryRangeExpr()
-	require.NotNil(t, binaryRange)
-	require.Equal(t, int64(9007199254740993), binaryRange.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(9007199254740995), binaryRange.GetUpperValue().GetInt64Val())
-}
-
-func TestRewrite_JSON_OrBinaryRangesPreservesLargeInt64Precision(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper,
-		`(JSONField["v"] >= 9007199254740993 and JSONField["v"] <= 9007199254740995) or `+
-			`(JSONField["v"] >= 9007199254740992 and JSONField["v"] <= 9007199254740996)`, nil)
-	require.NoError(t, err)
-
-	binaryRange := expr.GetBinaryRangeExpr()
-	require.NotNil(t, binaryRange)
-	require.Equal(t, int64(9007199254740992), binaryRange.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(9007199254740996), binaryRange.GetUpperValue().GetInt64Val())
-}
-
-// Test JSON field with int comparison - AND to BinaryRange
-func TestRewrite_JSON_Int_AND_ToBinaryRange(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `JSONField["price"] > 10 and JSONField["price"] < 50`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre, "should create binary range")
-	require.Equal(t, false, bre.GetLowerInclusive())
-	require.Equal(t, false, bre.GetUpperInclusive())
-	require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(50), bre.GetUpperValue().GetInt64Val())
-	// Verify column info
-	require.Equal(t, schemapb.DataType_JSON, bre.GetColumnInfo().GetDataType())
-	require.Equal(t, []string{"price"}, bre.GetColumnInfo().GetNestedPath())
-}
-
-// Test JSON field with float comparison - AND tightening with mixed int/float
-func TestRewrite_JSON_Float_AND_Strengthen_Mixed(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `JSONField["score"] > 10 and JSONField["score"] > 15.5`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.InDelta(t, 15.5, ure.GetValue().GetFloatVal(), 1e-9)
-}
-
-// Test JSON field with string comparison - AND tightening
-func TestRewrite_JSON_String_AND_Strengthen(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `JSONField["name"] > "alice" and JSONField["name"] > "bob"`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, "bob", ure.GetValue().GetStringVal())
-}
-
-// Test JSON field with string comparison - AND to BinaryRange
-func TestRewrite_JSON_String_AND_ToBinaryRange(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `JSONField["name"] >= "alice" and JSONField["name"] <= "zebra"`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, true, bre.GetLowerInclusive())
-	require.Equal(t, true, bre.GetUpperInclusive())
-	require.Equal(t, "alice", bre.GetLowerValue().GetStringVal())
-	require.Equal(t, "zebra", bre.GetUpperValue().GetStringVal())
-}
-
-// Test JSON field with OR - weakening lower bounds
-func TestRewrite_JSON_Int_OR_Weaken(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `JSONField["age"] > 10 or JSONField["age"] > 20`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
-}
-
-// Test JSON field with OR - weakening upper bounds
-func TestRewrite_JSON_String_OR_Weaken_Upper(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `JSONField["category"] < "electronics" or JSONField["category"] < "sports"`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_LessThan, ure.GetOp())
-	require.Equal(t, "sports", ure.GetValue().GetStringVal())
-}
-
-// Test JSON field with numeric types (int and float) - SHOULD merge
-func TestRewrite_JSON_NumericTypes_Merge(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	// JSONField["value"] > 10.5 (float) and JSONField["value"] > 20 (int)
-	// Numeric types should merge - both treated as Double
-	expr, err := parser.ParseExpr(helper, `JSONField["value"] > 10.5 and JSONField["value"] > 20`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure, "numeric types should merge to single predicate")
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	// Should pick the stronger bound (20)
-	switch ure.GetValue().GetVal().(type) {
-	case *planpb.GenericValue_Int64Val:
-		require.Equal(t, int64(20), ure.GetValue().GetInt64Val())
-	case *planpb.GenericValue_FloatVal:
-		require.InDelta(t, 20.0, ure.GetValue().GetFloatVal(), 1e-9)
-	default:
-		t.Fatalf("unexpected value type")
-	}
-}
-
 // Test JSON field with mixed type categories - should NOT merge
 // Note: Numeric types (int and float) ARE compatible, but numeric and string are not
 func TestRewrite_JSON_MixedTypes_NoMerge(t *testing.T) {
@@ -387,33 +187,6 @@ func TestRewrite_JSON_MixedTypes_OR_NoMerge(t *testing.T) {
 	require.Equal(t, planpb.BinaryExpr_LogicalOr, be.GetOp())
 }
 
-// Test dynamic field ($meta) - same as JSON field
-func TestRewrite_DynamicField_Int_AND_Strengthen(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	// $meta is the dynamic field
-	expr, err := parser.ParseExpr(helper, `$meta["count"] > 5 and $meta["count"] > 15`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, int64(15), ure.GetValue().GetInt64Val())
-}
-
-// Test dynamic field - AND to BinaryRange
-func TestRewrite_DynamicField_Float_AND_ToBinaryRange(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `$meta["rating"] >= 1.0 and $meta["rating"] <= 5.0`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, true, bre.GetLowerInclusive())
-	require.Equal(t, true, bre.GetUpperInclusive())
-	require.InDelta(t, 1.0, bre.GetLowerValue().GetFloatVal(), 1e-9)
-	require.InDelta(t, 5.0, bre.GetUpperValue().GetFloatVal(), 1e-9)
-}
-
 // Test different nested paths - should NOT merge
 func TestRewrite_JSON_DifferentPaths_NoMerge(t *testing.T) {
 	helper := buildSchemaHelperWithJSON(t)
@@ -425,85 +198,67 @@ func TestRewrite_JSON_DifferentPaths_NoMerge(t *testing.T) {
 	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
 }
 
-// Test nested JSON path
-func TestRewrite_JSON_NestedPath_AND_Strengthen(t *testing.T) {
+// Assert the reduced bounds and literal payloads at the parser boundary.
+func TestRewriteJSONRanges(t *testing.T) {
 	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `JSONField["user"]["age"] > 18 and JSONField["user"]["age"] > 21`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, int64(21), ure.GetValue().GetInt64Val())
-	require.Equal(t, []string{"user", "age"}, ure.GetColumnInfo().GetNestedPath())
+	for _, tc := range []struct{ name, query, want string }{
+		{"BinaryRange_AND_JSON", `(JSONField["price"] > 10 and JSONField["price"] < 100) and (JSONField["price"] > 20 and JSONField["price"] < 80)`, `JSONField["price"] > 20 and JSONField["price"] < 80`},
+		{"BinaryRange_OR_JSON_Overlapping", `(JSONField["score"] > 1.0 and JSONField["score"] < 3.0) or (JSONField["score"] > 2.5 and JSONField["score"] < 5.0)`, `JSONField["score"] > 1.0 and JSONField["score"] < 5.0`},
+		{"JSON_InWithRangeUsesLiteralType", `JSONField["v"] in [1, 2, 3] and JSONField["v"] >= 2`, `JSONField["v"] in [2,3]`},
+		{"JSON_InWithRangePreservesLargeInt64Precision", `JSONField["v"] in [9007199254740992, 9007199254740993] and JSONField["v"] >= 9007199254740993`, `JSONField["v"] == 9007199254740993`},
+		{"JSON_Int_AND_Strengthen", `JSONField["price"] > 10 and JSONField["price"] > 20`, `JSONField["price"] > 20`},
+		{"JSON_IntRangePreservesLargeInt64Precision0", `JSONField["v"] >= 9007199254740992 and JSONField["v"] >= 9007199254740993`, `JSONField["v"] >= 9007199254740993`},
+		{"JSON_IntRangePreservesLargeInt64Precision1", `JSONField["v"] >= 9007199254740993 and JSONField["v"] >= 9007199254740992`, `JSONField["v"] >= 9007199254740993`},
+		{"JSON_IntRangePreservesLargeInt64Precision2", `JSONField["v"] >= 9007199254740992.0 and JSONField["v"] >= 9007199254740993`, `JSONField["v"] >= 9007199254740993`},
+		{"JSON_IntOrRangePreservesLargeInt64Precision0", `JSONField["v"] >= 9007199254740993 or JSONField["v"] >= 9007199254740992`, `JSONField["v"] >= 9007199254740992`},
+		{"JSON_IntOrRangePreservesLargeInt64Precision1", `JSONField["v"] >= 9007199254740992 or JSONField["v"] >= 9007199254740993`, `JSONField["v"] >= 9007199254740992`},
+		{"JSON_AndBinaryRangesPreservesLargeInt64Precision", `(JSONField["v"] >= 9007199254740992 and JSONField["v"] <= 9007199254740996) and ` +
+			`(JSONField["v"] >= 9007199254740993 and JSONField["v"] <= 9007199254740995)`, `JSONField["v"] >= 9007199254740993 and JSONField["v"] <= 9007199254740995`},
+		{"JSON_OrBinaryRangesPreservesLargeInt64Precision", `(JSONField["v"] >= 9007199254740993 and JSONField["v"] <= 9007199254740995) or ` +
+			`(JSONField["v"] >= 9007199254740992 and JSONField["v"] <= 9007199254740996)`, `JSONField["v"] >= 9007199254740992 and JSONField["v"] <= 9007199254740996`},
+		{"JSON_Int_AND_ToBinaryRange", `JSONField["price"] > 10 and JSONField["price"] < 50`, `JSONField["price"] > 10 and JSONField["price"] < 50`},
+		{"JSON_Float_AND_Strengthen_Mixed", `JSONField["score"] > 10 and JSONField["score"] > 15.5`, `JSONField["score"] > 15.5`},
+		{"JSON_String_AND_Strengthen", `JSONField["name"] > "alice" and JSONField["name"] > "bob"`, `JSONField["name"] > "bob"`},
+		{"JSON_String_AND_ToBinaryRange", `JSONField["name"] >= "alice" and JSONField["name"] <= "zebra"`, `JSONField["name"] >= "alice" and JSONField["name"] <= "zebra"`},
+		{"JSON_Int_OR_Weaken", `JSONField["age"] > 10 or JSONField["age"] > 20`, `JSONField["age"] > 10`},
+		{"JSON_String_OR_Weaken_Upper", `JSONField["category"] < "electronics" or JSONField["category"] < "sports"`, `JSONField["category"] < "sports"`},
+		{"JSON_NumericTypes_Merge", `JSONField["value"] > 10.5 and JSONField["value"] > 20`, `JSONField["value"] > 20`},
+		{"DynamicField_Int_AND_Strengthen", `$meta["count"] > 5 and $meta["count"] > 15`, `$meta["count"] > 15`},
+		{"DynamicField_Float_AND_ToBinaryRange", `$meta["rating"] >= 1.0 and $meta["rating"] <= 5.0`, `$meta["rating"] >= 1.0 and $meta["rating"] <= 5.0`},
+		{"JSON_NestedPath_AND_Strengthen", `JSONField["user"]["age"] > 18 and JSONField["user"]["age"] > 21`, `JSONField["user"]["age"] > 21`},
+		{"JSON_AND_EquivalentBounds", `JSONField["x"] >= 10 and JSONField["x"] > 10`, `JSONField["x"] > 10`},
+		{"JSON_OR_EquivalentBounds", `JSONField["x"] >= 10 or JSONField["x"] > 10`, `JSONField["x"] >= 10`},
+		{"JSON_And_Scalar_Independent", `Int64Field > 10 and Int64Field > 20 and JSONField["price"] > 5 and JSONField["price"] > 15`, `Int64Field > 20 and JSONField["price"] > 15`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configure := omissionConfig(t)
+			configure(false, false)
+			source := parseRaw(t, helper, tc.query)
+			want := parseRaw(t, helper, tc.want)
+			configure(true, true)
+			got, err := parser.ParseExpr(helper, tc.query, nil)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(want, got), "want %s, got %s", want, got)
+			requireSameThreeValued(t, source, got, jsonRangeRows(), tc.query)
+			requireSameThreeValued(t, notExpr(source), notExpr(got), jsonRangeRows(), "NOT "+tc.query)
+		})
+	}
 }
 
-// Test inclusive vs exclusive bounds
-func TestRewrite_JSON_AND_EquivalentBounds(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	// JSONField["x"] >= 10 AND JSONField["x"] > 10 → JSONField["x"] > 10 (exclusive is stronger)
-	expr, err := parser.ParseExpr(helper, `JSONField["x"] >= 10 and JSONField["x"] > 10`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
-}
-
-// Test OR with inclusive bounds preference
-func TestRewrite_JSON_OR_EquivalentBounds(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	// JSONField["x"] >= 10 OR JSONField["x"] > 10 → JSONField["x"] >= 10 (inclusive is weaker)
-	expr, err := parser.ParseExpr(helper, `JSONField["x"] >= 10 or JSONField["x"] > 10`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterEqual, ure.GetOp())
-	require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
-}
-
-// Test that scalar field and JSON field don't interfere
-func TestRewrite_JSON_And_Scalar_Independent(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	expr, err := parser.ParseExpr(helper, `Int64Field > 10 and Int64Field > 20 and JSONField["price"] > 5 and JSONField["price"] > 15`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	// Should result in AND of two optimized predicates
-	be := expr.GetBinaryExpr()
-	require.NotNil(t, be)
-	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
-
-	// Collect all predicates
-	var predicates []*planpb.Expr
-	var collect func(*planpb.Expr)
-	collect = func(e *planpb.Expr) {
-		if be := e.GetBinaryExpr(); be != nil && be.GetOp() == planpb.BinaryExpr_LogicalAnd {
-			collect(be.GetLeft())
-			collect(be.GetRight())
-		} else {
-			predicates = append(predicates, e)
+// Include fractional values, precision boundaries and non-scalar JSON kinds.
+func jsonRangeRows() []oracleRow {
+	values := []any{nil, true, false, "", "alice", "bob", "electronics", "sports", "zebra", []any{}, map[string]any{},
+		int64(math.MinInt64), int64(math.MaxInt64), int64(9007199254740992), int64(9007199254740993), int64(9007199254740994), int64(9007199254740995), int64(9007199254740996),
+		math.Inf(-1), math.Inf(1), math.NaN(), math.Copysign(0, -1)}
+	for i := int64(-1); i <= 101; i++ {
+		values = append(values, i, float64(i)+0.5)
+	}
+	rows := []oracleRow{{}, {102: map[string]any{}, 103: map[string]any{}}}
+	for _, value := range values {
+		object := map[string]any{"v": value, "price": value, "score": value, "name": value, "age": value, "category": value, "value": value, "count": value, "rating": value, "x": value, "user": map[string]any{"age": value}}
+		for _, scalar := range []any{nil, int64(10), int64(20), int64(21), int64(30)} {
+			rows = append(rows, oracleRow{101: scalar, 102: object, 103: object})
 		}
 	}
-	collect(expr)
-
-	require.Equal(t, 2, len(predicates), "should have two optimized predicates")
-
-	// Check that both are optimized to the stronger bounds
-	var hasInt64, hasJSON bool
-	for _, p := range predicates {
-		if ure := p.GetUnaryRangeExpr(); ure != nil {
-			col := ure.GetColumnInfo()
-			if col.GetDataType() == schemapb.DataType_Int64 {
-				hasInt64 = true
-				require.Equal(t, int64(20), ure.GetValue().GetInt64Val())
-			} else if col.GetDataType() == schemapb.DataType_JSON {
-				hasJSON = true
-				require.Equal(t, int64(15), ure.GetValue().GetInt64Val())
-			}
-		}
-	}
-	require.True(t, hasInt64, "should have optimized Int64Field predicate")
-	require.True(t, hasJSON, "should have optimized JSONField predicate")
+	return rows
 }

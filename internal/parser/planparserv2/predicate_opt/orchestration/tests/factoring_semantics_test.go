@@ -89,11 +89,10 @@ func TestScheduledFactoringLargeResidualExport(t *testing.T) {
 	}
 	result, err := orchestration.Optimize(source, testutil.FactoringSchema(t), func(*planpb.Expr) error { return nil })
 	require.NoError(t, err)
-	require.True(t, proto.Equal(f, result.GetBinaryExpr().Left))
-	term := result.GetBinaryExpr().Right.GetTermExpr()
-	require.NotNil(t, term)
-	require.Len(t, term.Values, 17)
-	for i, value := range term.Values {
-		require.Equal(t, int64(i), value.GetInt64Val())
-	}
+	lower := testutil.FactoringComparison(101, 0)
+	lower.GetUnaryRangeExpr().Op = planpb.OpType_GreaterEqual
+	upper := testutil.FactoringComparison(101, 16)
+	upper.GetUnaryRangeExpr().Op = planpb.OpType_LessEqual
+	expected := testutil.FactoringLogical(planpb.BinaryExpr_LogicalAnd, f, testutil.FactoringLogical(planpb.BinaryExpr_LogicalAnd, lower, upper))
+	require.True(t, proto.Equal(expected, result), "want %s; got %s", expected, result)
 }

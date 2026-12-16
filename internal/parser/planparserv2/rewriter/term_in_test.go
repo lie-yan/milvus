@@ -59,7 +59,7 @@ func buildSchemaHelperForRewriteNullableT(t *testing.T) *typeutil.SchemaHelper {
 	return helper
 }
 
-// --- OR-equals merge tests (all merge to IN, SIMD-optimized) ---
+// OR-equals merge into membership or compact integer ranges.
 
 func TestRewrite_OREquals_ToIN_VarChar_AboveThreshold(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
@@ -74,7 +74,7 @@ func TestRewrite_OREquals_ToIN_VarChar_AboveThreshold(t *testing.T) {
 
 func TestRewrite_OREquals_Merged_VarChar_TwoValues(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// All OR-equals always merge to IN (SIMD-optimized)
+	// Two equalities remain compact as membership.
 	expr, err := parser.ParseExpr(helper, `VarCharField == "a" or VarCharField == "b"`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
@@ -85,7 +85,7 @@ func TestRewrite_OREquals_Merged_VarChar_TwoValues(t *testing.T) {
 
 func TestRewrite_OREquals_Merged_Int_TwoValues(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// All OR-equals always merge to IN (SIMD-optimized)
+	// Two equalities remain compact as membership.
 	expr, err := parser.ParseExpr(helper, `Int64Field == 1 or Int64Field == 2`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
@@ -99,9 +99,9 @@ func TestRewrite_OREquals_Merged_Int_TenValues(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field == 1 or Int64Field == 2 or Int64Field == 3 or Int64Field == 4 or Int64Field == 5 or Int64Field == 6 or Int64Field == 7 or Int64Field == 8 or Int64Field == 9 or Int64Field == 10`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	term := expr.GetTermExpr()
-	require.NotNil(t, term, "10 int OR-equals should merge to IN")
-	require.Equal(t, 10, len(term.GetValues()))
+	column := edgeTestRangeColumn(schemapb.DataType_Int64)
+	expected := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(1)), edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(10)))
+	require.True(t, proto.Equal(expected, expr), "expected %s; got %s", expected, expr)
 }
 
 // --- IN kept tests (no splitting, SIMD-optimized) ---
@@ -414,9 +414,9 @@ func TestRewrite_Or_In_Or_Equal_Union(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field in [1,2,3,4,5,6,7,8,9,10] or Int64Field == 20`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	term := expr.GetTermExpr()
-	require.NotNil(t, term)
-	require.Equal(t, 11, len(term.GetValues()))
+	column := edgeTestRangeColumn(schemapb.DataType_Int64)
+	expected := edgeTestLogical(planpb.BinaryExpr_LogicalOr, edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(1)), edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(10))), edgeTestUnaryRange(column, planpb.OpType_Equal, edgeTestIntValue(20)))
+	require.True(t, proto.Equal(expected, expr), "expected %s; got %s", expected, expr)
 }
 
 func TestRewrite_And_In_With_Range_Filter(t *testing.T) {
@@ -436,9 +436,9 @@ func TestRewrite_Or_In_Union(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field in [1,2,3,4,5,6,7,8,9,10] or Int64Field in [10,11,12,13,14,15,16,17,18,19]`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	term := expr.GetTermExpr()
-	require.NotNil(t, term)
-	require.Equal(t, 19, len(term.GetValues()))
+	column := edgeTestRangeColumn(schemapb.DataType_Int64)
+	expected := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(1)), edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(19)))
+	require.True(t, proto.Equal(expected, expr), "expected %s; got %s", expected, expr)
 }
 
 func TestRewrite_And_In_Intersection(t *testing.T) {
@@ -446,13 +446,9 @@ func TestRewrite_And_In_Intersection(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field in [1,2,3,4,5,6,7,8,9,10] and Int64Field in [5,6,7,8,9,10,11,12,13,14]`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	term := expr.GetTermExpr()
-	require.NotNil(t, term)
-	require.Equal(t, 6, len(term.GetValues()))
-	require.Equal(t, []int64{5, 6, 7, 8, 9, 10}, []int64{
-		term.GetValues()[0].GetInt64Val(), term.GetValues()[1].GetInt64Val(), term.GetValues()[2].GetInt64Val(),
-		term.GetValues()[3].GetInt64Val(), term.GetValues()[4].GetInt64Val(), term.GetValues()[5].GetInt64Val(),
-	})
+	column := edgeTestRangeColumn(schemapb.DataType_Int64)
+	expected := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(5)), edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(10)))
+	require.True(t, proto.Equal(expected, expr), "expected %s; got %s", expected, expr)
 }
 
 func TestRewrite_And_In_IntersectionScalarKinds(t *testing.T) {
@@ -533,13 +529,9 @@ func TestRewrite_And_In_And_NotEqual_RemovesExcludedValue(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field in [1,2,3,4,5,6,7,8,9,10] and Int64Field != 5`, nil)
 	require.NoError(t, err)
-	term := expr.GetTermExpr()
-	require.NotNil(t, term)
-	values := make([]int64, 0, len(term.GetValues()))
-	for _, value := range term.GetValues() {
-		values = append(values, value.GetInt64Val())
-	}
-	require.Equal(t, []int64{1, 2, 3, 4, 6, 7, 8, 9, 10}, values)
+	column := edgeTestRangeColumn(schemapb.DataType_Int64)
+	expected := edgeTestLogical(planpb.BinaryExpr_LogicalOr, edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(1)), edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(4))), edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(6)), edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(10))))
+	require.True(t, proto.Equal(expected, expr), "expected %s; got %s", expected, expr)
 }
 
 func TestRewrite_And_In_And_NotEquals_AllExcluded_ToFalse(t *testing.T) {
@@ -812,8 +804,7 @@ func findUnaryRangeExpr(expr *planpb.Expr, op planpb.OpType) *planpb.UnaryRangeE
 
 // TestTimestamptz_NotEqual_InAndContext verifies that a single != on a
 // Timestamptz field inside an AND expression stays as UnaryRangeExpr.
-// combineAndNotEqualsToNotIn requires 2+ values to merge into NOT(IN),
-// so a single != is left as-is.
+// A single timestamp inequality remains a comparison.
 func TestTimestamptz_NotEqual_InAndContext(t *testing.T) {
 	helper := buildSchemaWithTimestamptz(t)
 
@@ -831,8 +822,7 @@ func TestTimestamptz_NotEqual_InAndContext(t *testing.T) {
 }
 
 // TestTimestamptz_NotEqual_Standalone verifies a standalone != on Timestamptz
-// stays as UnaryRangeExpr (no AND context means combineAndNotEqualsToNotIn
-// is not triggered).
+// stays as UnaryRangeExpr.
 func TestTimestamptz_NotEqual_Standalone(t *testing.T) {
 	helper := buildSchemaWithTimestamptz(t)
 
@@ -847,50 +837,39 @@ func TestTimestamptz_NotEqual_Standalone(t *testing.T) {
 	require.Equal(t, schemapb.DataType_Timestamptz, ure.GetColumnInfo().GetDataType())
 }
 
-// TestTimestamptz_MultipleNotEquals_BecomesTermExpr verifies that multiple
-// != on the same Timestamptz field in an AND context are merged into a
-// single NOT(TermExpr). This confirms that C++ TermExpr.cpp must support
-// TIMESTAMPTZ (which we added in this PR).
-func TestTimestamptz_MultipleNotEquals_BecomesTermExpr(t *testing.T) {
+// Sparse timestamp equalities produce membership; two inequalities already
+// cost fewer logical operations than negated membership.
+func TestTimestamptz_DiscreteComparisonsMerge(t *testing.T) {
 	helper := buildSchemaWithTimestamptz(t)
-
-	// Use 2 != on ts (same field) in an AND.
-	// Both != should be merged into NOT(IN [v1, v2]).
-	expr, err := parser.ParseExpr(helper,
-		`ts != ISO '2025-01-01T00:00:00Z' and ts != ISO '2025-06-01T00:00:00Z'`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-
-	// Should be rewritten to NOT(TermExpr) — which requires C++ TIMESTAMPTZ support.
-	te := findTermExpr(expr)
-	require.NotNil(t, te,
-		"Timestamptz != should be merged into NOT(TermExpr); "+
-			"C++ TermExpr.cpp TIMESTAMPTZ case is required for this to work")
-	require.Equal(t, schemapb.DataType_Timestamptz, te.GetColumnInfo().GetDataType())
-	require.Len(t, te.GetValues(), 2)
-}
-
-// TestTimestamptz_InExpr_ProducesTermExpr verifies that an explicit IN
-// expression on a Timestamptz field produces a TermExpr. Before the C++
-// TIMESTAMPTZ fix, this would have crashed at query time even on master —
-// it was just never tested because no e2e test used IN on Timestamptz
-// and the parser doesn't support `IN [ISO '...']` syntax directly.
-// Instead we test via multiple == OR that get merged into IN by the rewriter.
-func TestTimestamptz_InExpr_ProducesTermExpr(t *testing.T) {
-	helper := buildSchemaWithTimestamptz(t)
-
-	// 2 == on the same Timestamptz field in OR -> merged to IN by combineOrEqualsToIn
-	expr, err := parser.ParseExpr(helper,
-		`ts == ISO '2025-01-01T00:00:00Z' or ts == ISO '2025-06-01T00:00:00Z'`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-
-	te := findTermExpr(expr)
-	require.NotNil(t, te,
-		"OR of Timestamptz == should be merged into TermExpr (IN)")
-	require.Equal(t, schemapb.DataType_Timestamptz, te.GetColumnInfo().GetDataType())
-	require.Len(t, te.GetValues(), 2,
-		"IN should contain both timestamp values")
+	for _, tc := range []struct {
+		query string
+		op    planpb.OpType
+	}{
+		{`ts != ISO '2025-01-01T00:00:00Z' and ts != ISO '2025-06-01T00:00:00Z'`, planpb.OpType_NotEqual},
+		{`ts == ISO '2025-01-01T00:00:00Z' or ts == ISO '2025-06-01T00:00:00Z'`, planpb.OpType_Equal},
+	} {
+		expr, err := parser.ParseExpr(helper, tc.query, nil)
+		require.NoError(t, err)
+		if tc.op == planpb.OpType_NotEqual {
+			conjunction := expr.GetBinaryExpr()
+			require.NotNil(t, conjunction)
+			require.Equal(t, planpb.BinaryExpr_LogicalAnd, conjunction.Op)
+			for i, child := range []*planpb.Expr{conjunction.Left, conjunction.Right} {
+				comparison := child.GetUnaryRangeExpr()
+				require.NotNil(t, comparison)
+				require.Equal(t, planpb.OpType_NotEqual, comparison.Op)
+				require.True(t, proto.Equal(&planpb.ColumnInfo{FieldId: 102, DataType: schemapb.DataType_Timestamptz}, comparison.ColumnInfo))
+				require.Equal(t, []int64{1735689600000000, 1748736000000000}[i], comparison.Value.GetInt64Val())
+			}
+			continue
+		}
+		term := expr.GetTermExpr()
+		require.NotNil(t, term)
+		require.Equal(t, schemapb.DataType_Timestamptz, term.GetColumnInfo().GetDataType())
+		require.Len(t, term.GetValues(), 2)
+		require.Equal(t, int64(1735689600000000), term.GetValues()[0].GetInt64Val())
+		require.Equal(t, int64(1748736000000000), term.GetValues()[1].GetInt64Val())
+	}
 }
 
 // TestGeometryAndText_BlockedAtParser verifies that Geometry and Text fields

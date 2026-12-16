@@ -41,7 +41,7 @@ func checkNodeSanity(node Expression) error {
 		if e.form == In {
 			target := e.arguments[0].Type()
 			for _, candidate := range e.arguments[1:] {
-				if !target.EqualIgnoringOuterNullability(candidate.Type()) {
+				if !target.AcceptsAlternative(candidate.Type()) {
 					return invalid()
 				}
 			}

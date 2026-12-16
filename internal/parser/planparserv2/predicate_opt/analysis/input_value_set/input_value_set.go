@@ -27,7 +27,11 @@ func NewInputValueSet(typ *semantics.Type, nonNullValues value_set.ValueSet, inc
 	assertions.True(typ != nil, "expected a constructed Type")
 	assertions.True(nonNullValues != nil, "expected a constructed value set")
 	switch typ.Kind() {
-	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
+	case semantics.UnionKind:
+		if !typ.IsJSONNumeric() {
+			return nil, analysis.NewError(analysis.Unsupported, "input value set: unsupported union universe", nil)
+		}
+	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
 	default:
 		return nil, analysis.NewError(analysis.Unsupported, "input value set: outcome universe must be scalar", nil)
 	}

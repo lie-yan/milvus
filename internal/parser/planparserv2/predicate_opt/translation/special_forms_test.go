@@ -99,16 +99,16 @@ func TestSpecialFormRefusals(t *testing.T) {
 		{ColumnInfo: path, Values: []*planpb.GenericValue{value}},
 		{ColumnInfo: column, Values: []*planpb.GenericValue{{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{1}}}, nil}},
 	} {
-		result, err := translator.translateTerm(node, nil)
+		result, err := translator.translateTerm(&planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: node}}, nil)
 		require.Nil(t, result)
 		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	}
 	for _, node := range []*planpb.NullExpr{{ColumnInfo: path, Op: planpb.NullExpr_IsNull}, {ColumnInfo: column, Op: planpb.NullExpr_NullOp(99)}} {
-		result, err := translator.translateNull(node, nil)
+		result, err := translator.translateNull(&planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: node}}, nil)
 		require.Nil(t, result)
 		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	}
-	result, err := translator.translateTerm(&planpb.TermExpr{TemplateVariableName: "values"}, nil)
+	result, err := translator.translateTerm(&planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{TemplateVariableName: "values"}}}, nil)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 }

@@ -18,6 +18,9 @@ func coversUniverse(typ *semantics.Type, count uint64) bool {
 			return false
 		}
 		return count == uint64(1)<<width
+	case schemapb.DataType_Timestamptz:
+		// Signed microseconds have 2^64 possible values, more than count can hold.
+		return false
 	case schemapb.DataType_Float, schemapb.DataType_Double:
 		width, _ := typ.FloatWidth()
 		// Remove all NaN bit patterns, add one canonical NaN, and merge signed

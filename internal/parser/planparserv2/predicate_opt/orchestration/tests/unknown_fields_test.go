@@ -212,8 +212,8 @@ func TestUnknownExprVariantRefusal(t *testing.T) {
 	candidate, err := orchestration.Optimize(source, helper, validate)
 	require.Nil(t, candidate)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-	require.Contains(t, err.Error(), "predicate orchestration: import")
-	require.Contains(t, err.Error(), "unsupported native variant")
+	require.Contains(t, err.Error(), "predicate translation: type inference")
+	require.Contains(t, err.Error(), "unsupported expression")
 	require.Same(t, source, orchestration.Apply(source, helper, validate))
 	require.True(t, proto.Equal(before, source))
 }

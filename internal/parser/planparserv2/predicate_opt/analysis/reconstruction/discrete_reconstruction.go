@@ -6,7 +6,9 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/facts"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/internal/function_admission"
+	finite "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
@@ -35,9 +37,16 @@ func (r *ScalarReconstructor) reconstructDiscrete(summary *facts.PredicateSummar
 		return utils.Some[expressions.Expression](call)
 	}
 
-	// Admit the target context's equality before constructing a nonempty IN list.
-	// IN stores no context; its consumer must use the same admitted equality semantics.
-	function_admission.ResolveComparisonHandle(r.context, fu.Equal, summary.Operand().Type(), entries[0].Type())
+	// Assert the target equality contract; IN stores no context or comparison handle.
+	if assertions.Enabled {
+		var previous *semantics.Type
+		for _, entry := range entries {
+			if previous == nil || !previous.Equal(entry.Type()) {
+				function_admission.ResolveComparisonHandle(r.context, fu.Equal, summary.Operand().Type(), entry.Type())
+				previous = entry.Type()
+			}
+		}
+	}
 	arguments := make([]expressions.Expression, len(entries)+1)
 	arguments[0] = summary.Operand()
 	for i, entry := range entries {
@@ -50,4 +59,30 @@ func (r *ScalarReconstructor) reconstructDiscrete(summary *facts.PredicateSummar
 	}
 	not := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{in})
 	return utils.Some[expressions.Expression](not)
+}
+
+// Finite storage does not force membership syntax. In discrete ordered domains,
+// compare the membership candidate with normalized adjacent ranges. Keep the
+// raw discrete builder separate so range-point reconstruction cannot recurse.
+func (r *ScalarReconstructor) reconstructFinite(summary *facts.PredicateSummary, set *finite.EquatableValueSet) utils.Optional[expressions.Expression] {
+	entries := set.Values()
+	discrete := r.reconstructDiscrete(summary, entries, set.IsInclusion())
+	candidate, present := discrete.Get()
+	if !present || len(entries) < 2 {
+		return discrete
+	}
+	if _, integer := set.Type().IntegerWidth(); !integer && set.Type().Kind() != schemapb.DataType_Timestamptz {
+		return discrete
+	}
+	ordered, err := set.ToSortedRangeSet()
+	// Never send an empty/universal set to interval reconstruction; the
+	// top-level constant/NULL policy governs those cases.
+	if err != nil || ordered.IsEmpty() || ordered.IsUniversal() {
+		return discrete
+	}
+	alternative, present := r.reconstructRanges(summary, ordered).Get()
+	if present && MeasureExpression(alternative).LessThan(MeasureExpression(candidate)) {
+		return utils.Some(alternative)
+	}
+	return discrete
 }

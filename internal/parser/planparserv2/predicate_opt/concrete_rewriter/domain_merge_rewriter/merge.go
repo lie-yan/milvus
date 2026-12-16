@@ -24,12 +24,6 @@ func mergeSameColumnRegion(operator expressions.LogicalOperator, source expressi
 		if _, literal := child.(*expressions.LiteralExpression); literal {
 			continue
 		}
-		// Merging rebuilds literals from semantic summaries and drops template
-		// provenance. Leave template-sourced atoms intact so exports can keep
-		// their template names and EXPLAIN redaction can elide the values.
-		if containsTemplateLiteral(child) {
-			continue
-		}
 		summary, exact := extractor.Extract(child).Summary().Get()
 		if !exact {
 			continue
@@ -99,30 +93,7 @@ func mergeSameColumnRegion(operator expressions.LogicalOperator, source expressi
 	return result, nil
 }
 
-// Reports whether any literal in the expression carries a template variable
-// name, which exports and redaction must preserve.
-func containsTemplateLiteral(e expressions.Expression) bool {
-	if literal, ok := e.(*expressions.LiteralExpression); ok {
-		return literal.TemplateVariableName() != ""
-	}
-	for _, child := range e.Children() {
-		if containsTemplateLiteral(child) {
-			return true
-		}
-	}
-	return false
-}
-
-// Reports whether candidate is structurally smaller than original, preferring
-// fewer nodes and, on ties, fewer non-literal nodes.
+// Prefers fewer estimated operations, then fewer literals and nodes.
 func strictlySmaller(candidate, original expressions.Expression) bool {
-	c := reconstruction.MeasureExpression(candidate)
-	o := reconstruction.MeasureExpression(original)
-	if c.NodeCount < o.NodeCount {
-		return true
-	}
-	if c.NodeCount > o.NodeCount {
-		return false
-	}
-	return c.NodeCount-c.LiteralOccurrences < o.NodeCount-o.LiteralOccurrences
+	return reconstruction.MeasureExpression(candidate).LessThan(reconstruction.MeasureExpression(original))
 }
