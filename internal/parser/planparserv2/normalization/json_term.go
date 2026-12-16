@@ -2,6 +2,7 @@ package normalization
 
 import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/exprutil"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
@@ -64,7 +65,7 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 			parts = append(parts, newUnaryRangeExpr(
 				columnInfo, planpb.OpType_Equal, value))
 		}
-		return joinMembership(parts)
+		return exprutil.BuildBalancedBinary(planpb.BinaryExpr_LogicalOr, parts)
 	}
 
 	if columnInfo.GetDataType() != schemapb.DataType_JSON {
@@ -126,5 +127,5 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 	if len(parts) == 0 {
 		return original
 	}
-	return joinMembership(parts)
+	return exprutil.BuildBalancedBinary(planpb.BinaryExpr_LogicalOr, parts)
 }

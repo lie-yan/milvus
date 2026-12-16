@@ -28,7 +28,7 @@ Three traversals preserve the existing operation order:
 
 This coverage intentionally preserves the former behavior. Sorting beneath MATCH, calls, or arithmetic is not added by this ownership change. Unbound templates are not the entry contract; empty unbound term placeholders and unsupported leaves remain untouched. Bound values are normalized normally.
 
-The membership builder preserves the previous pairwise OR shape and source order. Its generated leaves are only terms or equalities, so the legacy `foldBinary` constant-folding branches cannot apply. No Boolean folding is part of this package.
+The shared `exprutil.BuildBalancedBinary` membership builder preserves the previous pairwise OR shape and source order. Its generated leaves are only terms or equalities, so the legacy `foldBinary` constant-folding branches cannot apply. No Boolean folding is part of this package.
 
 ## Verification
 

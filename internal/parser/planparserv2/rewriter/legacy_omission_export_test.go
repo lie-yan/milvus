@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/exprutil"
 	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
@@ -46,7 +47,7 @@ func OmitLegacyRulesForTest(t testing.TB, ids ...string) map[string]int {
 		case "C17":
 			patch = mockey.Mock(foldBinary).To(func(op planpb.BinaryExpr_BinaryOp, parts []*planpb.Expr) *planpb.Expr {
 				calls[id]++
-				return buildBalancedBinary(op, parts)
+				return exprutil.BuildBalancedBinary(op, parts)
 			}).Build()
 		default:
 			t.Fatalf("no isolated omission hook for %s", id)
@@ -74,11 +75,11 @@ func TestLegacyOmissionTailStructure(t *testing.T) {
 				}
 				snapshot := proto.Clone(chain)
 				// C18, C19, C20 preserve order when visited operands expose a new chain.
-				require.Equal(t, leaves, flattenLogicalExpr(chain.GetBinaryExpr()))
-				nested := buildBalancedBinary(op, leaves[1:])
+				require.Equal(t, leaves, exprutil.FlattenLogicalExpr(chain.GetBinaryExpr()))
+				nested := exprutil.BuildBalancedBinary(op, leaves[1:])
 				require.Equal(t, leaves, spliceLogicalParts([]*planpb.Expr{leaves[0], nested}, op))
 				require.Equal(t, leaves, appendFlattened([]*planpb.Expr{leaves[0]}, nested, op))
-				legacy := buildBalancedBinary(op, leaves)
+				legacy := exprutil.BuildBalancedBinary(op, leaves)
 				validations := 0
 				candidate, err := builtin.Optimize(chain, schema, func(*planpb.Expr) error { validations++; return nil })
 				require.NoError(t, err)
@@ -86,7 +87,7 @@ func TestLegacyOmissionTailStructure(t *testing.T) {
 				require.True(t, proto.Equal(snapshot, chain))
 				for _, result := range []*planpb.Expr{legacy, candidate} {
 					require.LessOrEqual(t, treeDepth(result), bits.Len(uint(n-1))+1)
-					actual := flattenLogicalExpr(result.GetBinaryExpr())
+					actual := exprutil.FlattenLogicalExpr(result.GetBinaryExpr())
 					require.Len(t, actual, n)
 					for i := range leaves {
 						require.True(t, proto.Equal(leaves[i], actual[i]), "operand %d", i)
@@ -100,13 +101,13 @@ func TestLegacyOmissionTailStructure(t *testing.T) {
 func TestLegacyOmissionTailTemplateAndMixedBoundary(t *testing.T) {
 	a, b, c := newAlwaysTrueExpr(), newAlwaysFalseExpr(), newAlwaysTrueExpr()
 	b.IsTemplate = true
-	mixed := buildBalancedBinary(planpb.BinaryExpr_LogicalOr, []*planpb.Expr{b, c})
+	mixed := exprutil.BuildBalancedBinary(planpb.BinaryExpr_LogicalOr, []*planpb.Expr{b, c})
 	parts := []*planpb.Expr{a, mixed}
 	require.Equal(t, parts, spliceLogicalParts(parts, planpb.BinaryExpr_LogicalAnd))
 	require.Equal(t, parts, appendFlattened([]*planpb.Expr{a}, mixed, planpb.BinaryExpr_LogicalAnd))
-	balanced := BalanceLogicalExpr(buildBalancedBinary(planpb.BinaryExpr_LogicalAnd, parts))
+	balanced := exprutil.BalanceLogicalExpr(exprutil.BuildBalancedBinary(planpb.BinaryExpr_LogicalAnd, parts))
 	require.True(t, balanced.IsTemplate)
-	require.Equal(t, parts, flattenLogicalExpr(balanced.GetBinaryExpr()))
+	require.Equal(t, parts, exprutil.FlattenLogicalExpr(balanced.GetBinaryExpr()))
 	// Pre-binding balancing must keep constants and the template-bearing node.
 	require.Same(t, mixed, balanced.GetBinaryExpr().Right)
 }
@@ -121,7 +122,7 @@ func TestLegacyOmissionScopedCallers(t *testing.T) {
 				if op == planpb.BinaryExpr_LogicalOr {
 					left, right = planpb.OpType_Equal, planpb.OpType_Equal
 				}
-				body := buildBalancedBinary(op, []*planpb.Expr{
+				body := exprutil.BuildBalancedBinary(op, []*planpb.Expr{
 					newUnaryRangeExpr(column, left, &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 1}}),
 					newUnaryRangeExpr(column, right, &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 4}}),
 				})

@@ -11,6 +11,7 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/exprutil"
 	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -181,7 +182,7 @@ func TestRewriteOrRangeUnionKeepsColumnsAndJSONKindsSeparate(t *testing.T) {
 		parts = append(parts, edgeTestBinaryRange(first, edgeTestStringValue(bounds[0]), edgeTestStringValue(bounds[1])))
 	}
 	source := orUnionChain(parts...)
-	want := rewriter.BalanceLogicalExpr(proto.CloneOf(source))
+	want := exprutil.BalanceLogicalExpr(proto.CloneOf(source))
 	output := rewriter.RewriteExprWithConfig(source, true)
 	require.True(t, proto.Equal(want, output), "OR, paths, types and every bound must survive")
 	got, err := builtin.Optimize(output, rangeUnionSchema(t, first), func(*planpb.Expr) error { return nil })
