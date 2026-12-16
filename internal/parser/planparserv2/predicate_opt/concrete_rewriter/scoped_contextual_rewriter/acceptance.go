@@ -66,7 +66,7 @@ func (a *rewriteAttempt) checkAttempt() error {
 }
 
 // Validates a completed result against the already checked attempt, returning the
-// result's structural size measured during this walk.
+// result's size and operation estimate measured during this walk.
 func (a *rewriteAttempt) validateResult(result rewriteResult) (reconstruction.ExpressionSize, error) {
 	if result.owner != a || result.rule == nil || result.expression == nil || !result.expression.Type().Equal(a.source.Type()) {
 		return reconstruction.ExpressionSize{}, invalidAttempt("foreign or incomplete result")
@@ -81,6 +81,7 @@ func (a *rewriteAttempt) validateResult(result rewriteResult) (reconstruction.Ex
 		if after == nil || !before.Type().Equal(after.Type()) {
 			return invalidAttempt("changed result Type")
 		}
+		size.EstimatedOperations += reconstruction.EstimateNodeOperations(after)
 		size.NodeCount++
 		switch typed := after.(type) {
 		case *expressions.LiteralExpression:
@@ -166,7 +167,7 @@ func (a *rewriteAttempt) accept(result rewriteResult) (utils.Optional[expression
 		return absent, nil
 	}
 	before := reconstruction.MeasureExpression(a.source)
-	if after.NodeCount > before.NodeCount || (after.NodeCount == before.NodeCount && after.NodeCount-after.LiteralOccurrences >= before.NodeCount-before.LiteralOccurrences) {
+	if !after.LessThan(before) {
 		return absent, nil
 	}
 	return utils.Some(result.expression), nil

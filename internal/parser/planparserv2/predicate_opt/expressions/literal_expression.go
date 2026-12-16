@@ -18,7 +18,7 @@ type LiteralExpression struct {
 	// Shared immutable semantic value.
 	value *semantics.Value
 	// Optional name of the expression template the value was filled from; kept
-	// so exports can reattach the template for EXPLAIN redaction.
+	// so unchanged exports can reattach it. Rewrites may consume this metadata.
 	templateVariableName string
 }
 

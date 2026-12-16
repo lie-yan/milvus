@@ -2,6 +2,8 @@ package rewriter_test
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"math/rand"
 	"sort"
 	"strings"
@@ -15,13 +17,16 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
+	extraction "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/fact_extraction"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/reconstruction"
 	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
 	merge "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/domain_merge_rewriter"
+	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/scoped_contextual_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	typedrewriter "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/translation"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -70,6 +75,8 @@ func scalarOmissionGroups() map[string][]string {
 // ThreeValuedLogicOp::Not implement. A NULL column makes a comparison UNKNOWN.
 // Comparing the full TRUE/FALSE/UNKNOWN value (not only the rows that pass a
 // WHERE) is what makes an equivalence safe under an outer NOT.
+// Floating comparisons follow IEEE semantics and IN uses equality. This oracle
+// intentionally does not model the native binary-search NaN membership bug.
 // ---------------------------------------------------------------------------
 
 type tri int8
@@ -121,8 +128,8 @@ func boolTri(b bool) tri {
 	return triFalse
 }
 
-// oracleRow maps field ID to a Go value (int64, float64, string, bool); a
-// missing or nil entry is NULL.
+// Rows map field IDs to scalar values or JSON objects (map[string]any).
+// Missing or nil entries are NULL.
 type oracleRow map[int64]any
 
 // compareLiteral returns -1/0/1 comparing a row value with a literal.
@@ -148,12 +155,18 @@ func compareLiteral(t testing.TB, v any, lit *planpb.GenericValue) int {
 			}
 			return 0
 		case *planpb.GenericValue_FloatVal:
-			return cmpFloat(float64(x), l.FloatVal)
+			if math.IsInf(l.FloatVal, 0) {
+				return -int(math.Copysign(1, l.FloatVal))
+			}
+			return new(big.Rat).SetInt64(x).Cmp(new(big.Rat).SetFloat64(l.FloatVal))
 		}
 	case float64:
 		switch l := lit.GetVal().(type) {
 		case *planpb.GenericValue_Int64Val:
-			return cmpFloat(x, float64(l.Int64Val))
+			if math.IsInf(x, 0) {
+				return int(math.Copysign(1, x))
+			}
+			return new(big.Rat).SetFloat64(x).Cmp(new(big.Rat).SetInt64(l.Int64Val))
 		case *planpb.GenericValue_FloatVal:
 			return cmpFloat(x, l.FloatVal)
 		}
@@ -177,6 +190,12 @@ func compareLiteral(t testing.TB, v any, lit *planpb.GenericValue) int {
 }
 
 func evalCompare(t testing.TB, op planpb.OpType, v any, lit *planpb.GenericValue) tri {
+	// IEEE unordered comparisons are false except !=. Do not derive equality
+	// from !(a < b) && !(a > b): that would make NaN match every IN entry.
+	rowFloat, rowIsFloat := v.(float64)
+	if rowIsFloat && math.IsNaN(rowFloat) || math.IsNaN(lit.GetFloatVal()) {
+		return boolTri(op == planpb.OpType_NotEqual)
+	}
 	if op == planpb.OpType_PrefixMatch {
 		return boolTri(strings.HasPrefix(v.(string), lit.GetStringVal()))
 	}
@@ -197,6 +216,45 @@ func evalCompare(t testing.TB, op planpb.OpType, v any, lit *planpb.GenericValue
 	}
 	t.Fatalf("oracle: unsupported op %v", op)
 	return triUnknown
+}
+
+// JSON path access and contextual type checks are independent of inference and sets.
+func oracleColumnValue(row oracleRow, column *planpb.ColumnInfo) any {
+	value := row[column.GetFieldId()]
+	if column.GetDataType() == schemapb.DataType_JSON {
+		for _, key := range column.GetNestedPath() {
+			object, ok := value.(map[string]any)
+			if !ok {
+				return nil
+			}
+			value = object[key]
+		}
+	}
+	return value
+}
+
+func evalColumnCompare(t testing.TB, column *planpb.ColumnInfo, op planpb.OpType, value any, literal *planpb.GenericValue) tri {
+	if value == nil {
+		return triUnknown
+	}
+	if column.GetDataType() == schemapb.DataType_JSON {
+		compatible := false
+		switch value.(type) {
+		case int64, float64:
+			switch literal.GetVal().(type) {
+			case *planpb.GenericValue_Int64Val, *planpb.GenericValue_FloatVal:
+				compatible = true
+			}
+		case string:
+			_, compatible = literal.GetVal().(*planpb.GenericValue_StringVal)
+		case bool:
+			_, compatible = literal.GetVal().(*planpb.GenericValue_BoolVal)
+		}
+		if !compatible {
+			return triUnknown
+		}
+	}
+	return evalCompare(t, op, value, literal)
 }
 
 // evalOracle evaluates e on row.
@@ -234,15 +292,15 @@ func evalOracle(t testing.TB, e *planpb.Expr, row oracleRow, counter *int) tri {
 	case *planpb.Expr_UnaryRangeExpr:
 		leaf()
 		u := real.UnaryRangeExpr
-		v := row[u.GetColumnInfo().GetFieldId()]
+		v := oracleColumnValue(row, u.GetColumnInfo())
 		if v == nil {
 			return triUnknown
 		}
-		return evalCompare(t, u.GetOp(), v, u.GetValue())
+		return evalColumnCompare(t, u.GetColumnInfo(), u.GetOp(), v, u.GetValue())
 	case *planpb.Expr_BinaryRangeExpr:
 		leaf()
 		b := real.BinaryRangeExpr
-		v := row[b.GetColumnInfo().GetFieldId()]
+		v := oracleColumnValue(row, b.GetColumnInfo())
 		if v == nil {
 			return triUnknown
 		}
@@ -253,20 +311,19 @@ func evalOracle(t testing.TB, e *planpb.Expr, row oracleRow, counter *int) tri {
 		if b.GetUpperInclusive() {
 			hi = planpb.OpType_LessEqual
 		}
-		return triAnd(evalCompare(t, lo, v, b.GetLowerValue()), evalCompare(t, hi, v, b.GetUpperValue()))
+		return triAnd(evalColumnCompare(t, b.GetColumnInfo(), lo, v, b.GetLowerValue()), evalColumnCompare(t, b.GetColumnInfo(), hi, v, b.GetUpperValue()))
 	case *planpb.Expr_TermExpr:
 		leaf()
 		te := real.TermExpr
-		v := row[te.GetColumnInfo().GetFieldId()]
+		v := oracleColumnValue(row, te.GetColumnInfo())
 		if v == nil {
 			return triUnknown
 		}
+		result := triFalse
 		for _, val := range te.GetValues() {
-			if compareLiteral(t, v, val) == 0 {
-				return triTrue
-			}
+			result = triOr(result, evalColumnCompare(t, te.GetColumnInfo(), planpb.OpType_Equal, v, val))
 		}
-		return triFalse
+		return result
 	case *planpb.Expr_NullExpr:
 		leaf()
 		isNull := row[real.NullExpr.GetColumnInfo().GetFieldId()] == nil
@@ -1027,4 +1084,131 @@ func countScopePredicate(root, needle *planpb.Expr) int {
 	}
 	visit(root.ProtoReflect())
 	return count
+}
+
+// Check each layer independently against IEEE/equality-based truth, not native
+// binary-search membership. The known downstream NaN bug is not this oracle.
+func checkFloatingLogicalStages(t *testing.T, source *planpb.Expr, schema *typeutil.SchemaHelper, rows []oracleRow, want []tri, singleColumn bool) map[string]*planpb.Expr {
+	t.Helper()
+	snapshot := proto.Clone(source)
+	context := runtime.SharedFunctionContext()
+	root, err := translation.NewTranslator(schema, context).FromExpr(source, nil)
+	require.NoError(t, err)
+	require.NoError(t, expressions.CheckSanity(root))
+	outputs := map[string]*planpb.Expr{"source": source}
+	export := func(name string, candidate expressions.Expression) {
+		require.True(t, root.Type().Equal(candidate.Type()), name)
+		require.NoError(t, expressions.CheckSanity(candidate), name)
+		for i, row := range rows {
+			require.Equal(t, want[i], evalFloatingTyped(t, candidate, row), "%s typed row=%v", name, row)
+		}
+		result, err := candidate.ToExpr()
+		if err != nil {
+			// Existing export limitation: NaN membership literals may remain
+			// after a standalone pass. Check their typed logical outcome above.
+			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+			require.ErrorContains(t, err, "NaN IN predicate literal is unsupported")
+			return
+		}
+		outputs[name] = result
+	}
+	summary, exact := extraction.NewScalarExtractor(context).Extract(root).Summary().Get()
+	require.Equal(t, singleColumn, exact, "single-column fixtures must have exact summaries")
+	if exact {
+		for i, row := range rows {
+			truth := semantics.False
+			if row[101] == nil {
+				var present bool
+				truth, present = summary.NullTruth().Get()
+				require.True(t, present)
+			} else {
+				value := semantics.NewFloat(summary.Operand().Type().WithNullability(false), row[101].(float64))
+				if summary.TrueSet().NonNullValues().Contains(value) {
+					truth = semantics.True
+				} else if summary.NullSet().NonNullValues().Contains(value) {
+					truth = semantics.Null
+				}
+			}
+			expected := map[tri]semantics.TruthValue{triFalse: semantics.False, triTrue: semantics.True, triUnknown: semantics.Null}[want[i]]
+			require.Equal(t, expected, truth, "extraction row=%v", row)
+		}
+		if rebuilt, present := reconstruction.NewScalarReconstructor(context).Reconstruct(summary).Get(); present {
+			export("reconstruction", rebuilt)
+		}
+	}
+	flat, err := typedrewriter.NewExpressionTreeRewriter[struct{}](cr.NewLogicalFlatteningRewriter()).Rewrite(root, struct{}{})
+	require.NoError(t, err)
+	for name, rule := range map[string]typedrewriter.ExpressionRewriter[struct{}]{
+		"domain_merge":      merge.NewDomainMergeRewriter(context),
+		"scoped_contextual": scoped.NewScopedContextualRewriter(context),
+	} {
+		candidate, err := typedrewriter.NewExpressionTreeRewriter[struct{}](rule).Rewrite(flat, struct{}{})
+		require.NoError(t, err, name)
+		export(name, candidate)
+	}
+	validations := 0
+	var validated *planpb.Expr
+	candidate, err := builtin.Optimize(source, schema, func(e *planpb.Expr) error { validations++; validated = e; return nil })
+	if err != nil {
+		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+		require.ErrorContains(t, err, "NaN IN predicate literal is unsupported")
+		require.Zero(t, validations)
+		require.Nil(t, candidate)
+		require.Same(t, source, builtin.Apply(source, schema, func(*planpb.Expr) error { t.Fatal("refused export reached validation"); return nil }))
+		outputs["fallback"] = source
+	} else {
+		require.Equal(t, 1, validations)
+		require.Same(t, validated, candidate)
+		outputs["pipeline"] = candidate
+	}
+	for name, result := range outputs {
+		for i, row := range rows {
+			require.Equal(t, want[i], evalOracle(t, result, row, nil), "%s row=%v result=%v", name, row, result)
+		}
+	}
+	require.True(t, proto.Equal(snapshot, source), "attempt mutated source")
+	return outputs
+}
+
+// Evaluate NaN-containing typed IN directly because its native export currently
+// refuses. Other atoms use the independent plan oracle, never scalar summaries.
+func evalFloatingTyped(t *testing.T, node expressions.Expression, row oracleRow) tri {
+	t.Helper()
+	if logical, ok := node.(*expressions.LogicalExpression); ok {
+		if logical.Operator() == expressions.Not {
+			return triNot(evalFloatingTyped(t, logical.ChildAt(0), row))
+		}
+		result := triTrue
+		if logical.Operator() == expressions.Or {
+			result = triFalse
+		}
+		for _, child := range logical.Children() {
+			value := evalFloatingTyped(t, child, row)
+			if logical.Operator() == expressions.And {
+				result = triAnd(result, value)
+			} else {
+				result = triOr(result, value)
+			}
+		}
+		return result
+	}
+	if in, ok := node.(*expressions.SpecialFormExpression); ok && in.Form() == expressions.In {
+		ref, ok := in.ChildAt(0).(*expressions.ReferenceExpression)
+		require.True(t, ok)
+		value := row[ref.FieldID()]
+		if value == nil {
+			return triUnknown
+		}
+		for _, child := range in.Children()[1:] {
+			literal, ok := child.(*expressions.LiteralExpression)
+			require.True(t, ok)
+			if value.(float64) == literal.Value().Float() {
+				return triTrue
+			}
+		}
+		return triFalse
+	}
+	plan, err := node.ToExpr()
+	require.NoError(t, err)
+	return evalOracle(t, plan, row, nil)
 }

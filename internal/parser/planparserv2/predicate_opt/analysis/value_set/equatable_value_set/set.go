@@ -28,7 +28,7 @@ type EquatableValueSet struct {
 func newEquatableValueSet(typ *semantics.Type, elements []*semantics.Value, inclusion bool) (*EquatableValueSet, error) {
 	assertions.True(typ != nil, "expected a constructed Type")
 	switch typ.Kind() {
-	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64,
+	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz,
 		schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
 	default:
 		return nil, analysis.NewError(analysis.Unsupported, "value set: unsupported scalar domain", nil)

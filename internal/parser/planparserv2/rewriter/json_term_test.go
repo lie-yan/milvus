@@ -49,8 +49,7 @@ func TestRewriteJSONMixedOrEqualsDoesNotRecombineTypes(t *testing.T) {
 	require.NoError(t, err)
 
 	assertHomogeneousTerms(t, expr)
-	require.Equal(t, map[string]int{"int64": 2, "string": 2},
-		collectMembershipKinds(expr))
+	require.Equal(t, map[string]int{"int64": 2, "string": 2}, collectMembershipKinds(expr))
 }
 
 func TestRewriteJSONCrossTypeInWithNotEqualKeepsBothPredicates(t *testing.T) {
@@ -68,15 +67,22 @@ func TestRewriteJSONCrossTypeInWithNotEqualKeepsBothPredicates(t *testing.T) {
 	}
 }
 
-func TestRewriteJSONMixedNotEqualsMergeOnlyWithinType(t *testing.T) {
+func TestRewriteJSONMixedNotEqualsKeepComparisons(t *testing.T) {
 	helper := buildSchemaHelperWithJSON(t)
 	expr, err := parser.ParseExpr(helper,
 		`JSONField["v"] != 1 and JSONField["v"] != 2 and JSONField["v"] != "3" and JSONField["v"] != "4"`, nil)
 	require.NoError(t, err)
 
-	assertHomogeneousTerms(t, expr)
-	require.Equal(t, map[string]int{"int64": 2, "string": 2},
-		collectMembershipKinds(expr))
+	kinds := make(map[string]int)
+	walkExpr(expr, func(e *planpb.Expr) {
+		require.Nil(t, e.GetTermExpr())
+		if comparison := e.GetUnaryRangeExpr(); comparison != nil {
+			require.Equal(t, planpb.OpType_NotEqual, comparison.GetOp())
+			require.Equal(t, []string{"v"}, comparison.GetColumnInfo().GetNestedPath())
+			kinds[testValueKind(comparison.GetValue())]++
+		}
+	})
+	require.Equal(t, map[string]int{"int64": 2, "string": 2}, kinds)
 }
 
 func TestRewriteJSONMixedInRunsWhenOptimizationDisabled(t *testing.T) {

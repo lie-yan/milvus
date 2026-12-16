@@ -57,8 +57,7 @@ func TestOptimizeBoundTemplateMetadata(t *testing.T) {
 	}
 }
 
-// A template IN predicate retains provenance instead of entering domain merges.
-// Removing provenance and normalizing again recovers the literal-only result.
+// Bound IN predicates optimize identically to their literal-only controls.
 func TestOptimizeBoundTemplateInPredicate(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64}}})
 	require.NoError(t, err)
@@ -87,14 +86,8 @@ func TestOptimizeBoundTemplateInPredicate(t *testing.T) {
 				clearTemplateMetadata(plain.ProtoReflect())
 				expected, err := orchestration.Optimize(plain, helper, func(*planpb.Expr) error { return nil })
 				require.NoError(t, err)
-				withoutNames := proto.Clone(candidate).(*planpb.Expr)
-				clearTemplateMetadata(withoutNames.ProtoReflect())
-				normalized, err := orchestration.Optimize(withoutNames, helper, func(*planpb.Expr) error { return nil })
-				require.NoError(t, err)
-				require.True(t, proto.Equal(expected, normalized), "%s, right=%q, singleton=%v", op, rightName, singleton)
-				if !singleton {
-					require.True(t, proto.Equal(source, candidate), "template atoms should bypass domain merging")
-				}
+				require.True(t, proto.Equal(expected, candidate), "%s, right=%q, singleton=%v", op, rightName, singleton)
+				require.False(t, proto.Equal(source, candidate), "bound atoms must participate in domain merging")
 			}
 		}
 	}

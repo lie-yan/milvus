@@ -3,6 +3,7 @@ package translation
 import (
 	"math"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -28,7 +29,11 @@ func translateLiteral(source *planpb.GenericValue, typ *semantics.Type, template
 				return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: integer literal exceeds contextual width")
 			}
 		}
-		value = semantics.NewInteger(typ, payload.Int64Val)
+		if typ.Kind() == schemapb.DataType_Timestamptz {
+			value = semantics.NewTimestamptz(typ, payload.Int64Val)
+		} else {
+			value = semantics.NewInteger(typ, payload.Int64Val)
+		}
 	case *planpb.GenericValue_FloatVal:
 		assertions.True(payload != nil, "expected a floating-point payload")
 		literal := payload.FloatVal
@@ -57,6 +62,23 @@ func translateLiteral(source *planpb.GenericValue, typ *semantics.Type, template
 // Materializes an inline present value in the field domain, removing only outer nullability.
 func translateInlineLiteral(source *planpb.GenericValue, fieldType *semantics.Type, templateName string) (expressions.Expression, error) {
 	assertions.True(fieldType != nil, "expected a resolved field Type")
+	if fieldType.IsUnion() {
+		var literalType *semantics.Type
+		switch source.GetVal().(type) {
+		case *planpb.GenericValue_Int64Val:
+			literalType = semantics.Int64Type
+		case *planpb.GenericValue_FloatVal:
+			literalType = semantics.Float64Type
+		case *planpb.GenericValue_StringVal:
+			literalType = semantics.NewVarCharType(nil, false)
+		case *planpb.GenericValue_BoolVal:
+			literalType = semantics.BoolType
+		}
+		if literalType == nil || !fieldType.AcceptsAlternative(literalType) {
+			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: literal is outside contextual union")
+		}
+		return translateLiteral(source, literalType, templateName)
+	}
 	return translateLiteral(source, fieldType.WithNullability(false), templateName)
 }
 

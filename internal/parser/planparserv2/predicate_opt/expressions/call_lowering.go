@@ -6,6 +6,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
@@ -17,11 +18,15 @@ func (e *CallExpression) exportComparison(operator functionutils.OperatorType) (
 	left, right := e.arguments[0], e.arguments[1]
 	typ := left.Type()
 	if assertions.Enabled {
-		assertions.True(typ.EqualIgnoringOuterNullability(right.Type()), "expected matching comparison domains")
+		assertions.True(typ.EqualIgnoringOuterNullability(right.Type()) || functions.IsUnionNumericComparison(operator, typ, right.Type()), "expected compatible comparison domains")
 		assertions.True(e.typ.Equal(semantics.BoolType.WithNullability(left.Type().Nullable() || right.Type().Nullable())), "expected native comparison result Type")
 	}
 	switch typ.Kind() {
-	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double:
+	case semantics.UnionKind:
+		if !functions.IsUnionNumericComparison(operator, typ, right.Type()) {
+			return nil, unsupportedCall("unsupported union comparison")
+		}
+	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz, schemapb.DataType_Float, schemapb.DataType_Double:
 	case schemapb.DataType_Bool:
 		if operator != functionutils.Equal && operator != functionutils.NotEqual {
 			return nil, unsupportedCall("ordered Bool comparison is unsupported")
@@ -30,51 +35,83 @@ func (e *CallExpression) exportComparison(operator functionutils.OperatorType) (
 	default:
 		return nil, unsupportedCall("comparison domain has no native mapping")
 	}
+	left, right, operator = normalizeComparisonOperands(left, right, operator)
 	op := map[functionutils.OperatorType]planpb.OpType{
 		functionutils.Equal: planpb.OpType_Equal, functionutils.NotEqual: planpb.OpType_NotEqual,
 		functionutils.LessThan: planpb.OpType_LessThan, functionutils.LessThanOrEqual: planpb.OpType_LessEqual,
 		functionutils.GreaterThan: planpb.OpType_GreaterThan, functionutils.GreaterThanOrEqual: planpb.OpType_GreaterEqual,
 	}[operator]
-	if _, ok := left.(*LiteralExpression); ok {
-		left, right = right, left
-		switch op {
-		case planpb.OpType_LessThan:
-			op = planpb.OpType_GreaterThan
-		case planpb.OpType_LessEqual:
-			op = planpb.OpType_GreaterEqual
-		case planpb.OpType_GreaterThan:
-			op = planpb.OpType_LessThan
-		case planpb.OpType_GreaterEqual:
-			op = planpb.OpType_LessEqual
-		}
-	}
-	if arithmetic, ok := left.(*CallExpression); ok {
+	switch operand := left.(type) {
+	case *CallExpression:
 		literal, ok := right.(*LiteralExpression)
 		if !ok {
 			return nil, unsupportedCall("computed comparison requires a literal")
 		}
-		return arithmetic.exportArithmeticComparison(op, literal)
-	}
-	reference, ok := left.(*ReferenceExpression)
-	if !ok {
+		return operand.exportArithmeticComparison(op, literal)
+	case *ReferenceExpression:
+		switch other := right.(type) {
+		case *ReferenceExpression:
+			return exportReferenceComparison(operand, other, op)
+		case *LiteralExpression:
+			return exportReferenceLiteralComparison(operand, other, operator, op)
+		default:
+			return nil, unsupportedCall("comparison operand has no supported native shape")
+		}
+	default:
 		return nil, unsupportedCall("comparison requires a plain reference")
 	}
-	column := reference.ColumnInfo()
-	if len(column.NestedPath) != 0 || column.IsElementLevel {
-		return nil, unsupportedCall("path and element-level comparisons are unsupported")
+}
+
+// Moves a left literal to the right and reverses the operator without changing the source operands.
+func normalizeComparisonOperands(left, right Expression, operator functionutils.OperatorType) (Expression, Expression, functionutils.OperatorType) {
+	if _, ok := left.(*LiteralExpression); !ok {
+		return left, right, operator
 	}
-	switch operand := right.(type) {
-	case *ReferenceExpression:
-		other := operand.ColumnInfo()
-		if len(other.NestedPath) != 0 || other.IsElementLevel {
+	switch operator {
+	case functionutils.LessThan:
+		operator = functionutils.GreaterThan
+	case functionutils.LessThanOrEqual:
+		operator = functionutils.GreaterThanOrEqual
+	case functionutils.GreaterThan:
+		operator = functionutils.LessThan
+	case functionutils.GreaterThanOrEqual:
+		operator = functionutils.LessThanOrEqual
+	}
+	return right, left, operator
+}
+
+// Encodes comparisons between two plain scalar columns.
+func exportReferenceComparison(left, right *ReferenceExpression, op planpb.OpType) (*planpb.Expr, error) {
+	for _, reference := range []*ReferenceExpression{left, right} {
+		column := reference.GetExpr().GetColumnExpr().Info
+		if len(column.NestedPath) != 0 || column.IsElementLevel {
 			return nil, unsupportedCall("path and element-level comparisons are unsupported")
 		}
-		return &planpb.Expr{Expr: &planpb.Expr_CompareExpr{CompareExpr: &planpb.CompareExpr{LeftColumnInfo: column, RightColumnInfo: other, Op: op}}}, nil
-	case *LiteralExpression:
-		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: op, Value: operand.Value().GetGenericValue(), TemplateVariableName: operand.TemplateVariableName()}}}, nil
-	default:
-		return nil, unsupportedCall("comparison operand has no supported native shape")
+		if reference.Type().IsUnion() {
+			return nil, unsupportedCall("union comparison requires a JSON path")
+		}
 	}
+	return &planpb.Expr{Expr: &planpb.Expr_CompareExpr{CompareExpr: &planpb.CompareExpr{LeftColumnInfo: left.ColumnInfo(), RightColumnInfo: right.ColumnInfo(), Op: op}}}, nil
+}
+
+// Encodes a literal bound on a scalar column or a supported contextual JSON path.
+func exportReferenceLiteralComparison(reference *ReferenceExpression, literal *LiteralExpression, operator functionutils.OperatorType, op planpb.OpType) (*planpb.Expr, error) {
+	column := reference.GetExpr().GetColumnExpr().Info
+	jsonPath := column.DataType == schemapb.DataType_JSON && len(column.NestedPath) != 0 && !column.IsElementLevel
+	if column.IsElementLevel || (len(column.NestedPath) != 0 && !jsonPath && !reference.isIndexedArrayElement()) {
+		return nil, unsupportedCall("path and element-level comparisons are unsupported")
+	}
+	if jsonPath {
+		domain := reference.Type()
+		supported := domain.IsJSONNumeric() && functions.IsUnionNumericComparison(operator, domain, literal.Type()) ||
+			(domain.Kind() == schemapb.DataType_Bool || domain.Kind() == schemapb.DataType_VarChar) && functions.IsScalarComparison(operator, domain, literal.Type())
+		if !supported {
+			return nil, unsupportedCall("unsupported contextual JSON comparison domain")
+		}
+	} else if reference.Type().IsUnion() {
+		return nil, unsupportedCall("union comparison requires a JSON path")
+	}
+	return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: reference.ColumnInfo(), Op: op, Value: literal.Value().GetGenericValue(), TemplateVariableName: literal.TemplateVariableName()}}}, nil
 }
 
 // Reports a valid call outside the native encoding subset.

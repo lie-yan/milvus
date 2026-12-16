@@ -36,7 +36,7 @@ func parseArrayFloat32Plan(t *testing.T, helper *typeutil.SchemaHelper, filter s
 	return expr
 }
 
-func TestRewriteArrayFloat32IndexUsesInOptimizations(t *testing.T) {
+func TestRewriteArrayFloat32IndexMergesMembership(t *testing.T) {
 	helper := arrayFloat32Schema(t)
 	singleton := parseArrayFloat32Plan(t, helper, "ArrayFloat32[0] in [1.5]", true).GetUnaryRangeExpr()
 	require.NotNil(t, singleton)
@@ -51,11 +51,18 @@ func TestRewriteArrayFloat32IndexUsesInOptimizations(t *testing.T) {
 		{"ArrayFloat32[0] in [1.5, 2.5] OR ArrayFloat32[0] == 3.5", []float64{1.5, 2.5, 3.5}},
 	} {
 		t.Run(tc.filter, func(t *testing.T) {
-			term := parseArrayFloat32Plan(t, helper, tc.filter, true).GetTermExpr()
+			expr := parseArrayFloat32Plan(t, helper, tc.filter, true)
+			term := expr.GetTermExpr()
 			require.NotNil(t, term)
-			require.Equal(t, []string{"0"}, term.GetColumnInfo().GetNestedPath())
-			values := make([]float64, 0, len(term.GetValues()))
-			for _, value := range term.GetValues() {
+			require.Equal(t, int64(201), term.ColumnInfo.FieldId)
+			require.Equal(t, schemapb.DataType_Array, term.ColumnInfo.DataType)
+			require.Equal(t, schemapb.DataType_Float, term.ColumnInfo.ElementType)
+			require.Equal(t, []string{"0"}, term.ColumnInfo.NestedPath)
+			require.True(t, term.ColumnInfo.Nullable)
+			require.False(t, term.ColumnInfo.IsElementLevel)
+			var values []float64
+			for _, value := range term.Values {
+				require.IsType(t, &planpb.GenericValue_FloatVal{}, value.Val)
 				values = append(values, value.GetFloatVal())
 			}
 			require.ElementsMatch(t, tc.values, values)

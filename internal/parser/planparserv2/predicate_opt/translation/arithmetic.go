@@ -17,11 +17,11 @@ func (t *Translator) translateArithmetic(source *planpb.Expr, expectedType *sema
 	if err != nil {
 		return nil, err
 	}
-	left, err := t.FromExpr(node.Left, nil)
+	left, err := t.fromExpr(node.Left, nil, source)
 	if err != nil {
 		return nil, err
 	}
-	right, err := t.FromExpr(node.Right, nil)
+	right, err := t.fromExpr(node.Right, nil, source)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func (t *Translator) translateArithmeticComparison(source *planpb.Expr, expected
 	if err != nil {
 		return nil, err
 	}
-	reference, err := t.translateReference(node.ColumnInfo, nil)
+	reference, err := t.translateReference(node.ColumnInfo, nil, source)
 	if err != nil {
 		return nil, err
 	}

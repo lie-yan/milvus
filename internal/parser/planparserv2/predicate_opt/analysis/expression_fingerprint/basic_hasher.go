@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"hash/maphash"
 	"math"
+	"slices"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -86,6 +87,20 @@ func (e *basicHasher) typ(typ *semantics.Type) {
 	e.uint64(uint64(typ.Kind()))
 	e.boolean(typ.Nullable())
 	switch typ.Kind() {
+	case semantics.UnionKind:
+		digests := make([]uint64, 0, len(typ.Alternatives()))
+		for _, alternative := range typ.Alternatives() {
+			var nested basicHasher
+			nested.init(0)
+			nested.typ(alternative)
+			digests = append(digests, nested.result().digest)
+		}
+		slices.Sort(digests)
+		e.uint64(uint64(len(digests)))
+		for _, digest := range digests {
+			e.uint64(digest)
+		}
+
 	case schemapb.DataType_VarChar:
 		bound, present := typ.MaxBytes()
 		e.boolean(present)

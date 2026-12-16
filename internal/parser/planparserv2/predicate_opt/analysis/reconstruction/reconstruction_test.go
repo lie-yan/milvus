@@ -69,6 +69,8 @@ func contextFor(typ *semantics.Type, ops []fu.OperatorType, calls *int) *fc.Func
 				nan = math.IsNaN(a.Float()) || math.IsNaN(b.Float())
 			} else if _, ok := typ.IntegerWidth(); ok {
 				less, equal = a.Integer() < b.Integer(), a.Integer() == b.Integer()
+			} else if typ.Equal(semantics.TimestamptzType) {
+				less, equal = a.UnixMicros() < b.UnixMicros(), a.UnixMicros() == b.UnixMicros()
 			} else if typ.Equal(semantics.BoolType) {
 				equal = a.Bool() == b.Bool()
 			} else {
@@ -265,5 +267,5 @@ func TestExpressionSize(t *testing.T) {
 	v := literal(t, semantics.NewInteger(semantics.Int64Type, 1))
 	in := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{x, v, v})
 	tree := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{in, in})
-	require.Equal(t, ExpressionSize{NodeCount: 9, LiteralOccurrences: 4, InPredicateEntries: 4}, MeasureExpression(tree))
+	require.Equal(t, ExpressionSize{EstimatedOperations: 7, NodeCount: 9, LiteralOccurrences: 4, InPredicateEntries: 4}, MeasureExpression(tree))
 }

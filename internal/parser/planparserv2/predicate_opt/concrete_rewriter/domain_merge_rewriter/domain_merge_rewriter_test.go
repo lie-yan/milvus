@@ -109,14 +109,14 @@ func TestDomainMergeAnd(t *testing.T) {
 	t.Run("not in and not in", func(t *testing.T) {
 		b := newBuilder(t, ctx, semantics.Int64Type, 101, "Int64Field")
 		source := and(b.notIn(t, literalInt(2), literalInt(1)), b.notIn(t, literalInt(3), literalInt(2)))
-		expected := b.notIn(t, literalInt(1), literalInt(2), literalInt(3))
+		expected := or(b.cmp(t, fu.LessThanOrEqual, literalInt(0)), b.cmp(t, fu.GreaterThanOrEqual, literalInt(4)))
 		requireEqualExpr(t, expected, runMerge(t, ctx, source))
 	})
 
 	t.Run("not in and ne", func(t *testing.T) {
 		b := newBuilder(t, ctx, semantics.Int64Type, 101, "Int64Field")
 		source := and(b.notIn(t, literalInt(2), literalInt(1)), b.cmp(t, fu.NotEqual, literalInt(3)))
-		expected := b.notIn(t, literalInt(1), literalInt(2), literalInt(3))
+		expected := or(b.cmp(t, fu.LessThanOrEqual, literalInt(0)), b.cmp(t, fu.GreaterThanOrEqual, literalInt(4)))
 		requireEqualExpr(t, expected, runMerge(t, ctx, source))
 	})
 
@@ -187,7 +187,7 @@ func TestDomainMergeOr(t *testing.T) {
 	t.Run("in or not in", func(t *testing.T) {
 		b := newBuilder(t, ctx, semantics.Int64Type, 101, "Int64Field")
 		source := or(b.in(t, literalInt(1), literalInt(2)), b.notIn(t, literalInt(4), literalInt(3), literalInt(2)))
-		expected := b.notIn(t, literalInt(3), literalInt(4))
+		expected := or(b.cmp(t, fu.LessThanOrEqual, literalInt(2)), b.cmp(t, fu.GreaterThanOrEqual, literalInt(5)))
 		requireEqualExpr(t, expected, runMerge(t, ctx, source))
 	})
 
@@ -259,14 +259,14 @@ func TestDomainMergeRefusals(t *testing.T) {
 		requireEqualExpr(t, source, result)
 	})
 
-	t.Run("template sourced atoms keep provenance", func(t *testing.T) {
+	t.Run("bound template atoms merge by value", func(t *testing.T) {
 		b := newBuilder(t, ctx, semantics.Int64Type, 101, "Int64Field")
 		source := or(
 			b.templateIn(t, "a", literalInt(1), literalInt(2)),
 			b.templateIn(t, "b", literalInt(3), literalInt(4)),
 		)
 		result := runMerge(t, ctx, source)
-		requireEqualExpr(t, source, result)
+		requireEqualExpr(t, and(b.cmp(t, fu.GreaterThanOrEqual, literalInt(1)), b.cmp(t, fu.LessThanOrEqual, literalInt(4))), result)
 	})
 
 	t.Run("non literal candidate", func(t *testing.T) {
@@ -479,6 +479,6 @@ func TestDomainMergeFloat32(t *testing.T) {
 			requireEqualExpr(t, expected, runMerge(t, ctx, tc.source))
 		}
 		template := or(b.templateIn(t, "values", one), b.cmp(t, fu.Equal, two))
-		requireEqualExpr(t, template, runMerge(t, ctx, template))
+		requireEqualExpr(t, b.in(t, one, two), runMerge(t, ctx, template))
 	}
 }

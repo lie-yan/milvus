@@ -10,7 +10,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/facts"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/input_value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set"
-	finite "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/factory"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
@@ -87,7 +87,7 @@ func (e *ScalarExtractor) extractSpecialForm(node *expressions.SpecialFormExpres
 	}
 }
 
-// Summarizes admitted reference/literal comparisons in either argument order, reversing ordered operators when the literal is on the left. Equality uses finite inclusion/exclusion sets; ordering uses a range set.
+// Normalizes reference/literal operands and derives the matching region, preserving null outcomes.
 func (e *ScalarExtractor) extractComparison(call *expressions.CallExpression, operator fu.OperatorType) AnalysisResult {
 	operand, ok := call.ChildAt(0).(*expressions.ReferenceExpression)
 	candidate := call.ChildAt(1)
@@ -99,26 +99,32 @@ func (e *ScalarExtractor) extractComparison(call *expressions.CallExpression, op
 	if !ok {
 		return NewUnsupportedAnalysisResult(call, "comparison requires a reference and literal")
 	}
+	if operand.Type().IsUnion() && !operand.Type().IsJSONNumeric() {
+		return NewUnsupportedAnalysisResult(call, "heterogeneous JSON domain analysis is not supported")
+	}
 	literal, present := nonNullCandidate(candidate)
 	if !present {
 		return NewUnsupportedAnalysisResult(call, "candidate must be a non-null literal with non-null Type")
 	}
-	// Ordered comparisons describe a range of matching non-null values.
-	if operator != fu.Equal && operator != fu.NotEqual {
-		set := orderedComparisonSet(operand.Type(), operator, literal)
-		return NewExactAnalysisResult(comparisonSummary(operand, set, call))
-	}
-	// Equality includes the matching values; inequality excludes them from the non-null universe.
-	entries := equalityEntriesInPlace([]*semantics.Value{literal})
 	var set value_set.ValueSet
-	var err error
-	if operator == fu.Equal {
-		set, err = finite.NewEquatableValueSet(operand.Type(), entries)
-	} else {
-		set, err = finite.NewExcludedEquatableValueSet(operand.Type(), entries)
+	switch operator {
+	case fu.Equal, fu.NotEqual:
+		set = equalityComparisonSet(operand.Type(), literal)
+		if operator == fu.NotEqual {
+			set = set.Complement()
+		}
+	default:
+		set = orderedComparisonSet(operand.Type(), operator, literal)
 	}
-	assertions.True(err == nil, "admitted inputs must construct valid outcome regions")
 	return NewExactAnalysisResult(comparisonSummary(operand, set, call))
+}
+
+// Builds the equality region using JSON numeric points or scalar finite values.
+func equalityComparisonSet(typ *semantics.Type, literal *semantics.Value) value_set.ValueSet {
+	entries := equalityEntriesInPlace([]*semantics.Value{literal})
+	set, err := factory.NewValueSet(typ, entries)
+	assertions.True(err == nil, "admitted inputs must construct valid outcome regions")
+	return set
 }
 
 // Summarizes reference IN a nonempty list of admitted literals after checking equality through the configured function context. Its inclusion set deduplicates matches and omits NaN, while the summary preserves the source predicate and its null-input outcome.
@@ -131,6 +137,9 @@ func (e *ScalarExtractor) extractInPredicate(node *expressions.SpecialFormExpres
 	if !ok {
 		return NewUnsupportedAnalysisResult(node, "IN requires a reference target")
 	}
+	if operand.Type().IsUnion() && !operand.Type().IsJSONNumeric() {
+		return NewUnsupportedAnalysisResult(node, "heterogeneous JSON domain analysis is not supported")
+	}
 	candidates := make([]*semantics.Value, count-1)
 	for i := 1; i < count; i++ {
 		value, present := nonNullCandidate(node.ChildAt(i))
@@ -139,18 +148,24 @@ func (e *ScalarExtractor) extractInPredicate(node *expressions.SpecialFormExpres
 		}
 		candidates[i-1] = value
 	}
-	// SpecialFormExpression construction establishes equal candidate Types
-	// apart from outer nullability; admission above requires all to be NonNull.
-	admitted, err := e.isInPredicateEqualitySupported(operand.Type(), candidates[0].Type())
-	if err != nil {
-		var lookup *fc.CatalogError
-		assertions.True(errors.As(err, &lookup) && lookup.Unsupported(), "constructed equality lookup must only fail through refusal or ambiguity")
-		return NewUnsupportedAnalysisResult(node, "IN predicate equality is not supported")
+	// Numeric unions may contain both concrete kinds; admit each distinct candidate type.
+	var previous *semantics.Type
+	for _, candidate := range candidates {
+		if previous != nil && previous.Equal(candidate.Type()) {
+			continue
+		}
+		previous = candidate.Type()
+		admitted, err := e.isInPredicateEqualitySupported(operand.Type(), candidate.Type())
+		if err != nil {
+			var lookup *fc.CatalogError
+			assertions.True(errors.As(err, &lookup) && lookup.Unsupported(), "constructed equality lookup must only fail through refusal or ambiguity")
+			return NewUnsupportedAnalysisResult(node, "IN predicate equality is not supported")
+		}
+		if !admitted {
+			return NewUnsupportedAnalysisResult(node, "IN predicate equality is not supported")
+		}
 	}
-	if !admitted {
-		return NewUnsupportedAnalysisResult(node, "IN predicate equality is not supported")
-	}
-	set, err := finite.NewEquatableValueSet(operand.Type(), equalityEntriesInPlace(candidates))
+	set, err := factory.NewValueSet(operand.Type(), equalityEntriesInPlace(candidates))
 	assertions.True(err == nil, "admitted inputs must construct valid outcome regions")
 	return NewExactAnalysisResult(comparisonSummary(operand, set, node))
 }
@@ -185,10 +200,9 @@ func equalityEntriesInPlace(candidates []*semantics.Value) []*semantics.Value {
 func comparisonSummary(operand *expressions.ReferenceExpression, set value_set.ValueSet, source expressions.Expression) *facts.PredicateSummary {
 	trueSet, err := input_value_set.NewInputValueSet(operand.Type(), set, false)
 	assertions.True(err == nil, "admitted inputs must construct valid outcome regions")
-	// The NULL-outcome region has no non-null members; construct the empty
-	// region directly instead of differencing set with itself.
-	empty, err := finite.NewEquatableValueSet(operand.Type(), nil)
-	assertions.True(err == nil, "admitted scalar domains must construct an empty region")
+	// Exceptional JSON inputs share the nullable contextual input category.
+	empty, err := factory.NewValueSet(operand.Type(), nil)
+	assertions.True(err == nil, "admitted domain must support an empty outcome region")
 	nullSet, err := input_value_set.NewInputValueSet(operand.Type(), empty, operand.Type().Nullable())
 	assertions.True(err == nil, "admitted inputs must construct valid outcome regions")
 	return facts.NewPredicateSummary(operand, trueSet, nullSet, source)

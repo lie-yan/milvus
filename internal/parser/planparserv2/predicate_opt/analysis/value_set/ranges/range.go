@@ -28,7 +28,11 @@ func NewRange(typ *semantics.Type, lower, upper RangeEndpoint) (utils.Optional[*
 	assertions.True(typ != nil, "expected a constructed Type")
 	empty := utils.Optional[*Range]{}
 	switch typ.Kind() {
-	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64,
+	case semantics.UnionKind:
+		if !typ.IsJSONNumeric() {
+			return empty, analysis.NewError(analysis.Unsupported, "range: unsupported union domain", nil)
+		}
+	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz,
 		schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
 	default:
 		return empty, analysis.NewError(analysis.Unsupported, "range: unsupported ordered domain", nil)
@@ -41,14 +45,17 @@ func NewRange(typ *semantics.Type, lower, upper RangeEndpoint) (utils.Optional[*
 			if err != nil {
 				return empty, err
 			}
-			if _, floating := typ.FloatWidth(); floating && math.IsNaN(normalized.Float()) {
+			if _, floating := normalized.Type().FloatWidth(); floating && math.IsNaN(normalized.Float()) {
 				return empty, analysis.NewError(analysis.InvalidInput, "range: NaN endpoint", nil)
 			}
 			endpoints[i] = RangeEndpoint{value: utils.Some(normalized), inclusive: endpoint.inclusive}
 		}
 	}
 	lower, upper = endpoints[0], endpoints[1]
-	if _, integer := typ.IntegerWidth(); integer {
+	if typ.IsJSONNumeric() {
+		return newNumericRange(typ, lower, upper), nil
+	}
+	if _, integer := typ.IntegerWidth(); integer || typ.Kind() == schemapb.DataType_Timestamptz {
 		return newIntegerRange(typ, lower, upper), nil
 	}
 	if _, floating := typ.FloatWidth(); floating {

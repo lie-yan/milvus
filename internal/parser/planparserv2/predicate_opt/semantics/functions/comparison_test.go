@@ -32,5 +32,5 @@ func TestRecognizeScalarComparison(t *testing.T) {
 			require.Equal(t, tc.op, op)
 		}
 	}
-	require.False(t, IsScalarComparisonDomain(fu.Equal, semantics.Int32Type, semantics.Int64Type))
+	require.False(t, IsScalarComparison(fu.Equal, semantics.Int32Type, semantics.Int64Type))
 }

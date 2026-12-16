@@ -32,6 +32,7 @@ func TestScalarComparisonContracts(t *testing.T) {
 		{semantics.Int16Type, true},
 		{semantics.Int32Type, true},
 		{semantics.Int64Type, true},
+		{semantics.TimestamptzType, true},
 		{semantics.Float32Type, true},
 		{semantics.Float64Type, true},
 		{semantics.NewVarCharType(&bound, false), true},
@@ -86,6 +87,7 @@ func TestScalarComparisonLookupBoundaries(t *testing.T) {
 	shortText, longText := semantics.NewVarCharType(&short, false), semantics.NewVarCharType(&long, false)
 	for _, pair := range [][2]*semantics.Type{
 		{semantics.Int8Type, semantics.Int16Type},
+		{semantics.TimestamptzType, semantics.Int64Type},
 		{semantics.Int32Type, semantics.Float32Type},
 		{shortText, longText},
 		{shortText, semantics.NewVarCharType(nil, false)},

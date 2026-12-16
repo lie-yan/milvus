@@ -350,7 +350,7 @@ func TestBuiltinRoundTripFromParser(t *testing.T) {
 		{text: `exists JSONField["key"]`, builtIn: true, builtInPreserves: true},
 		{text: "Int64Field + 1 > 7", builtIn: true, builtInPreserves: true},
 		{text: `MATCH_ANY(struct_array, $[sub_int] > 1)`, builtIn: true, builtInPreserves: true},
-		{text: `JSONField["key"] == 1`},
+		{text: `JSONField["key"] == 1`, builtIn: true, builtInPreserves: true},
 		{text: "Int64Field > Int32Field"},
 		{text: `element_filter(struct_array, $[sub_int] > 1)`, builtIn: true, builtInPreserves: true, expectElementFilter: true},
 		{text: `Int64Field > 5 && element_filter(struct_array, $[sub_int] > 1)`, builtIn: true, builtInPreserves: true, expectElementFilter: true},

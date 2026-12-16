@@ -41,8 +41,8 @@ func TestTouchstoneFixture(t *testing.T) {
 				require.Equal(t, element.Kind(), ref.ColumnInfo().ElementType)
 			}
 		}
-		require.Equal(t, reconstruction.ExpressionSize{NodeCount: 111, LiteralOccurrences: 57, InPredicateEntries: 46}, reconstruction.MeasureExpression(f.input))
-		require.Equal(t, reconstruction.ExpressionSize{NodeCount: 39, LiteralOccurrences: 22, InPredicateEntries: 19}, reconstruction.MeasureExpression(f.expected))
+		require.Equal(t, reconstruction.ExpressionSize{EstimatedOperations: 124, NodeCount: 111, LiteralOccurrences: 57, InPredicateEntries: 46}, reconstruction.MeasureExpression(f.input))
+		require.Equal(t, reconstruction.ExpressionSize{EstimatedOperations: 47, NodeCount: 39, LiteralOccurrences: 22, InPredicateEntries: 19}, reconstruction.MeasureExpression(f.expected))
 		require.Equal(t, 7, f.input.ChildCount())
 		require.Equal(t, 7, f.input.ChildAt(6).ChildCount())
 		require.Equal(t, 6, f.expected.ChildCount())
@@ -152,14 +152,14 @@ func rewriteTouchstone(t *testing.T, f *touchstoneFixture) []expressions.Express
 	originalText := expressions.PrettyPrint(f.input)
 	stages := []expressions.Expression{f.input}
 	size := reconstruction.MeasureExpression(f.input)
-	t.Logf("Input: %d nodes / %d literals / %d IN entries", size.NodeCount, size.LiteralOccurrences, size.InPredicateEntries)
+	t.Logf("Input: %d estimated operations / %d nodes / %d literals / %d IN entries", size.EstimatedOperations, size.NodeCount, size.LiteralOccurrences, size.InPredicateEntries)
 	for _, pass := range passes {
 		result, err := rewriter.NewExpressionTreeRewriter[struct{}](pass.rule).Rewrite(stages[len(stages)-1], struct{}{})
 		require.NoError(t, err, pass.name)
 		require.True(t, f.input.Type().Equal(result.Type()), pass.name)
 		next := reconstruction.MeasureExpression(result)
-		require.LessOrEqual(t, next.NodeCount, size.NodeCount, pass.name)
-		t.Logf("%s: %d nodes / %d literals / %d IN entries", pass.name, next.NodeCount, next.LiteralOccurrences, next.InPredicateEntries)
+		require.False(t, size.LessThan(next), pass.name)
+		t.Logf("%s: %d estimated operations / %d nodes / %d literals / %d IN entries", pass.name, next.EstimatedOperations, next.NodeCount, next.LiteralOccurrences, next.InPredicateEntries)
 		require.Equal(t, before, f.evaluations, pass.name)
 		stages = append(stages, result)
 		size = next
@@ -179,7 +179,7 @@ func TestTouchstoneOptimization(t *testing.T) {
 	result := stages[len(stages)-1]
 	t.Logf("Final generated tree:\n%s", expressions.PrettyPrint(result))
 	require.True(t, result.Equal(f.expected), "generated result differs from independently assembled Expected:\n%s", expressions.PrettyPrint(f.expected))
-	require.Equal(t, reconstruction.ExpressionSize{NodeCount: 39, LiteralOccurrences: 22, InPredicateEntries: 19}, reconstruction.MeasureExpression(result))
+	require.Equal(t, reconstruction.ExpressionSize{EstimatedOperations: 47, NodeCount: 39, LiteralOccurrences: 22, InPredicateEntries: 19}, reconstruction.MeasureExpression(result))
 	require.Same(t, f.input.ChildAt(0), result.ChildAt(0))
 	require.Zero(t, f.evaluations)
 }

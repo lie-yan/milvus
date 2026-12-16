@@ -33,10 +33,14 @@ func TestLegacyOmissionScalarBoundary(t *testing.T) {
 			counts := rewriter.OmitLegacyRulesForTest(t, tc.ids...)
 			omitted, err := parser.ParseExpr(helper, tc.query, nil)
 			require.NoError(t, err)
-			for _, id := range tc.ids {
-				require.Positive(t, counts[id], "omitted rule must be reached: %s", id)
+			for id, count := range counts {
+				if id == "C01" || id == "C10" {
+					require.Zero(t, count, "retired generic rule %s", id)
+				} else {
+					require.Positive(t, count, "omitted rule must be reached: %s", id)
+				}
 			}
-			require.Equal(t, tc.shadowed, proto.Equal(baseline, omitted), "omission sensitivity")
+			require.True(t, proto.Equal(baseline, omitted), "retired generic rules cannot change the source")
 			observation := observeOmissionAttempt(t)
 			configure(true, true)
 			served, err := parser.ParseExpr(helper, tc.query, nil)
@@ -47,7 +51,9 @@ func TestLegacyOmissionScalarBoundary(t *testing.T) {
 			require.Same(t, observation.candidate, served)
 			require.True(t, proto.Equal(omitted, observation.snapshot))
 			require.True(t, proto.Equal(observation.snapshot, observation.source), "built-in must not mutate its source")
-			if !tc.shadowed {
+			if tc.name == "C02" {
+				require.True(t, proto.Equal(omitted, served), "two sparse inequalities already cost fewer operations")
+			} else if !tc.shadowed {
 				require.False(t, proto.Equal(omitted, served), "acceptance alone is not rewrite evidence")
 				require.Less(t, omissionAtomCount(served), omissionAtomCount(omitted), "export shape changes alone are not simplification evidence")
 			}
@@ -61,27 +67,27 @@ func TestLegacyOmissionScalarBoundary(t *testing.T) {
 	}
 }
 
-func TestLegacyOmissionRefusalAndNormalization(t *testing.T) {
+func TestLegacyOmissionJSONNormalization(t *testing.T) {
 	configure := omissionConfig(t)
 	helper := omissionSchema(t)
 	configure(true, false)
 	counts := rewriter.OmitLegacyRulesForTest(t, "C01")
 	// Mixed JSON membership and empty ARRAY equality must still be lowered by
-	// earlier legacy stages even when the built-in attempt refuses a JSON path.
+	// earlier legacy stages before the built-in attempt admits JSON comparisons.
 	query := `(x == 1 or x == 3) and j["k"] in [1, "v"] and a == []`
 	omitted, err := parser.ParseExpr(helper, query, nil)
 	require.NoError(t, err)
-	require.Positive(t, counts["C01"])
+	require.Zero(t, counts["C01"], "generic C01 is retired")
 	observation := observeOmissionAttempt(t)
 	configure(true, true)
 	served, err := parser.ParseExpr(helper, query, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, observation.attempts)
-	require.ErrorIs(t, observation.err, merr.ErrServiceUnimplemented)
-	require.Nil(t, observation.candidate)
-	require.Zero(t, observation.validations)
-	require.Same(t, observation.source, served)
-	require.True(t, proto.Equal(observation.snapshot, served))
+	require.NoError(t, observation.err)
+	require.NotNil(t, observation.candidate)
+	require.Equal(t, 1, observation.validations)
+	require.Same(t, observation.candidate, served)
+	require.True(t, proto.Equal(observation.snapshot, observation.source))
 	// Legacy groups use map iteration, so compare normalization properties rather
 	// than relying on order between independently parsed multi-column expressions.
 	for _, source := range []*planpb.Expr{omitted, served} {
@@ -408,7 +414,6 @@ func scalarOmissionCases() []struct {
 		{"C07", "x in [1,3,5] and x != 3", []string{"C07"}, false, func(x int64) bool { return x == 1 || x == 5 }},
 		{"C08", "x in [1,3] or x != 3", []string{"C08"}, false, func(int64) bool { return true }},
 		{"C09", "x in [1,3,5] and x > 3", []string{"C09"}, false, func(x int64) bool { return x == 5 }},
-		{"C10_shadowed_by_C12", "x > 10 and x > 20", []string{"C10"}, true, func(x int64) bool { return x > 20 }},
 		{"C10_C12_dependency_group", "x > 10 and x > 20", []string{"C10", "C12"}, false, func(x int64) bool { return x > 20 }},
 		{"C11", "x > 10 or x > 20", []string{"C11"}, false, func(x int64) bool { return x > 10 }},
 		{"C12", "10 < x < 50 and 20 < x < 40", []string{"C12"}, false, func(x int64) bool { return x > 20 && x < 40 }},
@@ -439,6 +444,7 @@ func TestLegacyOmissionDomainMergeJoint(t *testing.T) {
 	}
 	// Range boundary and no-reduction controls supplement the legacy witnesses.
 	cases = append(cases,
+		fixture{"consecutive_exclusions", "x != 1 and x != 2 and x != 3", "discrete", func(x int64) bool { return x < 1 || x > 3 }},
 		fixture{"adjacent", "x <= 10 or x >= 11", "range", func(int64) bool { return true }},
 		fixture{"open_gap", "x < 10 or x > 10", "range", func(x int64) bool { return x != 10 }},
 		fixture{"inclusive_point", "x >= 10 and x <= 10", "range", func(x int64) bool { return x == 10 }},
@@ -465,7 +471,11 @@ func TestLegacyOmissionDomainMergeJoint(t *testing.T) {
 						standalone, reduced := omissionDomainMerge(t, raw, helper)
 						// Required positive witnesses. Nullable universal/empty domains and
 						// equally-sized interval reconstructions may intentionally stay intact.
-						if !nullable && tc.name != "disjoint" && tc.name != "int8_limits" {
+						if tc.name == "C02" {
+							// Two sparse inequalities cost less than NOT IN under the operation estimate.
+							require.False(t, reduced)
+							require.True(t, proto.Equal(raw, standalone))
+						} else if !nullable && tc.name != "disjoint" && tc.name != "int8_limits" {
 							require.True(t, reduced, "standalone replacement must do real work")
 						}
 						configure(true, false)
@@ -475,10 +485,13 @@ func TestLegacyOmissionDomainMergeJoint(t *testing.T) {
 						omitted, err := parser.ParseExpr(helper, tc.query, nil)
 						require.NoError(t, err)
 						reached := 0
-						for _, count := range counts {
+						for id, count := range counts {
+							if id == "C01" || id == "C10" {
+								require.Zero(t, count, "retired generic rule %s", id)
+							}
 							reached += count
 						}
-						require.Positive(t, reached)
+						require.Zero(t, reached)
 						omittedMerge, omittedReduced := omissionDomainMerge(t, omitted, helper)
 						observation := observeOmissionAttempt(t)
 						configure(true, true)
@@ -533,6 +546,7 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 				{FieldID: 106, Name: "j", DataType: schemapb.DataType_JSON},
 				{FieldID: 107, Name: "a", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float},
 				{FieldID: 108, Name: "wide", DataType: schemapb.DataType_Int64, Nullable: true},
+				{FieldID: 109, Name: "d", DataType: schemapb.DataType_Double, Nullable: true},
 			}})
 			require.NoError(t, err)
 			for _, tc := range []struct {
@@ -550,12 +564,13 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 				{"bool_intersection", "b == true and b != false", false, 103, []any{nil, false, true}},
 				// Exact finite rows only. This does NOT certify native IN on NaN rows.
 				{"float32_exact", "f in [1.5,2.5] and f != 2.5", false, 104, []any{nil, float64(0), float64(1.5), float64(2.5)}},
+				{"float64_exact", "d in [1.5,2.5] and d != 2.5", false, 109, []any{nil, float64(0), float64(1.5), float64(2.5), math.NaN()}},
 				{"float32_narrowing", "f == 0.1 or f == 0.2", true, 0, nil},
 				{"integer_width", "tiny == 200 or tiny == 201", true, 0, nil},
 				{"varchar_bound", `v == "long" or v == "longer"`, true, 0, nil},
-				{"json_path", `j["k"] == 1 or j["k"] == 3`, true, 0, nil},
+				{"json_path", `j["k"] == 1 or j["k"] == 3`, false, 0, nil},
 				// Same indexed Float32 queries as term_in_array_float_test.go.
-				{"array_index", "a[0] == 1.5 or a[0] == 2.5", true, 0, nil},
+				{"array_index", "a[0] == 1.5 or a[0] == 2.5", false, 0, nil},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					configure(false, false)
@@ -572,6 +587,11 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 					} else {
 						merged, changed := omissionDomainMerge(t, raw, helper)
 						require.Equal(t, tc.name != "int64_endpoints", changed, "nullable universal range must stay intact")
+						if tc.name == "json_path" {
+							require.True(t, proto.Equal(parseRaw(t, helper, `j["k"] in [1,3]`), merged))
+						} else if tc.name == "array_index" {
+							require.True(t, proto.Equal(parseRaw(t, helper, `a[0] in [1.5,2.5]`), merged))
+						}
 						rows := make([]oracleRow, 0, len(tc.rows))
 						for _, value := range tc.rows {
 							rows = append(rows, oracleRow{tc.id: value})
@@ -580,7 +600,7 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 						requireSameThreeValued(t, notExpr(raw), notExpr(merged), rows, "standalone NOT")
 					}
 					configure(true, false)
-					rewriter.OmitLegacyRulesForTest(t, ids...)
+					counts := rewriter.OmitLegacyRulesForTest(t, ids...)
 					omitted, err := parser.ParseExpr(helper, tc.query, nil)
 					require.NoError(t, err)
 					observation := observeOmissionAttempt(t)
@@ -589,6 +609,12 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, 1, observation.attempts)
 					require.True(t, proto.Equal(observation.snapshot, observation.source))
+					if tc.name == "json_path" || tc.name == "array_index" {
+						require.NoError(t, observation.err)
+					}
+					if tc.name == "array_index" {
+						require.True(t, proto.Equal(parseRaw(t, helper, `a[0] in [1.5,2.5]`), served))
+					}
 					if tc.refused && tc.name != "integer_width" {
 						require.ErrorIs(t, observation.err, merr.ErrServiceUnimplemented)
 					}
@@ -610,6 +636,11 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 						requireSameThreeValued(t, raw, omitted, rows, "omitted")
 						requireSameThreeValued(t, raw, served, rows, "served")
 						requireSameThreeValued(t, notExpr(raw), notExpr(served), rows, "served NOT")
+					}
+					for id, count := range counts {
+						if id == "C01" || id == "C10" {
+							require.Zero(t, count, "%s generic call must remain retired", id)
+						}
 					}
 					require.True(t, proto.Equal(snapshot, raw))
 					t.Logf("raw_refused=%t omitted_refused=%t", tc.refused, observation.err != nil)
@@ -656,18 +687,14 @@ func TestLegacyOmissionDomainMergeOpaqueAndTemplates(t *testing.T) {
 		source, err := parser.ParseExpr(helper, "x == {a} or x == {b}", values)
 		require.NoError(t, err)
 		merged, changed := omissionDomainMerge(t, source, helper)
-		require.False(t, changed)
-		// IsTemplate is a binding-time flag, intentionally cleared on export.
-		// Literal template names and values must still survive.
-		expected := proto.Clone(source).(*planpb.Expr)
-		expected.IsTemplate = false
-		expected.GetBinaryExpr().Left.IsTemplate = false
-		expected.GetBinaryExpr().Right.IsTemplate = false
-		require.True(t, proto.Equal(expected, merged), "template names must survive standalone export")
+		require.True(t, changed)
+		expected, err := parser.ParseExpr(helper, "x in [1,3]", nil)
+		require.NoError(t, err)
+		require.True(t, proto.Equal(expected, merged), "bound values must merge")
 		configure(true, true)
 		served, err := parser.ParseExpr(helper, "x == {a} or x == {b}", values)
 		require.NoError(t, err)
-		require.True(t, proto.Equal(expected, served), "template names must survive production schedule")
+		require.True(t, proto.Equal(expected, served), "bound values must merge in the production schedule")
 	})
 	t.Run("native_range", func(t *testing.T) {
 		schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 101, Name: "tiny", DataType: schemapb.DataType_Int8}}})
@@ -681,4 +708,215 @@ func TestLegacyOmissionDomainMergeOpaqueAndTemplates(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, proto.Equal(source, candidate))
 	})
+}
+
+// Floating IN means disjunction of IEEE equalities. This corpus deliberately
+// does not reproduce the downstream binary-search bug that can match NaN rows.
+func TestLegacyOmissionFloatingLogicalSemantics(t *testing.T) {
+	for _, kind := range []schemapb.DataType{schemapb.DataType_Float, schemapb.DataType_Double} {
+		for _, nullable := range []bool{false, true} {
+			helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
+				{FieldID: 101, Name: "f", DataType: kind, Nullable: nullable},
+				{FieldID: 102, Name: "x", DataType: schemapb.DataType_Int64},
+			}})
+			require.NoError(t, err)
+			col := &planpb.ColumnInfo{FieldId: 101, DataType: kind, Nullable: nullable}
+			cmp := func(op planpb.OpType, v float64) *planpb.Expr { return unaryRange(col, op, f64Val(v)) }
+			eq := func(v float64) *planpb.Expr { return cmp(planpb.OpType_Equal, v) }
+			ne := func(v float64) *planpb.Expr { return cmp(planpb.OpType_NotEqual, v) }
+			in := func(vs ...float64) *planpb.Expr {
+				values := make([]*planpb.GenericValue, 0, len(vs))
+				for _, v := range vs {
+					values = append(values, f64Val(v))
+				}
+				return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: col, Values: values}}}
+			}
+			nan := math.NaN()
+			for _, tc := range []struct {
+				name   string
+				source *planpb.Expr
+				want   func(float64) bool
+			}{
+				{"in_and_ne", andExpr(in(1, 2), ne(2)), func(f float64) bool { return f == 1 }},
+				{"in_or_ne", orExpr(in(1, 2), ne(1)), func(float64) bool { return true }},
+				{"generated_in", orExpr(eq(1), eq(2)), func(f float64) bool { return f == 1 || f == 2 }},
+				{"generated_not_in", andExpr(ne(1), ne(2)), func(f float64) bool { return f != 1 && f != 2 }},
+				{"in_intersection", andExpr(in(1, 2), in(2, 3)), func(f float64) bool { return f == 2 }},
+				{"in_union", orExpr(in(1, 2), in(2, 3)), func(f float64) bool { return f == 1 || f == 2 || f == 3 }},
+				{"in_and_not_in", andExpr(in(1, 2, 3), notExpr(in(2, 4))), func(f float64) bool { return f == 1 || f == 3 }},
+				{"in_or_not_in", orExpr(in(1, 2), notExpr(in(2, 3))), func(f float64) bool { return f != 3 }},
+				{"not_in_and_not_in", andExpr(notExpr(in(1, 2)), notExpr(in(2, 3))), func(f float64) bool { return f != 1 && f != 2 && f != 3 }},
+				{"not_in_or_not_in", orExpr(notExpr(in(1, 2)), notExpr(in(2, 3))), func(f float64) bool { return f != 2 }},
+				{"range_guard", andExpr(cmp(planpb.OpType_GreaterThan, 1), in(1, 2)), func(f float64) bool { return f == 2 }},
+				{"range_points", orExpr(andExpr(cmp(planpb.OpType_GreaterEqual, 1), cmp(planpb.OpType_LessEqual, 1)), andExpr(cmp(planpb.OpType_GreaterEqual, 2), cmp(planpb.OpType_LessEqual, 2))), func(f float64) bool { return f == 1 || f == 2 }},
+				{"ordered_universe_excludes_nan", orExpr(cmp(planpb.OpType_LessThan, 0), cmp(planpb.OpType_GreaterEqual, 0)), func(f float64) bool { return !math.IsNaN(f) }},
+				{"nan_member", in(1, nan), func(f float64) bool { return f == 1 }},
+				{"only_nan_member", in(nan), func(float64) bool { return false }},
+				{"only_nan_exclusion", notExpr(in(nan)), func(float64) bool { return true }},
+				{"nan_in_merge", andExpr(in(1, 2, nan), ne(2)), func(f float64) bool { return f == 1 }},
+				{"nan_eq", eq(nan), func(float64) bool { return false }},
+				{"nan_ne", ne(nan), func(float64) bool { return true }},
+				{"nan_eq_union", orExpr(eq(nan), eq(1)), func(f float64) bool { return f == 1 }},
+				{"nan_ne_intersection", andExpr(ne(nan), ne(1)), func(f float64) bool { return f != 1 }},
+				{"nan_ordered", cmp(planpb.OpType_GreaterEqual, nan), func(float64) bool { return false }},
+				{"zero_duplicates", andExpr(in(math.Copysign(0, -1), 0, 1), ne(1)), func(f float64) bool { return f == 0 }},
+				{"infinities", orExpr(eq(math.Inf(-1)), eq(math.Inf(1))), func(f float64) bool { return math.IsInf(f, 0) }},
+			} {
+				for _, variant := range []string{"plain", "reversed", "not", "mixed"} {
+					if variant == "reversed" && tc.source.GetBinaryExpr() == nil {
+						continue
+					}
+					t.Run(fmt.Sprintf("%s/nullable=%t/%s/%s", kind, nullable, tc.name, variant), func(t *testing.T) {
+						source := proto.Clone(tc.source).(*planpb.Expr)
+						switch variant {
+						case "reversed":
+							b := source.GetBinaryExpr()
+							b.Left, b.Right = b.Right, b.Left
+						case "not":
+							source = notExpr(source)
+						case "mixed":
+							source = andExpr(source, eqI64(&planpb.ColumnInfo{FieldId: 102, DataType: schemapb.DataType_Int64}, 7))
+						}
+						samples := []any{math.Inf(-1), float64(-1), math.Copysign(0, -1), float64(0), float64(1), float64(1.5), float64(2), float64(3), float64(4), math.Inf(1), nan}
+						if kind == schemapb.DataType_Float {
+							samples = append(samples, float64(math.SmallestNonzeroFloat32), float64(math.MaxFloat32), float64(math.Nextafter32(1, 2)))
+						} else {
+							samples = append(samples, math.SmallestNonzeroFloat64, math.MaxFloat64, math.Nextafter(1, 2))
+						}
+						if nullable {
+							samples = append(samples, nil)
+						}
+						xValues := []int64{7}
+						if variant == "mixed" {
+							xValues = []int64{6, 7}
+						}
+						var rows []oracleRow
+						var wants []tri
+						for _, value := range samples {
+							for _, x := range xValues {
+								want := triUnknown
+								if value != nil {
+									want = boolTri(tc.want(value.(float64)))
+								}
+								if variant == "not" {
+									want = triNot(want)
+								}
+								if variant == "mixed" {
+									want = triAnd(want, boolTri(x == 7))
+								}
+								rows = append(rows, oracleRow{101: value, 102: x})
+								wants = append(wants, want)
+							}
+						}
+						outputs := checkFloatingLogicalStages(t, source, helper, rows, wants, variant != "mixed")
+
+						if variant == "plain" && (tc.name == "generated_in" || tc.name == "generated_not_in") {
+							for _, stage := range []string{"reconstruction", "domain_merge", "pipeline"} {
+								result := outputs[stage]
+								if tc.name == "generated_not_in" && stage != "reconstruction" {
+									// Direct reconstruction admits NOT IN, but rewrite acceptance keeps
+									// the original two inequalities because they cost fewer operations.
+									require.True(t, proto.Equal(source, result), stage)
+									continue
+								}
+								require.NotNil(t, result, "%s must generate membership", stage)
+								if tc.name == "generated_not_in" {
+									result = result.GetUnaryExpr().GetChild()
+								}
+								require.Len(t, result.GetTermExpr().GetValues(), 2, stage)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// Exercise timestamp set and range algebra independently of the legacy schedule.
+func TestLegacyOmissionTimestampDomains(t *testing.T) {
+	for _, nullable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("nullable_%t", nullable), func(t *testing.T) {
+			helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
+				{FieldID: 101, Name: "ts", DataType: schemapb.DataType_Timestamptz, Nullable: nullable},
+			}})
+			require.NoError(t, err)
+			col := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Timestamptz, Nullable: nullable}
+			cmp := func(op planpb.OpType, n int64) *planpb.Expr {
+				return unaryRange(col, op, &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: n}})
+			}
+			t.Run("bound_template", func(t *testing.T) {
+				source := cmp(planpb.OpType_GreaterThan, -1)
+				source.GetUnaryRangeExpr().TemplateVariableName = "since"
+				snapshot := proto.Clone(source)
+				served, err := builtin.Optimize(source, helper, func(*planpb.Expr) error { return nil })
+				require.NoError(t, err)
+				require.True(t, proto.Equal(snapshot, served))
+				require.True(t, proto.Equal(snapshot, source))
+			})
+			rows := []oracleRow{}
+			for _, n := range []int64{math.MinInt64, math.MinInt64 + 1, -1, 0, 1, 2, 3, 4, 9007199254740992, 9007199254740993, math.MaxInt64 - 1, math.MaxInt64} {
+				rows = append(rows, oracleRow{101: n})
+			}
+			if nullable {
+				rows = append(rows, oracleRow{101: nil})
+			}
+			for _, tc := range []struct {
+				name   string
+				source *planpb.Expr
+				want   func(int64) bool
+			}{
+				{"union", orExpr(eqI64(col, 1), eqI64(col, 3)), func(n int64) bool { return n == 1 || n == 3 }},
+				{"exclusion", andExpr(cmp(planpb.OpType_NotEqual, 1), cmp(planpb.OpType_NotEqual, 3)), func(n int64) bool { return n != 1 && n != 3 }},
+				{"set_intersection", andExpr(termI64(col, 0, 1, 3), termI64(col, 1, 3, 4)), func(n int64) bool { return n == 1 || n == 3 }},
+				{"range_filter", andExpr(termI64(col, -1, 1, 3), cmp(planpb.OpType_GreaterThan, 0)), func(n int64) bool { return n == 1 || n == 3 }},
+				{"binary_range", andExpr(&planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{
+					ColumnInfo: col, LowerValue: eqI64(col, 0).GetUnaryRangeExpr().GetValue(), UpperValue: eqI64(col, 4).GetUnaryRangeExpr().GetValue(), LowerInclusive: true, UpperInclusive: true,
+				}}}, cmp(planpb.OpType_GreaterThan, 1)), func(n int64) bool { return n > 1 && n <= 4 }},
+				{"precision", andExpr(termI64(col, 9007199254740992, 9007199254740993), cmp(planpb.OpType_NotEqual, 9007199254740992)), func(n int64) bool { return n == 9007199254740993 }},
+				{"open_min", andExpr(cmp(planpb.OpType_GreaterThan, math.MinInt64), cmp(planpb.OpType_LessEqual, math.MinInt64+1)), func(n int64) bool { return n == math.MinInt64+1 }},
+				{"open_max", andExpr(cmp(planpb.OpType_GreaterEqual, math.MaxInt64-1), cmp(planpb.OpType_LessThan, math.MaxInt64)), func(n int64) bool { return n == math.MaxInt64-1 }},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					merged, changed := omissionDomainMerge(t, tc.source, helper)
+					if tc.name == "exclusion" {
+						require.False(t, changed)
+						require.True(t, proto.Equal(tc.source, merged))
+					} else {
+						require.True(t, changed)
+					}
+					validations := 0
+					served, err := builtin.Optimize(tc.source, helper, func(*planpb.Expr) error { validations++; return nil })
+					require.NoError(t, err)
+					require.Equal(t, 1, validations)
+					if tc.name == "exclusion" {
+						require.True(t, proto.Equal(tc.source, served))
+					}
+					for _, candidate := range []*planpb.Expr{merged, served} {
+						walkExpr(candidate, func(e *planpb.Expr) {
+							var c *planpb.ColumnInfo
+							if u := e.GetUnaryRangeExpr(); u != nil {
+								c = u.GetColumnInfo()
+							}
+							if term := e.GetTermExpr(); term != nil {
+								c = term.GetColumnInfo()
+							}
+							if c != nil {
+								require.Equal(t, schemapb.DataType_Timestamptz, c.GetDataType())
+								require.Equal(t, nullable, c.GetNullable())
+							}
+						})
+						for _, row := range rows {
+							want := triUnknown
+							if n, ok := row[101].(int64); ok {
+								want = boolTri(tc.want(n))
+							}
+							require.Equal(t, want, evalOracle(t, candidate, row, nil))
+							require.Equal(t, triNot(want), evalOracle(t, notExpr(candidate), row, nil))
+						}
+					}
+				})
+			}
+		})
+	}
 }

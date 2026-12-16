@@ -85,3 +85,51 @@ func TestExportSharesBorrowedLiteralOccurrences(t *testing.T) {
 	require.Equal(t, int64(7), values[0].GetInt64Val())
 	require.Equal(t, int64(7), value.Integer())
 }
+
+// Inference failures stop the attempt even inside an otherwise opaque native body.
+func TestInferenceFailureRetainsSource(t *testing.T) {
+	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_JSON, NestedPath: []string{"p"}}
+	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "j", DataType: schemapb.DataType_JSON}}})
+	require.NoError(t, err)
+	unknown := &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{
+		FunctionName:       "unknown_json_predicate",
+		FunctionParameters: []*planpb.Expr{{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: column}}}},
+	}}}
+	conflict := &planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{
+		ColumnInfo: column, LowerValue: semantics.NewInteger(semantics.Int64Type, 1).GetGenericValue(),
+		UpperValue: &planpb.GenericValue{Val: &planpb.GenericValue_StringVal{StringVal: "a"}},
+	}}}
+	for name, source := range map[string]*planpb.Expr{
+		"unknown call":       unknown,
+		"conflicting bounds": conflict,
+		"sampling body":      {Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: .5, Predicate: unknown}}},
+		"match body":         {Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", Predicate: unknown}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			snapshot := proto.Clone(source)
+			validate := func(*planpb.Expr) error { t.Fatal("unresolved input reached validation"); return nil }
+			candidate, err := Optimize(source, helper, validate)
+			require.Nil(t, candidate)
+			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+			require.ErrorContains(t, err, "type inference")
+			require.Same(t, source, Apply(source, helper, validate))
+			require.True(t, proto.Equal(snapshot, source))
+		})
+	}
+	// A resolved opaque context still round-trips with the original descriptor.
+	source := &planpb.Expr{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: column}}}
+	validated := false
+	candidate, err := RoundTrip(source, helper, func(*planpb.Expr) error { validated = true; return nil })
+	require.NoError(t, err)
+	require.True(t, validated)
+	require.True(t, proto.Equal(source, candidate))
+	// Numeric inference now feeds a bound comparison and preserves its native payload.
+	source = &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
+		ColumnInfo: column, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 23).GetGenericValue(),
+	}}}
+	validated = false
+	candidate, err = RoundTrip(source, helper, func(*planpb.Expr) error { validated = true; return nil })
+	require.NoError(t, err)
+	require.True(t, validated)
+	require.True(t, proto.Equal(source, candidate))
+}

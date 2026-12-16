@@ -41,7 +41,7 @@ func TestColumnMetadataFields(t *testing.T) {
 			require.NoError(t, err)
 			require.Same(t, field, resolved)
 			if name != "array" {
-				ref, err := tr.translateReference(col, nil)
+				ref, err := tr.translateReference(col, nil, nil)
 				require.NoError(t, err)
 				exported, err := ref.ToExpr()
 				require.NoError(t, err)

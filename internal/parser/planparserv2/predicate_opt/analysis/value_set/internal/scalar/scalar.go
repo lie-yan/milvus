@@ -17,12 +17,12 @@ func Normalize(typ *semantics.Type, element *semantics.Value) (*semantics.Value,
 	if element.IsNull() {
 		return nil, analysis.NewError(analysis.InvalidInput, "value set: NULL is not a non-null member", nil)
 	}
-	if !typ.EqualIgnoringOuterNullability(element.Type()) {
+	if !typ.EqualIgnoringOuterNullability(element.Type()) && !(typ.IsJSONNumeric() && typ.AcceptsAlternative(element.Type())) {
 		return nil, analysis.NewError(analysis.IncompatibleTypes, "value set: incompatible element domain", nil)
 	}
 	normalized := element.WithNullability(false)
-	if _, floating := typ.FloatWidth(); floating && normalized.Float() == 0 && math.Signbit(normalized.Float()) {
-		normalized = semantics.NewFloat(typ, 0)
+	if _, floating := normalized.Type().FloatWidth(); floating && normalized.Float() == 0 && math.Signbit(normalized.Float()) {
+		normalized = semantics.NewFloat(normalized.Type(), 0)
 	}
 	return normalized, nil
 }
@@ -35,7 +35,7 @@ func Check(typ *semantics.Type, element *semantics.Value) error {
 	if element.IsNull() {
 		return analysis.NewError(analysis.InvalidInput, "value set: NULL is not a non-null member", nil)
 	}
-	if !typ.EqualIgnoringOuterNullability(element.Type()) {
+	if !typ.EqualIgnoringOuterNullability(element.Type()) && !(typ.IsJSONNumeric() && typ.AcceptsAlternative(element.Type())) {
 		return analysis.NewError(analysis.IncompatibleTypes, "value set: incompatible element domain", nil)
 	}
 	return nil
@@ -43,9 +43,17 @@ func Check(typ *semantics.Type, element *semantics.Value) error {
 
 // Orders compatible non-null entries with NaN last and both zeros equal; this is not SQL comparison.
 func Compare(a, b *semantics.Value) int {
+	if semantics.IsInt64DoublePair(a.Type(), b.Type()) {
+		if a.Type().Kind() == schemapb.DataType_Int64 {
+			return compareIntegerFloat(a.Integer(), b.Float())
+		}
+		return -compareIntegerFloat(b.Integer(), a.Float())
+	}
 	switch a.Type().Kind() {
 	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64:
 		return cmp.Compare(a.Integer(), b.Integer())
+	case schemapb.DataType_Timestamptz:
+		return cmp.Compare(a.UnixMicros(), b.UnixMicros())
 	case schemapb.DataType_VarChar:
 		return cmp.Compare(a.VarChar(), b.VarChar())
 	case schemapb.DataType_Float, schemapb.DataType_Double:
@@ -78,6 +86,8 @@ func Format(value *semantics.Value) string {
 		return strconv.FormatBool(value.Bool())
 	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64:
 		return strconv.FormatInt(value.Integer(), 10)
+	case schemapb.DataType_Timestamptz:
+		return strconv.FormatInt(value.UnixMicros(), 10)
 	case schemapb.DataType_Float, schemapb.DataType_Double:
 		width, _ := value.Type().FloatWidth()
 		return strconv.FormatFloat(value.Float(), 'g', -1, width)
@@ -87,4 +97,19 @@ func Format(value *semantics.Value) string {
 		assertions.True(false, "expected a supported set element")
 		return ""
 	}
+}
+
+// Compares without rounding the integer, including bounds beyond the signed integer range.
+func compareIntegerFloat(integer int64, floating float64) int {
+	if math.IsNaN(floating) || floating >= 0x1p63 {
+		return -1
+	}
+	if floating < -0x1p63 {
+		return 1
+	}
+	truncated := int64(floating)
+	if order := cmp.Compare(integer, truncated); order != 0 {
+		return order
+	}
+	return cmp.Compare(float64(truncated), floating)
 }

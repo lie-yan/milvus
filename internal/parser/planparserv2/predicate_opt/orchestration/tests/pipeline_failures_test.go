@@ -41,7 +41,7 @@ func TestPipelineCapabilityFailureFallback(t *testing.T) {
 		name, stage, detail string
 		source              *planpb.Expr
 	}{
-		{"unsupported arm", "import", "unsupported", &planpb.Expr{}},
+		{"unsupported arm", "import", "type inference", &planpb.Expr{}},
 		{"typed scope", "import", "path or scope", &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, NestedPath: []string{"x"}}, Op: planpb.NullExpr_IsNull}}}},
 		{"division zero", "export", "division or modulus by zero", arithmetic(planpb.ArithOpType_Div)},
 		{"modulus zero", "export", "division or modulus by zero", arithmetic(planpb.ArithOpType_Mod)},

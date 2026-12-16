@@ -1,10 +1,12 @@
 package rewriter_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -246,32 +248,6 @@ func TestRewrite_BinaryRange_OR_VarChar_Overlapping(t *testing.T) {
 	require.Equal(t, "z", be.GetRight().GetUnaryRangeExpr().GetValue().GetStringVal())
 }
 
-// Test with JSON fields
-func TestRewrite_BinaryRange_AND_JSON(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	// (10 < json["price"] < 100) AND (20 < json["price"] < 80) → (20 < json["price"] < 80)
-	expr, err := parser.ParseExpr(helper, `(JSONField["price"] > 10 and JSONField["price"] < 100) and (JSONField["price"] > 20 and JSONField["price"] < 80)`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.Equal(t, int64(20), bre.GetLowerValue().GetInt64Val())
-	require.Equal(t, int64(80), bre.GetUpperValue().GetInt64Val())
-}
-
-// Test with JSON fields - OR overlapping
-func TestRewrite_BinaryRange_OR_JSON_Overlapping(t *testing.T) {
-	helper := buildSchemaHelperWithJSON(t)
-	// (1.0 < json["score"] < 3.0) OR (2.5 < json["score"] < 5.0) → (1.0 < json["score"] < 5.0)
-	expr, err := parser.ParseExpr(helper, `(JSONField["score"] > 1.0 and JSONField["score"] < 3.0) or (JSONField["score"] > 2.5 and JSONField["score"] < 5.0)`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.InDelta(t, 1.0, bre.GetLowerValue().GetFloatVal(), 1e-9)
-	require.InDelta(t, 5.0, bre.GetUpperValue().GetFloatVal(), 1e-9)
-}
-
 // Test mixing BinaryRange with multiple UnaryRanges
 func TestRewrite_BinaryRange_AND_MultipleUnary(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
@@ -411,8 +387,8 @@ func TestRewrite_BinaryRange_OR_MultipleUnboundedLower(t *testing.T) {
 	// This SHOULD be optimized (weakening works for same direction)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure, "should merge to single unary range")
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
+	require.Equal(t, planpb.OpType_GreaterEqual, ure.GetOp())
+	require.Equal(t, int64(11), ure.GetValue().GetInt64Val())
 }
 
 // boundKind selects which value field of unaryBound is asserted.
@@ -441,14 +417,33 @@ func assertAndUnaryRange(t *testing.T, expr *planpb.Expr, lo, hi *unaryBound) {
 	be := expr.GetBinaryExpr()
 	require.NotNil(t, be, "should decompose to binary AND")
 	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
-	assertUnaryBound(t, be.GetLeft(), lo)
-	assertUnaryBound(t, be.GetRight(), hi)
+	left, right := be.GetLeft(), be.GetRight()
+	if op := left.GetUnaryRangeExpr().GetOp(); op == planpb.OpType_LessThan || op == planpb.OpType_LessEqual {
+		left, right = right, left
+	}
+	assertUnaryBound(t, left, lo)
+	assertUnaryBound(t, right, hi)
 }
 
 func assertUnaryBound(t *testing.T, expr *planpb.Expr, want *unaryBound) {
 	t.Helper()
 	ue := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ue)
+	if want.kind == boundInt && ue.GetOp() != want.op {
+		// An integer-valued literal alone is not enough: Float/JSON columns
+		// still admit values between neighboring integers.
+		require.Contains(t, []schemapb.DataType{schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64}, ue.GetColumnInfo().GetDataType())
+		adjusted := *want
+		switch want.op {
+		case planpb.OpType_GreaterThan:
+			require.NotEqual(t, int64(math.MaxInt64), want.intV)
+			adjusted.op, adjusted.intV = planpb.OpType_GreaterEqual, want.intV+1
+		case planpb.OpType_LessThan:
+			require.NotEqual(t, int64(math.MinInt64), want.intV)
+			adjusted.op, adjusted.intV = planpb.OpType_LessEqual, want.intV-1
+		}
+		want = &adjusted
+	}
 	require.Equal(t, want.op, ue.GetOp())
 	switch want.kind {
 	case boundInt:

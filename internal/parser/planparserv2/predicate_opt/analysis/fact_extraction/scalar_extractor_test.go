@@ -8,10 +8,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/facts"
 	inputs "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/input_value_set"
 	finite "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
@@ -324,4 +326,73 @@ func TestInPredicateAndLogicalAdmission(t *testing.T) {
 		require.Same(t, node, result.Source())
 	}
 	require.Zero(t, calls)
+}
+
+func TestComparisonCacheDistinguishesUnions(t *testing.T) {
+	numeric := semantics.JsonNumericDomain.WithNullability(true)
+	other := semantics.NewUnionType([]*semantics.Type{semantics.Int64Type, semantics.BoolType}, true)
+	for _, first := range []bool{true, false} {
+		var cache ComparisonAdmission
+		types := []*semantics.Type{numeric, other, numeric}
+		if !first {
+			types = []*semantics.Type{other, numeric, other}
+		}
+		for _, typ := range types {
+			admitted, err := cache.Check(runtime.SharedFunctionContext(), fu.Equal, typ, semantics.Int64Type)
+			if typ == numeric {
+				require.NoError(t, err)
+				require.True(t, admitted)
+			} else {
+				require.Error(t, err)
+				require.False(t, admitted)
+			}
+		}
+	}
+}
+
+func TestNumericJSONLogicalConstants(t *testing.T) {
+	typ := semantics.JsonNumericDomain.WithNullability(true)
+	ref := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_JSON, NestedPath: []string{"p"}}, typ, "j")
+	ctx := runtime.SharedFunctionContext()
+	value := semantics.NewInteger(semantics.Int64Type, 1)
+	equality := testCall(t, ctx, fu.Equal, ref, expressions.NewLiteralExpression(value))
+	for _, tc := range []struct {
+		op        expressions.LogicalOperator
+		constant  bool
+		null      semantics.TruthValue
+		universal bool
+	}{
+		{expressions.And, true, semantics.Null, false},
+		{expressions.And, false, semantics.False, false},
+		{expressions.Or, true, semantics.True, true},
+		{expressions.Or, false, semantics.Null, false},
+	} {
+		source := expressions.NewLogicalExpression(tc.op, []expressions.Expression{equality, expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, tc.constant))})
+		summary, present := NewScalarExtractor(ctx).Extract(source).Summary().Get()
+		require.True(t, present)
+		null, present := summary.NullTruth().Get()
+		require.True(t, present)
+		require.Equal(t, tc.null, null)
+		require.Equal(t, tc.universal, summary.TrueSet().IsUniversal())
+		require.Equal(t, tc.op != expressions.And || tc.constant, summary.TrueSet().NonNullValues().Contains(value))
+	}
+}
+
+func TestNumericJSONMembershipRequiresBothOverloads(t *testing.T) {
+	var ds []declarations.FunctionDeclaration
+	for _, declaration := range runtime.ScalarComparisonDeclarations() {
+		if declaration.Name.Name != "json_numeric.Double_bound.eq" {
+			ds = append(ds, declaration)
+		}
+	}
+	ctx := fc.NewFunctionContext(fc.NewFunctionCatalog(ds), nil)
+	typ := semantics.JsonNumericDomain.WithNullability(true)
+	ref := expressions.NewReferenceExpression(&planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_JSON, NestedPath: []string{"p"}}, typ, "j")
+	integer := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
+	floating := expressions.NewLiteralExpression(semantics.NewFloat(semantics.Float64Type, 2.5))
+	extractor := NewScalarExtractor(ctx)
+	for _, arguments := range [][]expressions.Expression{{ref, integer, floating}, {ref, floating, integer}} {
+		_, exact := extractor.Extract(expressions.NewSpecialFormExpression(expressions.In, arguments)).Summary().Get()
+		require.False(t, exact)
+	}
 }

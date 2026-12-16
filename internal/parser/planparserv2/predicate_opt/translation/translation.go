@@ -6,6 +6,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	functioncontext "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/type_analysis"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
@@ -17,6 +18,8 @@ type Translator struct {
 	schema *typeutil.SchemaHelper
 	// Native-compatible function declarations and handle identities.
 	functions *functioncontext.FunctionContext
+	// Per-invocation analysis, populated only on the private translation copy.
+	inference *type_analysis.TypeInference
 }
 
 // Borrows non-nil services; callers keep the schema stable during translation.
@@ -26,27 +29,34 @@ func NewTranslator(schema *typeutil.SchemaHelper, functions *functioncontext.Fun
 	return &Translator{schema: schema, functions: functions}
 }
 
-// Interprets a well-formed, fully bound, stable, acyclic source using optional contextual typing.
-// Binding precedes optimization. Template names and IsTemplate may remain after binding;
-// typed translation retains names on bound literals for provenance-aware rewriting.
-// This does not guarantee provenance preservation through every rewrite or export.
-// Unknown protobuf fields do not gate translation; reconstructed exports may omit them.
-// Success returns a valid expression; failures encountered during translation return no root.
+// Infers and translates a fully bound, stable, acyclic native tree without mutating it.
+// Each invocation owns its analysis; recursive translation reuses those results.
 func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+	assertions.True(source != nil, "expected a source expression")
+	attempt := *t
+	attempt.inference = &type_analysis.TypeInference{}
+	if err := attempt.inference.Infer(source); err != nil {
+		return nil, merr.Wrap(err, "predicate translation: type inference")
+	}
+	return attempt.fromExpr(source, expectedType, nil)
+}
+
+// Carries the immediate consuming context for direct column operands.
+func (t *Translator) fromExpr(source *planpb.Expr, expectedType *semantics.Type, context *planpb.Expr) (expressions.Expression, error) {
 	assertions.True(source != nil, "expected a source expression")
 	switch node := source.Expr.(type) {
 	case *planpb.Expr_UnaryExpr:
 		assertions.True(node != nil, "expected a unary variant")
-		return t.translateUnary(node.UnaryExpr, expectedType)
+		return t.translateUnary(source, expectedType)
 	case *planpb.Expr_BinaryExpr:
 		assertions.True(node != nil, "expected a binary variant")
-		return t.translateBinary(node.BinaryExpr, expectedType)
+		return t.translateBinary(source, expectedType)
 	case *planpb.Expr_TermExpr:
 		assertions.True(node != nil, "expected a term variant")
-		return t.translateTerm(node.TermExpr, expectedType)
+		return t.translateTerm(source, expectedType)
 	case *planpb.Expr_NullExpr:
 		assertions.True(node != nil, "expected a null-test variant")
-		return t.translateNull(node.NullExpr, expectedType)
+		return t.translateNull(source, expectedType)
 	case *planpb.Expr_ExistsExpr:
 		assertions.True(node != nil && node.ExistsExpr != nil && node.ExistsExpr.Info != nil, "expected an existence predicate payload")
 		return preserveOpaquePredicate(source, expectedType, "exists"), nil
@@ -73,13 +83,13 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 		return preserveOpaquePredicate(source, expectedType, "random sample"), nil
 	case *planpb.Expr_ElementFilterExpr:
 		assertions.True(node != nil && node.ElementFilterExpr != nil, "expected an element-filter predicate payload")
-		return t.translateElementFilter(node.ElementFilterExpr, expectedType)
+		return t.translateElementFilter(source, expectedType)
 	case *planpb.Expr_CallExpr:
 		assertions.True(node != nil && node.CallExpr != nil, "expected a function call payload")
 		return t.translateCall(source, expectedType)
 	case *planpb.Expr_ColumnExpr:
 		assertions.True(node != nil && node.ColumnExpr != nil, "expected a column payload")
-		return t.translateReference(node.ColumnExpr.Info, expectedType)
+		return t.translateReference(node.ColumnExpr.Info, expectedType, context)
 	case *planpb.Expr_UnaryRangeExpr:
 		assertions.True(node != nil && node.UnaryRangeExpr != nil, "expected a unary range variant")
 		switch node.UnaryRangeExpr.Op {
@@ -89,7 +99,7 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 			assertions.True(node.UnaryRangeExpr.ColumnInfo != nil && node.UnaryRangeExpr.Value != nil, "expected a bound text predicate")
 			return preserveOpaquePredicate(source, expectedType, "text predicate"), nil
 		}
-		return t.translateUnaryRange(node.UnaryRangeExpr, expectedType)
+		return t.translateUnaryRange(source, expectedType)
 	case *planpb.Expr_BinaryArithOpEvalRangeExpr:
 		assertions.True(node != nil, "expected an arithmetic comparison variant")
 		return t.translateArithmeticComparison(source, expectedType)
@@ -101,7 +111,7 @@ func (t *Translator) FromExpr(source *planpb.Expr, expectedType *semantics.Type)
 		return t.translateBinaryRange(source, expectedType)
 	case *planpb.Expr_CompareExpr:
 		assertions.True(node != nil, "expected a column comparison variant")
-		return t.translateCompare(node.CompareExpr, expectedType)
+		return t.translateCompare(source, expectedType)
 	case *planpb.Expr_ValueExpr:
 		assertions.True(node != nil && node.ValueExpr != nil, "expected a literal payload")
 		if expectedType == nil {

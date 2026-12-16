@@ -204,7 +204,7 @@ func TestInvalidDomains(t *testing.T) {
 	checkError(err, analysis.InvalidInput)
 	_, err = equatable.NewEquatableValueSet(semantics.Int64Type, []*semantics.Value{semantics.NewInteger(semantics.Int32Type, 1)})
 	checkError(err, analysis.IncompatibleTypes)
-	for _, typ := range []*semantics.Type{semantics.NewArrayType(semantics.Int64Type, false), semantics.NewScalarType(schemapb.DataType_Timestamptz, false)} {
+	for _, typ := range []*semantics.Type{semantics.NewArrayType(semantics.Int64Type, false), semantics.NewScalarType(schemapb.DataType_JSON, false)} {
 		_, err = equatable.NewEquatableValueSet(typ, nil)
 		checkError(err, analysis.Unsupported)
 	}

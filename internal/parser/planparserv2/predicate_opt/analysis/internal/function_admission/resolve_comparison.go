@@ -14,7 +14,7 @@ func ResolveComparisonHandle(context *fc.FunctionContext, operator fu.OperatorTy
 	assertions.True(context != nil && left != nil && right != nil, "expected constructed comparison inputs")
 	assertions.True(operator.IsComparisonOperator(), "expected a comparison operator")
 	if assertions.Enabled {
-		assertions.True(functions.IsScalarComparisonDomain(operator, left, right), "expected a supported comparison domain")
+		assertions.True(functions.IsScalarComparison(operator, left, right) || functions.IsUnionNumericComparison(operator, left, right), "expected a supported comparison domain")
 	}
 	handle, err := context.ComparisonFunction(operator, left, right)
 	assertions.True(err == nil, "target context must resolve a unique comparison")
@@ -24,7 +24,10 @@ func ResolveComparisonHandle(context *fc.FunctionContext, operator fu.OperatorTy
 		resolved, present := metadata.Operator().Get()
 		assertions.True(present && resolved == operator, "catalog comparison identity must match")
 		_, supported := functions.RecognizeScalarComparison(metadata, left, right)
-		assertions.True(supported, "expected an admitted scalar comparison contract")
+		numeric := functions.IsUnionNumericComparison(operator, left, right) &&
+			metadata.Signature().ResultType().Equal(semantics.BoolType) &&
+			metadata.NullPolicyAt(0) == fu.PropagateNull && metadata.NullPolicyAt(1) == fu.PropagateNull
+		assertions.True(supported || numeric, "expected an admitted comparison contract")
 	}
 	return handle
 }

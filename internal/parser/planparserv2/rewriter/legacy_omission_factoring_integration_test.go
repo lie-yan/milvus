@@ -2,6 +2,7 @@ package rewriter_test
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/bytedance/mockey"
@@ -12,9 +13,14 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/reconstruction"
 	factoring "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/common_factoring_rewriter"
+	merge "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/domain_merge_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/translation"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -23,11 +29,19 @@ import (
 )
 
 // Exercise the actual parser boundary, including its placement validator. The
-// remaining legacy rules never factor; only an accepted built-in attempt does.
-func TestLegacyFactoringParserIntegration(t *testing.T) {
-	for _, direction := range []struct{ name, query string }{
-		{"or", `(tenant == 7 and price > 100) or (tenant == 7 and rating > 4)`},
-		{"and", `(tenant == 7 or price > 100) and (tenant == 7 or rating > 4)`},
+// remaining legacy rules never factor or merge discrete-only generic regions;
+// only an accepted built-in attempt performs those reductions.
+func TestLegacyOmissionParserIntegration(t *testing.T) {
+	for _, direction := range []struct {
+		name, query string
+		scalar      bool
+	}{
+		{"or", `(tenant == 7 and price > 100) or (tenant == 7 and rating > 4)`, false},
+		{"and", `(tenant == 7 or price > 100) and (tenant == 7 or rating > 4)`, false},
+		{"discrete_or", `(tenant in [7,8] or tenant in [8,9]) and price > 100`, true},
+		{"range_and", `tenant in [7,8,9] and tenant > 7 and price > 100`, true},
+		{"range_or", `(7 < tenant < 10 or 8 < tenant < 12) and price > 100`, true},
+		{"discrete_and", `tenant not in [7,8] and tenant not in [8,9] and price > 100`, true},
 	} {
 		for _, mode := range []struct {
 			name   string
@@ -43,11 +57,8 @@ func TestLegacyFactoringParserIntegration(t *testing.T) {
 					schema := buildSchemaHelperForCommonFactor(t)
 					factor := parseRaw(t, schema, `tenant == 7`)
 					query := direction.query
-					if stage == "import" {
-						// A real capability refusal after the remaining legacy prefix.
-						query = "(" + query + `) and JSONField["a"] > 1`
-					}
-					omitted := rewriter.OmitLegacyRulesForTest(t, "factor_or", "factor_and")
+					ids := append([]string{"factor_or", "factor_and"}, scalarOmissionGroups()["all"]...)
+					omitted := rewriter.OmitLegacyRulesForTest(t, ids...)
 					// Capture the actual fallback pointer even when Apply is bypassed.
 					var prefix, snapshot *planpb.Expr
 					var legacy func(*planpb.Expr) *planpb.Expr
@@ -59,13 +70,19 @@ func TestLegacyFactoringParserIntegration(t *testing.T) {
 						return prefix
 					}).Build()
 					t.Cleanup(func() { patch.UnPatch() })
-					injected := merr.WrapErrServiceInternalMsg("injected factoring integration failure")
+					injected := merr.WrapErrServiceInternalMsg("injected optimizer integration failure")
 					var fault *mockey.Mocker
 					switch stage {
+					case "import":
+						fault = mockey.Mock((*translation.Translator).FromExpr).Return(nil, injected).Build()
 					case "sanity":
 						fault = mockey.Mock(expressions.CheckSanity).Return(injected).Build()
 					case "rewrite":
-						fault = mockey.Mock((*factoring.CommonFactoringRewriter).RewriteLogical).Return(utils.Optional[expressions.Expression]{}, injected).Build()
+						if direction.scalar {
+							fault = mockey.Mock((*merge.DomainMergeRewriter).RewriteLogical).Return(utils.Optional[expressions.Expression]{}, injected).Build()
+						} else {
+							fault = mockey.Mock((*factoring.CommonFactoringRewriter).RewriteLogical).Return(utils.Optional[expressions.Expression]{}, injected).Build()
+						}
 					case "export":
 						fault = mockey.Mock((*expressions.LogicalExpression).ToExpr).Return(nil, injected).Build()
 					case "missing_export":
@@ -87,7 +104,14 @@ func TestLegacyFactoringParserIntegration(t *testing.T) {
 					require.Equal(t, 1, prefixCalls)
 					require.True(t, proto.Equal(snapshot, prefix), "attempt must not mutate its fallback")
 					wantPrefix := 2
-					require.Equal(t, wantPrefix, countEqual(prefix, factor))
+					if direction.scalar {
+						require.GreaterOrEqual(t, omissionAtomCount(prefix), 3)
+					} else {
+						require.Equal(t, wantPrefix, countEqual(prefix, factor))
+					}
+					// Only C01 and C10 still have scoped implementations.
+					require.Zero(t, omitted["C01"], "generic C01 must remain retired")
+					require.Zero(t, omitted["C10"], "generic C10 must remain retired")
 					require.Zero(t, omitted["factor_or"]+omitted["factor_and"], "production must never call legacy factoring")
 					if stage == "disabled" {
 						require.Zero(t, observation.attempts)
@@ -100,20 +124,31 @@ func TestLegacyFactoringParserIntegration(t *testing.T) {
 						require.Equal(t, 1, observation.validations)
 						require.Same(t, observation.candidate, served)
 						require.NotSame(t, prefix, served)
-						require.Equal(t, 1, countEqual(served, factor))
+						if direction.scalar {
+							translator := translation.NewTranslator(schema, runtime.SharedFunctionContext())
+							before, err := translator.FromExpr(prefix, semantics.BoolType)
+							require.NoError(t, err)
+							after, err := translator.FromExpr(served, semantics.BoolType)
+							require.NoError(t, err)
+							require.Less(t, reconstruction.MeasureExpression(after).EstimatedOperations, reconstruction.MeasureExpression(before).EstimatedOperations)
+						} else {
+							require.Equal(t, 1, countEqual(served, factor))
+						}
 						requireSameThreeValued(t, prefix, served, commonFactorRows(), query)
 						requireSameThreeValued(t, notExpr(prefix), notExpr(served), commonFactorRows(), query)
 						return
 					}
 					require.Same(t, prefix, served)
 					require.True(t, proto.Equal(snapshot, served))
-					require.Equal(t, wantPrefix, countEqual(served, factor))
+					if !direction.scalar {
+						require.Equal(t, wantPrefix, countEqual(served, factor))
+					}
 					require.Nil(t, observation.candidate)
 					switch stage {
 					case "disabled":
 						require.NoError(t, observation.err)
 					case "import":
-						require.ErrorIs(t, observation.err, merr.ErrServiceUnimplemented)
+						require.ErrorIs(t, observation.err, injected)
 						require.ErrorContains(t, observation.err, "predicate orchestration: import")
 					case "missing_export":
 						require.ErrorContains(t, observation.err, "missing export candidate")
@@ -131,6 +166,56 @@ func TestLegacyFactoringParserIntegration(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestLegacyOmissionFactoringJSONAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name, predicate string
+		accepted        bool
+	}{
+		{"numeric path", `JSONField["a"] > 1`, true},
+		{"array literal", `JSONField["a"] == [1]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configure := omissionConfig(t)
+			schema := buildSchemaHelperForCommonFactor(t)
+			configure(false, false)
+			factor := parseRaw(t, schema, `tenant == 7`)
+			predicate := parseRaw(t, schema, tc.predicate)
+			query := `((tenant == 7 and price > 100) or (tenant == 7 and rating > 4)) and ` + tc.predicate
+			configure(true, true)
+			observation := observeOmissionAttempt(t)
+			got, err := parser.ParseExpr(schema, query, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, observation.attempts)
+			require.Equal(t, 2, countEqual(observation.source, factor))
+			require.Equal(t, 1, countEqual(got, predicate))
+			require.True(t, proto.Equal(observation.snapshot, observation.source))
+			if tc.accepted {
+				require.NoError(t, observation.err)
+				require.Equal(t, 1, observation.validations)
+				require.Equal(t, 1, countEqual(got, factor))
+				var rows []oracleRow
+				for _, row := range commonFactorRows() {
+					for _, value := range []any{nil, int64(0), int64(1), 1.5, "a", true} {
+						copy := oracleRow{}
+						for id, scalar := range row {
+							copy[id] = scalar
+						}
+						copy[predicate.GetUnaryRangeExpr().GetColumnInfo().GetFieldId()] = map[string]any{"a": value}
+						rows = append(rows, copy)
+					}
+				}
+				requireSameThreeValued(t, observation.source, got, rows, tc.name)
+				requireSameThreeValued(t, notExpr(observation.source), notExpr(got), rows, "NOT "+tc.name)
+			} else {
+				require.ErrorIs(t, observation.err, merr.ErrServiceUnimplemented)
+				require.Zero(t, observation.validations)
+				require.Same(t, observation.source, got)
+				require.Equal(t, 2, countEqual(got, factor))
+			}
+		})
 	}
 }
 
@@ -448,13 +533,76 @@ func TestLegacyOmissionCommonFactoringTemplates(t *testing.T) {
 			factor := parseRaw(t, schema, `tenant == 7`)
 			wantFactors := 1
 			if value == 7 {
-				// Equal values from distinct templates retain distinct provenance,
-				// so the built-in matcher must not factor them together.
+				// The source has two equal bound values; the candidate factors them.
 				wantFactors = 2
 			}
-			require.Equal(t, wantFactors, countEqualIgnoringTemplates(served, factor))
+			require.Equal(t, 1, countEqualIgnoringTemplates(served, factor))
 			require.Equal(t, wantFactors, countEqualIgnoringTemplates(omitted, factor))
 		})
 	}
 	require.Zero(t, calls["factor_or"])
+}
+
+// Parser activation/provenance is distinct from the synthetic typed-layer matrix.
+// Disable optional legacy rewrites so they cannot mask built-in behavior.
+func TestLegacyOmissionFloatingParserContract(t *testing.T) {
+	for _, kind := range []schemapb.DataType{schemapb.DataType_Float, schemapb.DataType_Double} {
+		for _, tc := range []struct {
+			name, query string
+			values      map[string]*schemapb.TemplateValue
+			want        func(float64) bool
+		}{
+			{"intersection", "f in [1.0,2.0] and f != 2.0", nil, func(f float64) bool { return f == 1 }},
+			{"generated_in", "f == 1.0 or f == 2.0", nil, func(f float64) bool { return f == 1 || f == 2 }},
+			{"template_union", "f == {a} or f == {b}", map[string]*schemapb.TemplateValue{
+				"a": {Val: &schemapb.TemplateValue_FloatVal{FloatVal: 1}}, "b": {Val: &schemapb.TemplateValue_FloatVal{FloatVal: 2}},
+			}, func(f float64) bool { return f == 1 || f == 2 }},
+			{"nan_template", "f != {v}", map[string]*schemapb.TemplateValue{"v": {Val: &schemapb.TemplateValue_FloatVal{FloatVal: math.NaN()}}}, func(float64) bool { return true }},
+		} {
+			t.Run(fmt.Sprintf("%s/%s", kind, tc.name), func(t *testing.T) {
+				configure := omissionConfig(t)
+				configure(false, false)
+				schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 101, Name: "f", DataType: kind, Nullable: true}}})
+				require.NoError(t, err)
+				source, err := parser.ParseExpr(schema, tc.query, tc.values)
+				require.NoError(t, err)
+				snapshot := proto.Clone(source)
+				observation := observeOmissionAttempt(t)
+				configure(false, true)
+				candidate, err := parser.ParseExpr(schema, tc.query, tc.values)
+				require.NoError(t, err)
+				require.NoError(t, observation.err)
+				require.Equal(t, 1, observation.validations)
+				require.Same(t, observation.candidate, candidate)
+				require.True(t, proto.Equal(observation.snapshot, observation.source))
+				for _, value := range []any{nil, math.Inf(-1), float64(-1), math.Copysign(0, -1), float64(0), float64(1), float64(2), math.Inf(1), math.NaN()} {
+					want := triUnknown
+					if value != nil {
+						want = boolTri(tc.want(value.(float64)))
+					}
+					row := oracleRow{101: value}
+					require.Equal(t, want, evalOracle(t, source, row, nil))
+					require.Equal(t, want, evalOracle(t, candidate, row, nil))
+					require.Equal(t, triNot(want), evalOracle(t, notExpr(candidate), row, nil))
+				}
+				switch tc.name {
+				case "template_union":
+					term := candidate.GetTermExpr()
+					require.NotNil(t, term)
+					require.Empty(t, term.GetTemplateVariableName())
+					require.Len(t, term.GetValues(), 2)
+					require.Equal(t, float64(1), term.GetValues()[0].GetFloatVal())
+					require.Equal(t, float64(2), term.GetValues()[1].GetFloatVal())
+				case "nan_template":
+					require.Equal(t, "v", candidate.GetUnaryRangeExpr().GetTemplateVariableName())
+					require.True(t, math.IsNaN(candidate.GetUnaryRangeExpr().GetValue().GetFloatVal()))
+				}
+				validations := 0
+				fallback := builtin.Apply(source, schema, func(*planpb.Expr) error { validations++; return merr.ErrServiceInternal })
+				require.Equal(t, 1, validations)
+				require.Same(t, source, fallback)
+				require.True(t, proto.Equal(snapshot, source))
+			})
+		}
+	}
 }

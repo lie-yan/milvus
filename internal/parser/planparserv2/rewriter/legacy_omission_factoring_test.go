@@ -71,7 +71,8 @@ func TestLegacyOmissionFactoringOr_Cases(t *testing.T) {
 			name:      "factor missing from one branch",
 			expr:      `(tenant == 7 and price > 100) or (tenant == 7 and rating > 4) or (price > 100 and rating > 4)`,
 			atom:      `tenant == 7`,
-			atomCount: 2,
+			atomCount: 1,
+			want:      `(tenant == 7 and (price > 100 or rating > 4)) or (price > 100 and rating > 4)`,
 		},
 		{
 			name: "multiple factors in different order with absorption",
@@ -236,11 +237,12 @@ func TestLegacyOmissionFactoringOr_UnsupportedColumnsAndExpressions(t *testing.T
 		{`(tenant + 1 == 8 and price > 100) or (tenant + 1 == 8 and rating > 4)`, `tenant + 1 == 8`},
 		{`(tenant == rating and price > 100) or (tenant == rating and name == "a")`, `tenant == rating`},
 	}
-	for i, c := range cases {
+	// JSON paths and indexed arrays import successfully but remain ineligible as common factors.
+	for _, c := range cases {
 		t.Run(c.expr, func(t *testing.T) {
 			original := parseRaw(t, helper, c.expr)
-			got := rewriteClone(t, original, true, i < 3)
-			atom := rewriteClone(t, parseRaw(t, helper, c.atom), true, i < 3)
+			got := rewriteClone(t, original, true)
+			atom := rewriteClone(t, parseRaw(t, helper, c.atom), true)
 			require.Equal(t, 2, countEqual(got, atom), "unsupported predicate must stay in every branch: %v", got)
 			require.Equal(t, planpb.BinaryExpr_LogicalOr, got.GetBinaryExpr().GetOp())
 		})
@@ -663,11 +665,12 @@ func TestLegacyOmissionFactoringAnd_UnsupportedColumnsAndExpressions(t *testing.
 		{`(tenant + 1 == 8 or price > 100) and (tenant + 1 == 8 or rating > 4)`, `tenant + 1 == 8`},
 		{`(tenant == rating or price > 100) and (tenant == rating or name == "a")`, `tenant == rating`},
 	}
-	for i, c := range cases {
+	// JSON paths and indexed arrays import successfully but remain ineligible as common factors.
+	for _, c := range cases {
 		t.Run(c.expr, func(t *testing.T) {
 			original := parseRaw(t, helper, c.expr)
-			got := rewriteClone(t, original, true, i < 3)
-			atom := rewriteClone(t, parseRaw(t, helper, c.atom), true, i < 3)
+			got := rewriteClone(t, original, true)
+			atom := rewriteClone(t, parseRaw(t, helper, c.atom), true)
 			require.Equal(t, 2, countEqual(got, atom), "unsupported predicate must stay in every clause: %v", got)
 			require.Equal(t, planpb.BinaryExpr_LogicalAnd, got.GetBinaryExpr().GetOp())
 		})

@@ -117,10 +117,10 @@ func (a *factorAnalyzer) isReplaceable(source, candidate expressions.Expression)
 // Excludes paths, element scope and scalar domains outside the comparison contract.
 func plainFactorReference(node expressions.Expression) bool {
 	reference, ok := node.(*expressions.ReferenceExpression)
-	if !ok || !functions.IsScalarComparisonDomain(functionutils.Equal, reference.Type(), reference.Type()) {
+	if !ok || !functions.IsScalarComparison(functionutils.Equal, reference.Type(), reference.Type()) {
 		return false
 	}
-	carrier, _ := reference.ToExpr()
+	carrier := reference.GetExpr()
 	column := carrier.GetColumnExpr().Info
 	return len(column.NestedPath) == 0 && !column.IsElementLevel
 }
@@ -128,7 +128,7 @@ func plainFactorReference(node expressions.Expression) bool {
 // Excludes NULL, composites and NaN without coercing values or signed zero.
 func scalarFactorLiteral(node expressions.Expression) bool {
 	literal, ok := node.(*expressions.LiteralExpression)
-	if !ok || literal.Value().IsNull() || !functions.IsScalarComparisonDomain(functionutils.Equal, literal.Type(), literal.Type()) {
+	if !ok || literal.Value().IsNull() || !functions.IsScalarComparison(functionutils.Equal, literal.Type(), literal.Type()) {
 		return false
 	}
 	if _, floating := literal.Type().FloatWidth(); floating {

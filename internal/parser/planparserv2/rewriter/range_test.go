@@ -28,7 +28,7 @@ func TestRewriteIntegerEqualityAndRange(t *testing.T) {
 		{"conflicting_equalities", "Int64Field == 7 AND Int64Field == 8", "false"},
 		{"three_equalities", "Int64Field == 7 AND Int64Field == 8 AND Int64Field == 9", "false"},
 		{"nullable_compatible", "NullableInt64Field == 7 AND NullableInt64Field >= 7", "NullableInt64Field == 7"},
-		{"other_field", "Int64Field == 7 AND NullableInt64Field < 7 AND Int64Field > 3", "NullableInt64Field < 7 AND Int64Field == 7"},
+		{"other_field", "Int64Field == 7 AND NullableInt64Field < 7 AND Int64Field > 3", "Int64Field == 7 AND NullableInt64Field < 7"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parser.ParseExpr(helper, tc.filter, nil)
@@ -89,8 +89,8 @@ func TestRewrite_Range_OR_Weaken(t *testing.T) {
 	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
+	require.Equal(t, planpb.OpType_GreaterEqual, ure.GetOp())
+	require.Equal(t, int64(11), ure.GetValue().GetInt64Val())
 }
 
 func TestRewrite_Range_OR_Weaken_Upper(t *testing.T) {
@@ -100,8 +100,8 @@ func TestRewrite_Range_OR_Weaken_Upper(t *testing.T) {
 	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_LessThan, ure.GetOp())
-	require.Equal(t, int64(20), ure.GetValue().GetInt64Val())
+	require.Equal(t, planpb.OpType_LessEqual, ure.GetOp())
+	require.Equal(t, int64(19), ure.GetValue().GetInt64Val())
 }
 
 func TestRewrite_Range_OR_EquivalentBounds(t *testing.T) {
@@ -543,8 +543,8 @@ func TestRewrite_AlwaysFalse_Elimination_InOR(t *testing.T) {
 	// Should simplify to single range condition: Int64Field > 10
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure, "AlwaysFalse should be eliminated, leaving simplified range")
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
+	require.Equal(t, planpb.OpType_GreaterEqual, ure.GetOp())
+	require.Equal(t, int64(11), ure.GetValue().GetInt64Val())
 }
 
 // Test complex double negation: NOT NOT AlwaysTrue → AlwaysTrue
@@ -766,4 +766,32 @@ func TestRewrite_Direct_ValueExprFalse_InOR(t *testing.T) {
 	binary := result.GetBinaryExpr()
 	require.NotNil(t, binary, "optimize=false should keep OR expression unchanged")
 	require.NotNil(t, binary.GetRight().GetValueExpr(), "optimize=false should keep ValueExpr child unchanged")
+}
+
+func TestRewriteIndexedArrayRanges(t *testing.T) {
+	helper := buildSchemaHelperWithArraysT(t)
+	for _, tc := range []struct{ name, query, expected string }{
+		{"integer stronger bound", `ArrayInt[0] > 10 and ArrayInt[0] > 20`, `ArrayInt[0] > 20`},
+		{"float weaker bound", `ArrayFloat[0] > 10 or ArrayFloat[0] > 20.5`, `ArrayFloat[0] > 10`},
+		{"varchar interval", `ArrayVarchar[0] > "a" and ArrayVarchar[0] < "m"`, `ArrayVarchar[0] > "a" and ArrayVarchar[0] < "m"`},
+		{"different indexes", `ArrayInt[0] > 10 and ArrayInt[1] > 20 and ArrayInt[0] < 20`, `ArrayInt[0] > 10 and (ArrayInt[1] > 20 and ArrayInt[0] < 20)`},
+		{"membership", `ArrayInt[0] == 1 or ArrayInt[0] == 3`, `ArrayInt[0] in [1, 3]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configure := omissionConfig(t)
+			configure(false, false)
+			expected, err := parser.ParseExpr(helper, tc.expected, nil)
+			require.NoError(t, err)
+			configure(false, true)
+			got, err := parser.ParseExpr(helper, tc.query, nil)
+			require.NoError(t, err)
+			var expectedParts, actualParts []*planpb.Expr
+			collectAndExprs(expected, &expectedParts)
+			collectAndExprs(got, &actualParts)
+			require.Len(t, actualParts, len(expectedParts))
+			for i := range expectedParts {
+				require.True(t, proto.Equal(expectedParts[i], actualParts[i]), "expected %v, got %v", expected, got)
+			}
+		})
+	}
 }

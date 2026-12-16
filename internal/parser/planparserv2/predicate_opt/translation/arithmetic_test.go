@@ -224,8 +224,16 @@ func TestArrayLengthComparisonFallback(t *testing.T) {
 	exported, err := result.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(source, exported))
-	node.ColumnInfo.NestedPath = []string{"0"}
-	result, err = translator.FromExpr(source, nil)
-	require.Nil(t, result)
-	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	for _, nullable := range []bool{false, true} {
+		translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: nullable})
+		node.ColumnInfo.Nullable = nullable
+		node.ColumnInfo.NestedPath = []string{"0"}
+		result, err = translator.FromExpr(source, nil)
+		require.NoError(t, err)
+		require.Equal(t, expressions.OpaqueKind, result.Kind())
+		require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
+		exported, err = result.ToExpr()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(source, exported))
+	}
 }

@@ -2,6 +2,7 @@
 package semantics
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,12 +16,14 @@ import (
 // Successful constructors and imports return complete, valid, immutable descriptors.
 // Methods require these descriptors; nil and zero values are invalid, and equality is structural.
 type Type struct {
-	// Immutable array chain ending at a scalar or Struct leaf.
+	// Immutable array chain ending at a scalar, Struct or optimizer-only Union leaf.
 	schema *schemapb.TypeSchema
 	// Ordered terminal Struct layout; nil for other leaves.
 	fields []StructField
 	// Retained immutable element view; nil for leaves.
 	element *Type
+	// Normalized nonnullable alternatives; nil for non-unions.
+	alternatives []*Type
 }
 
 // An ordered, named member of a structural Type.
@@ -31,24 +34,27 @@ type StructField struct {
 	Type *Type
 }
 
-// Predefined scalar Types are nonnullable unless suffixed Nullable; Float32/Float64 map to Float/Double.
+// Predefined types and domains are nonnullable unless suffixed Nullable; Float32/Float64 map to Float/Double.
 // Treat these shared descriptors and their variable bindings as read-only.
 var (
-	BoolType    = NewScalarType(schemapb.DataType_Bool, false)
-	Int8Type    = NewScalarType(schemapb.DataType_Int8, false)
-	Int16Type   = NewScalarType(schemapb.DataType_Int16, false)
-	Int32Type   = NewScalarType(schemapb.DataType_Int32, false)
-	Int64Type   = NewScalarType(schemapb.DataType_Int64, false)
-	Float32Type = NewScalarType(schemapb.DataType_Float, false)
-	Float64Type = NewScalarType(schemapb.DataType_Double, false)
+	BoolType          = NewScalarType(schemapb.DataType_Bool, false)
+	Int8Type          = NewScalarType(schemapb.DataType_Int8, false)
+	Int16Type         = NewScalarType(schemapb.DataType_Int16, false)
+	Int32Type         = NewScalarType(schemapb.DataType_Int32, false)
+	TimestamptzType   = NewScalarType(schemapb.DataType_Timestamptz, false)
+	Int64Type         = NewScalarType(schemapb.DataType_Int64, false)
+	Float32Type       = NewScalarType(schemapb.DataType_Float, false)
+	Float64Type       = NewScalarType(schemapb.DataType_Double, false)
+	JsonNumericDomain = NewUnionType([]*Type{Int64Type, Float64Type}, false)
 
-	BoolTypeNullable    = NewScalarType(schemapb.DataType_Bool, true)
-	Int8TypeNullable    = NewScalarType(schemapb.DataType_Int8, true)
-	Int16TypeNullable   = NewScalarType(schemapb.DataType_Int16, true)
-	Int32TypeNullable   = NewScalarType(schemapb.DataType_Int32, true)
-	Int64TypeNullable   = NewScalarType(schemapb.DataType_Int64, true)
-	Float32TypeNullable = NewScalarType(schemapb.DataType_Float, true)
-	Float64TypeNullable = NewScalarType(schemapb.DataType_Double, true)
+	BoolTypeNullable        = NewScalarType(schemapb.DataType_Bool, true)
+	Int8TypeNullable        = NewScalarType(schemapb.DataType_Int8, true)
+	Int16TypeNullable       = NewScalarType(schemapb.DataType_Int16, true)
+	Int32TypeNullable       = NewScalarType(schemapb.DataType_Int32, true)
+	TimestamptzTypeNullable = NewScalarType(schemapb.DataType_Timestamptz, true)
+	Int64TypeNullable       = NewScalarType(schemapb.DataType_Int64, true)
+	Float32TypeNullable     = NewScalarType(schemapb.DataType_Float, true)
+	Float64TypeNullable     = NewScalarType(schemapb.DataType_Double, true)
 )
 
 // Creates an owned leaf schema; callers validate the kind and supply any required layout.
@@ -115,7 +121,7 @@ func NewStructType(fields []StructField, nullable bool) *Type {
 	return t
 }
 
-// Returns Array for an array schema node, or the native leaf tag.
+// Returns Array, a native leaf tag, or the optimizer-only UnionKind.
 func (t *Type) Kind() schemapb.DataType {
 	if _, ok := t.schema.Kind.(*schemapb.TypeSchema_ArrayElement); ok {
 		return schemapb.DataType_Array
@@ -202,7 +208,7 @@ func (t *Type) WithNullability(nullable bool) *Type {
 	}
 	return &Type{schema: &schemapb.TypeSchema{
 		Kind: t.schema.Kind, TypeParams: t.schema.TypeParams, Nullable: nullable,
-	}, fields: t.fields, element: t.element}
+	}, fields: t.fields, element: t.element, alternatives: t.alternatives}
 }
 
 // Returns the shared immutable scalar descriptor for the given leaf kind and
@@ -222,6 +228,8 @@ func PredefinedScalarType(kind schemapb.DataType, nullable bool) *Type {
 			return Int32TypeNullable
 		case schemapb.DataType_Int64:
 			return Int64TypeNullable
+		case schemapb.DataType_Timestamptz:
+			return TimestamptzTypeNullable
 		case schemapb.DataType_Float:
 			return Float32TypeNullable
 		case schemapb.DataType_Double:
@@ -240,6 +248,8 @@ func PredefinedScalarType(kind schemapb.DataType, nullable bool) *Type {
 		return Int32Type
 	case schemapb.DataType_Int64:
 		return Int64Type
+	case schemapb.DataType_Timestamptz:
+		return TimestamptzType
 	case schemapb.DataType_Float:
 		return Float32Type
 	case schemapb.DataType_Double:
@@ -263,6 +273,23 @@ func (t *Type) EqualIgnoringOuterNullability(other *Type) bool {
 		return false
 	}
 	switch kind {
+	case UnionKind:
+		if len(t.alternatives) != len(other.alternatives) {
+			return false
+		}
+		for _, alternative := range t.alternatives {
+			found := false
+			for _, candidate := range other.alternatives {
+				if alternative.Equal(candidate) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
 	case schemapb.DataType_Array:
 		return t.element.Equal(other.element)
 	case schemapb.DataType_VarChar:
@@ -283,8 +310,12 @@ func (t *Type) EqualIgnoringOuterNullability(other *Type) bool {
 	return true
 }
 
-// Clones a native-representable Type; callers must exclude Struct layouts, including those under arrays.
+// Clones a native-representable type; returns nil when any nested type is a union.
+// Callers must exclude Struct layouts, which cannot be encoded either.
 func (t *Type) ToTypeSchema() *schemapb.TypeSchema {
+	if t.containsUnion() {
+		return nil
+	}
 	assertions.True(t.fields == nil, "TypeSchema cannot encode struct fields")
 	return proto.Clone(t.schema).(*schemapb.TypeSchema)
 }
@@ -327,6 +358,13 @@ func (t *Type) String() string {
 	name := t.Kind().String()
 	if element, ok := t.Element(); ok {
 		name = "Array<" + element.String() + ">"
+	} else if t.IsUnion() {
+		parts := make([]string, len(t.alternatives))
+		for i, alternative := range t.alternatives {
+			parts[i] = alternative.String()
+		}
+		slices.Sort(parts)
+		name = "Union{" + strings.Join(parts, ", ") + "}"
 	} else if t.Kind() == schemapb.DataType_Struct {
 		fields := make([]string, len(t.fields))
 		for i, f := range t.fields {
@@ -344,4 +382,11 @@ func (t *Type) String() string {
 		return name + "?"
 	}
 	return name + "!"
+}
+
+// Recognizes an Int64/Double pair in either order, ignoring nullability.
+func IsInt64DoublePair(left, right *Type) bool {
+	l, r := left.Kind(), right.Kind()
+	return l == schemapb.DataType_Int64 && r == schemapb.DataType_Double ||
+		l == schemapb.DataType_Double && r == schemapb.DataType_Int64
 }

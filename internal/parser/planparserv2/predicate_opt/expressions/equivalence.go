@@ -2,8 +2,12 @@ package expressions
 
 import "slices"
 
-// Compares typed value and template name.
-func (e *LiteralExpression) EquivalentConservatively(other Expression) bool { return e.Equal(other) }
+// Binding precedes optimization: provenance does not change a literal's value.
+// Structural Equal still distinguishes metadata for rebuilding and round trips.
+func (e *LiteralExpression) EquivalentConservatively(other Expression) bool {
+	literal, ok := other.(*LiteralExpression)
+	return ok && e.value.Equal(literal.value)
+}
 
 // Compares column identity and type.
 func (e *ReferenceExpression) EquivalentConservatively(other Expression) bool { return e.Equal(other) }

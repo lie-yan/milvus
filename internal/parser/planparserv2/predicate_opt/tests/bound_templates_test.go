@@ -8,6 +8,7 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/reconstruction"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/interpreter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
@@ -50,6 +51,10 @@ func TestBuiltinBoundTemplates(t *testing.T) {
 		values               map[string]*schemapb.TemplateValue
 		want                 func(int64) bool
 	}{
+		{"union", `Int64Field in {ids} OR Int64Field == 424243`, `Int64Field >= 424241 AND Int64Field <= 424243`, ids(424242, 424241, 424242), func(v int64) bool { return v >= 424241 && v <= 424243 }},
+		{"exclusion", `Int64Field in [424241,424242,424243] AND Int64Field not in {ids}`, `Int64Field in [424241,424243]`, ids(424242), func(v int64) bool { return v == 424241 || v == 424243 }},
+		{"intersection", `Int64Field in {ids} AND Int64Field in [424242,424243]`, `Int64Field == 424242`, ids(424241, 424242), func(v int64) bool { return v == 424242 }},
+		{"equal_names", `Int64Field == {x} AND Int64Field == {y}`, `Int64Field == 424242`, map[string]*schemapb.TemplateValue{"x": scalar(424242), "y": scalar(424242)}, func(v int64) bool { return v == 424242 }},
 		{"term", `Int64Field in {ids}`, `Int64Field in [424241, 424242]`, ids(424241, 424242), func(v int64) bool { return v == 424241 || v == 424242 }},
 		{"singleton", `Int64Field in {ids}`, `Int64Field in [424242]`, ids(424242), func(v int64) bool { return v == 424242 }},
 		{"unary", `Int64Field == {x}`, `Int64Field == 424242`, map[string]*schemapb.TemplateValue{"x": scalar(424242)}, func(v int64) bool { return v == 424242 }},
@@ -84,7 +89,7 @@ func TestBuiltinBoundTemplates(t *testing.T) {
 				return
 			}
 			if tc.name == "term" || tc.name == "singleton" {
-				// A named IN predicate stays intact rather than entering domain merges.
+				// A standalone IN needs no same-column merge and keeps its metadata.
 				require.Equal(t, "ids", candidate.GetTermExpr().GetTemplateVariableName())
 				require.True(t, proto.Equal(source, candidate))
 			}
@@ -92,6 +97,17 @@ func TestBuiltinBoundTemplates(t *testing.T) {
 			// semantics below rather than requiring protobuf identity.
 			context := boundTemplateEvaluationContext()
 			translator := translation.NewTranslator(helper, context)
+			switch tc.name {
+			case "union", "exclusion", "intersection", "equal_names":
+				beforeRoot, err := translator.FromExpr(source, semantics.BoolType)
+				require.NoError(t, err)
+				afterRoot, err := translator.FromExpr(candidate, semantics.BoolType)
+				require.NoError(t, err)
+				controlRoot, err := translator.FromExpr(control, semantics.BoolType)
+				require.NoError(t, err)
+				require.True(t, reconstruction.MeasureExpression(afterRoot).LessThan(reconstruction.MeasureExpression(beforeRoot)))
+				require.True(t, afterRoot.EquivalentConservatively(controlRoot))
+			}
 			evaluator := interpreter.NewExpressionInterpreterWithFunctionContext(context)
 			for _, stage := range []*planpb.Expr{source, candidate, control} {
 				root, err := translator.FromExpr(stage, semantics.BoolType)

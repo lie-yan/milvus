@@ -67,7 +67,7 @@ func (r *ScalarReconstructor) Reconstruct(summary *facts.PredicateSummary) utils
 	}
 	switch set := set.(type) {
 	case *finite.EquatableValueSet:
-		return r.reconstructDiscrete(summary, set.Values(), set.IsInclusion())
+		return r.reconstructFinite(summary, set)
 	case *sets.SortedRangeSet:
 		return r.reconstructRanges(summary, set)
 	default:

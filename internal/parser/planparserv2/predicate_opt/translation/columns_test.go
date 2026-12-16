@@ -17,7 +17,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// Build a real schema helper so tests exercise authoritative field lookup.
+// Uses authoritative field lookup and the public inference-first import path.
 func referenceTranslator(t *testing.T, fields ...*schemapb.FieldSchema) *Translator {
 	t.Helper()
 	schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: fields})
@@ -29,7 +29,7 @@ func referenceTranslator(t *testing.T, fields ...*schemapb.FieldSchema) *Transla
 func TestTranslateReference(t *testing.T) {
 	for _, kind := range []schemapb.DataType{
 		schemapb.DataType_Bool, schemapb.DataType_Int8,
-		schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64,
+		schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz,
 		schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar, schemapb.DataType_String,
 	} {
 		t.Run(kind.String(), func(t *testing.T) {
@@ -117,7 +117,7 @@ func TestTranslateReferenceFailures(t *testing.T) {
 func TestReferenceBounds(t *testing.T) {
 	field := &schemapb.FieldSchema{FieldID: 100, Name: "text", DataType: schemapb.DataType_VarChar}
 	translator := referenceTranslator(t, field)
-	result, err := translator.translateReference(&planpb.ColumnInfo{FieldId: 100, DataType: field.DataType}, nil)
+	result, err := translator.translateReference(&planpb.ColumnInfo{FieldId: 100, DataType: field.DataType}, nil, nil)
 	require.NoError(t, err)
 	require.True(t, semantics.NewVarCharType(nil, false).Equal(result.Type()))
 	if !assertions.Enabled {
@@ -128,7 +128,7 @@ func TestReferenceBounds(t *testing.T) {
 		field.TypeParams = []*commonpb.KeyValuePair{{Key: "max_length", Value: bound}}
 		translator := referenceTranslator(t, field)
 		require.Panics(t, func() {
-			_, _ = translator.translateReference(&planpb.ColumnInfo{FieldId: 100, DataType: field.DataType}, nil)
+			_, _ = translator.translateReference(&planpb.ColumnInfo{FieldId: 100, DataType: field.DataType}, nil, nil)
 		})
 	}
 }
@@ -140,10 +140,15 @@ func TestReferenceScope(t *testing.T) {
 	require.NoError(t, err)
 	translator := NewTranslator(schema, functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog(nil), nil))
 	column := &planpb.ColumnInfo{FieldId: child.FieldID, DataType: child.DataType, ElementType: child.ElementType}
-	result, err := translator.translateReference(column, nil)
+	result, err := translator.translateReference(column, nil, nil)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-	result, err = referenceTranslator(t, child).translateReference(column, nil)
-	require.Nil(t, result)
-	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	for _, path := range [][]string{nil, {"0"}} {
+		column.NestedPath = path
+		for _, tr := range []*Translator{translator, referenceTranslator(t, child)} {
+			result, err = tr.translateReference(column, nil, nil)
+			require.Nil(t, result)
+			require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+		}
+	}
 }

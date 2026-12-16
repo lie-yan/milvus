@@ -50,7 +50,7 @@ type SpecialFormExpression struct {
 var _ Expression = (*SpecialFormExpression)(nil)
 
 // Copies operands and derives the Boolean result Type under asserted form, arity and operand preconditions.
-// IN requires a target and matching candidate domains ignoring only outer nullability; IS_NULL requires one operand.
+// IN requires matching candidate domains or concrete union alternatives; IS_NULL requires one operand.
 func NewSpecialFormExpression(form SpecialForm, arguments []Expression) *SpecialFormExpression {
 	assertions.True(form == In || form == IsNull, "expected a defined special form")
 	assertions.True(len(arguments) > 0 && (form != IsNull || len(arguments) == 1), "special form operand count must match form")
@@ -65,7 +65,7 @@ func NewSpecialFormExpression(form SpecialForm, arguments []Expression) *Special
 		nullable := target.Nullable()
 		for _, candidate := range arguments[1:] {
 			if assertions.Enabled {
-				assertions.True(target.EqualIgnoringOuterNullability(candidate.Type()), "IN candidate domain must match target")
+				assertions.True(target.AcceptsAlternative(candidate.Type()), "IN candidate domain must match target")
 			}
 			nullable = nullable || candidate.Type().Nullable()
 		}
@@ -110,7 +110,7 @@ func (e *SpecialFormExpression) WithChildren(children []Expression) (Expression,
 	if e.form == In {
 		target := children[0].Type()
 		for _, candidate := range children[1:] {
-			if !target.EqualIgnoringOuterNullability(candidate.Type()) {
+			if !target.AcceptsAlternative(candidate.Type()) {
 				return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: IN candidate domain differs from target")}
 			}
 		}
@@ -154,25 +154,52 @@ func (e *SpecialFormExpression) String() string {
 	return e.form.String() + "(" + strings.Join(arguments, ", ") + "): " + e.typ.String()
 }
 
-// Encodes plain-column NULL tests and nonempty scalar IN predicates with literal candidates.
-// Paths, element-level references and other operand shapes require separate lowering contracts.
+// Encodes plain-column NULL tests and scalar or JSON-path IN with literal candidates.
+// Mixed JSON candidates become separate homogeneous native terms.
 func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 	reference, ok := e.arguments[0].(*ReferenceExpression)
 	if !ok {
 		return nil, unsupportedSpecialForm("target must be a plain column reference")
 	}
-	column := reference.ColumnInfo()
-	if len(column.NestedPath) != 0 || column.IsElementLevel {
+	switch e.form {
+	case IsNull:
+		return exportIsNull(reference)
+	case In:
+		return e.exportIn(reference)
+	default:
+		assertions.True(false, "expected a defined special form")
+		return nil, unsupportedSpecialForm("special form has no supported encoding")
+	}
+}
+
+// Encodes a NULL test on a plain column.
+func exportIsNull(reference *ReferenceExpression) (*planpb.Expr, error) {
+	column := reference.GetExpr().GetColumnExpr().Info
+	if column.IsElementLevel || len(column.NestedPath) != 0 {
 		return nil, unsupportedSpecialForm("path and element-level targets are not supported")
 	}
-	if e.form == IsNull {
-		return &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNull}}}, nil
+	return &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{
+		ColumnInfo: reference.ColumnInfo(),
+		Op:         planpb.NullExpr_IsNull,
+	}}}, nil
+}
+
+// Validates membership operands and chooses homogeneous or union encoding.
+func (e *SpecialFormExpression) exportIn(reference *ReferenceExpression) (*planpb.Expr, error) {
+	column := reference.GetExpr().GetColumnExpr().Info
+	jsonPath := column.DataType == schemapb.DataType_JSON && len(column.NestedPath) != 0 && !column.IsElementLevel
+	if column.IsElementLevel || len(column.NestedPath) != 0 && !jsonPath && !reference.isIndexedArrayElement() {
+		return nil, unsupportedSpecialForm("path and element-level targets are not supported")
 	}
 	if len(e.arguments) == 1 {
 		return nil, unsupportedSpecialForm("empty IN export is not supported")
 	}
 	switch reference.Type().Kind() {
-	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
+	case semantics.UnionKind:
+		if !jsonPath {
+			return nil, unsupportedSpecialForm("union membership requires a JSON path")
+		}
+	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz, schemapb.DataType_Float, schemapb.DataType_Double, schemapb.DataType_VarChar:
 	default:
 		return nil, unsupportedSpecialForm("IN target domain has no supported encoding")
 	}
@@ -191,8 +218,47 @@ func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 			templateVariableName = literal.TemplateVariableName()
 		}
 	}
+	if reference.Type().IsUnion() {
+		return exportUnionIn(reference.ColumnInfo(), e.arguments[1:], values, templateVariableName), nil
+	}
+	return exportInTerm(reference.ColumnInfo(), values, templateVariableName), nil
+}
+
+// Groups concrete candidate types in first-seen order and joins homogeneous terms with OR.
+func exportUnionIn(column *planpb.ColumnInfo, candidates []Expression, values []*planpb.GenericValue, templateVariableName string) *planpb.Expr {
+	groups := make(map[schemapb.DataType][]*planpb.GenericValue)
+	var kinds []schemapb.DataType
+	for i, candidate := range candidates {
+		kind := candidate.Type().Kind()
+		if _, exists := groups[kind]; !exists {
+			kinds = append(kinds, kind)
+		}
+		groups[kind] = append(groups[kind], values[i])
+	}
+	var result *planpb.Expr
+	for _, kind := range kinds {
+		term := exportInTerm(column, groups[kind], templateVariableName)
+		if result == nil {
+			result = term
+		} else {
+			result = &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{
+				Op:    planpb.BinaryExpr_LogicalOr,
+				Left:  result,
+				Right: term,
+			}}}
+		}
+	}
+	return result
+}
+
+// Sorts an owned homogeneous value slice, retaining duplicates and literal payloads.
+func exportInTerm(column *planpb.ColumnInfo, values []*planpb.GenericValue, templateVariableName string) *planpb.Expr {
 	slices.SortStableFunc(values, compareInPredicateValues)
-	return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: values, TemplateVariableName: templateVariableName}}}, nil
+	return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
+		ColumnInfo:           column,
+		Values:               values,
+		TemplateVariableName: templateVariableName,
+	}}}
 }
 
 // Reports an encoding capability refusal independently of semantic validity.

@@ -28,16 +28,22 @@ func (h *ExpressionHasher) Hash(expr expressions.Expression) Fingerprint {
 	unordered := false
 	switch e := expr.(type) {
 	case *expressions.LiteralExpression:
-		encoder.string(e.TemplateVariableName())
+		// Match bound values independently of their template names.
 		encoder.value(e.Value())
 	case *expressions.ReferenceExpression:
 		// Column identity includes the nested path and element scope.
-		carrier, _ := e.ToExpr()
+		carrier := e.GetExpr()
 		column := carrier.GetColumnExpr().Info
 		encoder.uint64(uint64(column.FieldId))
-		encoder.uint64(uint64(len(column.NestedPath)))
-		for _, part := range column.NestedPath {
-			encoder.string(part)
+		encoder.uint64(uint64(e.PathLength()))
+		for i := 0; i < e.PathLength(); i++ {
+			part := e.PathComponentAt(i)
+			encoder.uint64(uint64(part.Kind()))
+			if part.Kind() == expressions.IndexComponent {
+				encoder.uint64(uint64(part.Index()))
+			} else {
+				encoder.string(part.Text())
+			}
 		}
 		encoder.boolean(column.IsElementLevel)
 	case *expressions.CallExpression:

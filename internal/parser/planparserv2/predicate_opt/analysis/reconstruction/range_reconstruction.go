@@ -108,7 +108,10 @@ func (r *ScalarReconstructor) reconstructOrderedRanges(summary *facts.PredicateS
 			// NaN. x >= -Inf preserves that distinction and still propagates null.
 			typ := interval.Type()
 			_, floating := typ.FloatWidth()
-			assertions.True(floating, "only a float region can be unbounded and non-universal")
+			assertions.True(floating || typ.IsJSONNumeric(), "only a float region can be unbounded and non-universal")
+			if typ.IsJSONNumeric() {
+				typ = semantics.Float64Type
+			}
 			minimum := semantics.NewFloat(typ, math.Inf(-1))
 			comparison := r.rangeComparison(summary, fu.GreaterThanOrEqual, minimum)
 			bounds = append(bounds, comparison)

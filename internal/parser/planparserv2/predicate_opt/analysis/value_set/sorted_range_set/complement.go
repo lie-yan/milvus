@@ -10,7 +10,7 @@ import (
 func (s *SortedRangeSet) Complement() value_set.ValueSet {
 	s.assertConstructed()
 	result := &SortedRangeSet{typ: s.typ, ranges: make([]*ranges.Range, 0)}
-	if _, floating := s.typ.FloatWidth(); floating {
+	if _, floating := s.typ.FloatWidth(); floating || s.typ.IsJSONNumeric() {
 		result.includesNaN = !s.includesNaN
 	}
 	lower := ranges.RangeEndpoint{}

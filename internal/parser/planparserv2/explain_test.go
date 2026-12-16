@@ -568,7 +568,7 @@ func TestExplainPlan_RedactsTemplateWKT(t *testing.T) {
 // neither this explainer nor RedactPlanForLog can tell the value from a
 // literal. This pins parity between the two rather than the leak itself, so
 // it keeps passing if the rewriter learns to carry provenance. With
-// common.enabledOptimizeExpr off the optimizer's rewrites stop and those
+// both optimizer switches off, optional rewrites stop and those
 // shapes must keep their names; term normalization (a mixed-kind JSON list
 // split by kind, a list of arrays lowered to one equality per array) runs
 // regardless, so those shapes are held to parity only.
@@ -610,10 +610,14 @@ func TestExplainPlan_RedactionParityAfterRewrite(t *testing.T) {
 			})),
 		}, number, false, "a list of arrays becomes one equality per array"},
 	}
-	for _, optimize := range []string{"false", "true"} {
-		t.Run("optimize="+optimize, func(t *testing.T) {
-			old := paramtable.Get().CommonCfg.EnabledOptimizeExpr.SwapTempValue(optimize)
+	for _, mode := range []struct{ legacy, builtin string }{
+		{"false", "false"}, {"false", "true"}, {"true", "false"}, {"true", "true"},
+	} {
+		t.Run("legacy="+mode.legacy+"/builtin="+mode.builtin, func(t *testing.T) {
+			old := paramtable.Get().CommonCfg.EnabledOptimizeExpr.SwapTempValue(mode.legacy)
 			t.Cleanup(func() { paramtable.Get().CommonCfg.EnabledOptimizeExpr.SwapTempValue(old) })
+			oldBuiltin := paramtable.Get().ProxyCfg.EnablePredicateOptimization.SwapTempValue(mode.builtin)
+			t.Cleanup(func() { paramtable.Get().ProxyCfg.EnablePredicateOptimization.SwapTempValue(oldBuiltin) })
 			for _, tc := range cases {
 				plan, err := CreateRetrievePlan(helper, tc.expr, tc.values)
 				require.NoError(t, err, tc.expr)
@@ -624,7 +628,7 @@ func TestExplainPlan_RedactionParityAfterRewrite(t *testing.T) {
 				leaked := strings.Contains(RedactPlanForLog(plan).String(), tc.secret)
 				assert.Equal(t, leaked, strings.Contains(string(js), tc.secret), tc.expr)
 				assert.Equal(t, leaked, strings.Contains(got.Text(), tc.secret), tc.expr)
-				if optimize == "false" && tc.namesSurvive {
+				if mode.legacy == "false" && mode.builtin == "false" && tc.namesSurvive {
 					assert.False(t, leaked, "%s (%s) must keep its template names with the optimizer off", tc.expr, tc.rewrittenByOp)
 				}
 			}

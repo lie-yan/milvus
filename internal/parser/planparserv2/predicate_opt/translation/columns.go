@@ -14,10 +14,20 @@ import (
 )
 
 // Resolves a plain column and constructs an owned reference, including for inline operands.
-func (t *Translator) translateReference(column *planpb.ColumnInfo, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) translateReference(column *planpb.ColumnInfo, expectedType *semantics.Type, context *planpb.Expr) (expressions.Expression, error) {
 	field, err := t.resolveColumn(column)
 	if err != nil {
 		return nil, err
+	}
+	if len(column.NestedPath) != 0 {
+		if field.DataType == schemapb.DataType_Array {
+			return translateArrayReference(column, field, expectedType, context)
+		}
+		typ, found := t.inference.ResolvedType(column, context)
+		if !found {
+			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unresolved JSON path context")
+		}
+		return expressions.NewReferenceExpression(column, typ, field.Name), nil
 	}
 	typ, err := referenceType(field, expectedType)
 	if err != nil {
@@ -29,12 +39,12 @@ func (t *Translator) translateReference(column *planpb.ColumnInfo, expectedType 
 // Resolves trusted plain-column metadata independently of scalar Type construction.
 func (t *Translator) resolveColumn(column *planpb.ColumnInfo) (*schemapb.FieldSchema, error) {
 	assertions.True(column != nil, "expected a column descriptor")
-	if len(column.NestedPath) != 0 || column.IsElementLevel {
+	if column.IsElementLevel || (len(column.NestedPath) != 0 && column.DataType != schemapb.DataType_JSON && column.DataType != schemapb.DataType_Array) {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported column path or scope")
 	}
 	field, err := t.schema.GetFieldFromID(column.FieldId)
 	assertions.True(err == nil, "expected a column belonging to the schema")
-	if !slices.Contains(t.schema.TopLevelFields(), field) {
+	if !slices.Contains(t.schema.TopLevelFields(), field) || typeutil.IsStructSubField(field.Name) {
 		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: struct-array subfield")
 	}
 	if assertions.Enabled {
@@ -46,6 +56,30 @@ func (t *Translator) resolveColumn(column *planpb.ColumnInfo) (*schemapb.FieldSc
 	return field, nil
 }
 
+// Admits scalar constant-index predicates while preserving native storage metadata.
+func translateArrayReference(column *planpb.ColumnInfo, field *schemapb.FieldSchema, expectedType *semantics.Type, context *planpb.Expr) (expressions.Expression, error) {
+	if context != nil {
+		switch context.Expr.(type) {
+		case *planpb.Expr_UnaryRangeExpr, *planpb.Expr_BinaryRangeExpr, *planpb.Expr_TermExpr:
+		default:
+			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported indexed array context")
+		}
+	}
+	if len(column.NestedPath) != 1 {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: array access requires one index")
+	}
+	index, err := strconv.ParseInt(column.NestedPath[0], 10, 64)
+	assertions.True(err == nil && index >= 0, "expected a parsed nonnegative int64 array index")
+	// Missing indexes are nullable even when the array row and its elements are not.
+	element := &schemapb.FieldSchema{DataType: field.ElementType, Nullable: true,
+		TypeParams: field.TypeParams, IndexParams: field.IndexParams, TypeSchema: field.TypeSchema}
+	typ, err := referenceType(element, expectedType)
+	if err != nil {
+		return nil, err
+	}
+	return expressions.NewIndexedReferenceExpression(column, typ, field.Name, index), nil
+}
+
 // Resolves complete scalar typing and contextual constraints before reference construction.
 func referenceType(field *schemapb.FieldSchema, expectedType *semantics.Type) (*semantics.Type, error) {
 	if field.TypeSchema != nil {
@@ -54,7 +88,7 @@ func referenceType(field *schemapb.FieldSchema, expectedType *semantics.Type) (*
 	var typ *semantics.Type
 	switch field.DataType {
 	case schemapb.DataType_Bool, schemapb.DataType_Int8, schemapb.DataType_Int16,
-		schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Float, schemapb.DataType_Double:
+		schemapb.DataType_Int32, schemapb.DataType_Int64, schemapb.DataType_Timestamptz, schemapb.DataType_Float, schemapb.DataType_Double:
 		// Reuse the shared predefined descriptors; the hot comparison path
 		// constructs a reference type per comparison.
 		typ = semantics.PredefinedScalarType(field.DataType, field.Nullable)
