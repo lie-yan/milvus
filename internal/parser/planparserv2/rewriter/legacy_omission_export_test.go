@@ -33,15 +33,6 @@ func OmitLegacyRulesForTest(t testing.TB, ids ...string) map[string]int {
 		calls[id] = 0
 		var patch *mockey.Mocker
 		switch id {
-		case "factor_or", "factor_and":
-			target := (*visitor).factorCommonOrPredicates
-			if id == "factor_and" {
-				target = (*visitor).factorCommonAndPredicates
-			}
-			patch = mockey.Mock(target).To(func(_ *visitor, _ []*planpb.Expr) *planpb.Expr {
-				calls[id]++
-				return nil
-			}).Build()
 		case "C14":
 			patch = mockey.Mock((*visitor).visitValueExpr).To(func(_ *visitor, _ *planpb.ValueExpr, original *planpb.Expr) interface{} {
 				calls[id]++

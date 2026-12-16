@@ -88,10 +88,7 @@ func (v *visitor) visitBinaryExpr(expr *planpb.BinaryExpr) interface{} {
 				parts[i] = res
 			}
 		}
-		// A visited operand can itself become an AND (an OR whose common
-		// factors were extracted); splice it so the AND rules see its operands.
-		// The OR branch above does the same for an AND whose common factors
-		// were extracted into an OR.
+		// Splice same-operator chains exposed by visiting operands.
 		return v.mergeAndParts(spliceLogicalParts(parts, planpb.BinaryExpr_LogicalAnd))
 	default:
 		left := v.visitExpr(expr.GetLeft()).(*planpb.Expr)
@@ -191,6 +188,29 @@ func flattenLogicalExpr(expr *planpb.BinaryExpr) []*planpb.Expr {
 			continue
 		}
 		parts = append(parts, cur)
+	}
+	return parts
+}
+
+// Appends an expression, splicing same-operator operands in source order.
+func appendFlattened(parts []*planpb.Expr, e *planpb.Expr, op planpb.BinaryExpr_BinaryOp) []*planpb.Expr {
+	if be := e.GetBinaryExpr(); be != nil && be.GetOp() == op {
+		return append(parts, flattenLogicalExpr(be)...)
+	}
+	return append(parts, e)
+}
+
+// Splices same-operator chains exposed by visiting operands; otherwise returns the original slice.
+func spliceLogicalParts(parts []*planpb.Expr, op planpb.BinaryExpr_BinaryOp) []*planpb.Expr {
+	for i, p := range parts {
+		if be := p.GetBinaryExpr(); be != nil && be.GetOp() == op {
+			out := make([]*planpb.Expr, 0, len(parts)+1)
+			out = append(out, parts[:i]...)
+			for _, q := range parts[i:] {
+				out = appendFlattened(out, q, op)
+			}
+			return out
+		}
 	}
 	return parts
 }

@@ -86,12 +86,11 @@ remains independent of optional optimization. The parser then attempts the typed
 pipeline when enabled; import, rewrite, export or validation failure retains its input.
 
 ### File Structure
-- `entry.go`      — rewrite entry and visitor orchestration
+- `entry.go`      — rewrite entry, visitor orchestration and logical shape helpers
 - `util.go`       — shared helpers (column keying, value classification, sorting/dedup, constructors)
 - `array_contains.go` — physical ARRAY contains Any/All merges
 - `text_match.go` — TEXT_MATCH OR merge (no options)
 - `range.go`      — parser comparison utilities for native range validation
-- `common_factor.go` — retained helper dependencies from legacy factoring
 
 ### Remaining migration work
 - Retire ARRAY/TEXT rules and remaining visitor responsibilities separately.
