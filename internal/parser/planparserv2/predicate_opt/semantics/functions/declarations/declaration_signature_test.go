@@ -87,3 +87,47 @@ func TestDeclarationSignatureAssertions(t *testing.T) {
 		require.Panics(t, invalid)
 	}
 }
+
+func TestWholeTypeVariableRenaming(t *testing.T) {
+	variable := func(name string) *TypeSignature { return NewTypeVariableSignature(name, false) }
+	left := NewDeclarationSignature([]*TypeSignature{arraySignature(variable("T")), variable("T"), textSignature("T")}, variable("T"))
+	right := NewDeclarationSignature([]*TypeSignature{arraySignature(variable("U")), variable("U"), textSignature("N")}, variable("U"))
+	require.True(t, left.Equal(right))
+	require.True(t, right.Equal(left))
+	for _, different := range []*DeclarationSignature{
+		NewDeclarationSignature([]*TypeSignature{arraySignature(variable("U")), variable("V"), textSignature("N")}, variable("U")),
+		NewDeclarationSignature([]*TypeSignature{arraySignature(NewTypeVariableSignature("U", true)), variable("U"), textSignature("N")}, variable("U")),
+		NewDeclarationSignature(right.Arguments(), NewTypeVariableSignature("U", true)),
+		NewDeclarationSignature(right.Arguments(), textSignature("N")),
+	} {
+		require.False(t, left.Equal(different))
+		require.False(t, different.Equal(left))
+	}
+	independent := NewDeclarationSignature([]*TypeSignature{variable("T"), variable("U")}, variable("T"))
+	repeated := NewDeclarationSignature([]*TypeSignature{variable("V"), variable("V")}, variable("V"))
+	require.False(t, independent.Equal(repeated))
+	require.False(t, repeated.Equal(independent))
+}
+
+func TestWholeTypeVariableAssertions(t *testing.T) {
+	variable := NewTypeVariableSignature("T", true)
+	require.Equal(t, TypeVariableSignatureKind, variable.Kind())
+	require.Equal(t, "T", variable.Variable())
+	require.True(t, variable.Nullability())
+	if !assertions.Enabled {
+		t.Skip("requires debug assertions")
+	}
+	for _, invalid := range []func(){
+		func() { NewTypeVariableSignature("", false) },
+		func() { variable.Type() },
+		func() { variable.Base() },
+		func() { variable.Parameters() },
+		func() { textSignature("T").Variable() },
+		func() { NewConcreteTypeSignature(semantics.BoolType).Variable() },
+		func() { NewDeclarationSignature(nil, arraySignature(variable)) },
+		func() { NewDeclarationSignature([]*TypeSignature{textSignature("T")}, variable) },
+		func() { NewDeclarationSignature([]*TypeSignature{variable}, textSignature("T")) },
+	} {
+		require.Panics(t, invalid)
+	}
+}

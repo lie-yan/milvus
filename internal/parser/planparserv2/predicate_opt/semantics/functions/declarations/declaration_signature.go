@@ -5,7 +5,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
-// Describes immutable argument and result signatures in one literal-variable scope.
+// Describes immutable argument and result signatures in one declaration-local variable scope.
 // Instances require construction; the zero value is invalid.
 type DeclarationSignature struct {
 	// Ordered signatures in privately owned storage.
@@ -18,12 +18,12 @@ type DeclarationSignature struct {
 func NewDeclarationSignature(arguments []*TypeSignature, result *TypeSignature) *DeclarationSignature {
 	assertions.True(result != nil, "expected a result type signature")
 	if assertions.Enabled {
-		parameters := make(map[string]bool)
+		parameters := make(map[signatureVariable]bool)
 		for _, argument := range arguments {
 			assertions.True(argument != nil, "expected an argument type signature")
-			argument.visitVariables(func(name string) { parameters[name] = true })
+			argument.visitVariables(func(name signatureVariable) { parameters[name] = true })
 		}
-		result.visitVariables(func(name string) {
+		result.visitVariables(func(name signatureVariable) {
 			assertions.True(parameters[name], "result variable must occur in declaration arguments")
 		})
 	}
@@ -60,7 +60,7 @@ func (s *DeclarationSignature) Equal(other *DeclarationSignature) bool {
 	if len(s.arguments) != len(other.arguments) {
 		return false
 	}
-	forward := make(map[string]string)
+	forward := make(map[signatureVariable]signatureVariable)
 	for i, argument := range s.arguments {
 		if !equalSignature(argument, other.arguments[i], forward) {
 			return false
@@ -69,14 +69,28 @@ func (s *DeclarationSignature) Equal(other *DeclarationSignature) bool {
 	return equalSignature(s.result, other.result, forward)
 }
 
-// Compares syntax recursively; base kinds identify constructors while parameters supply their constraints.
-func equalSignature(left, right *TypeSignature, forward map[string]string) bool {
+// Compares signature variants under a shared variable renaming.
+func equalSignature(left, right *TypeSignature, forward map[signatureVariable]signatureVariable) bool {
 	if left.kind != right.kind {
 		return false
 	}
-	if left.kind == ConcreteSignatureKind {
+	switch left.kind {
+	case ConcreteSignatureKind:
 		return left.typ.Equal(right.typ)
+	case TypeVariableSignatureKind:
+		return left.nullable == right.nullable && equalVariable(
+			signatureVariable{name: left.variable, isType: true},
+			signatureVariable{name: right.variable, isType: true}, forward)
+	case ParameterizedSignatureKind:
+		return equalParameterizedSignature(left, right, forward)
+	default:
+		assertions.True(false, "unexpected type signature kind")
+		return false
 	}
+}
+
+// Compares constructor constraints and recursively matches their ordered parameters.
+func equalParameterizedSignature(left, right *TypeSignature, forward map[signatureVariable]signatureVariable) bool {
 	if left.base.Kind() != right.base.Kind() || left.nullable != right.nullable || len(left.parameters) != len(right.parameters) {
 		return false
 	}
@@ -91,23 +105,28 @@ func equalSignature(left, right *TypeSignature, forward map[string]string) bool 
 				return false
 			}
 		case VariableParameterKind:
-			if name, exists := forward[p.variable]; exists {
-				if name != q.variable {
-					return false
-				}
-				continue
+			if !equalVariable(signatureVariable{name: p.variable}, signatureVariable{name: q.variable}, forward) {
+				return false
 			}
-			for _, name := range forward {
-				if name == q.variable {
-					return false
-				}
-			}
-			forward[p.variable] = q.variable
 		case NamedTypeParameterKind, TypeParameterKind:
 			if p.name != q.name || !equalSignature(p.typ, q.typ, forward) {
 				return false
 			}
 		}
 	}
+	return true
+}
+
+// Extends a bijective renaming without crossing variable namespaces.
+func equalVariable(left, right signatureVariable, forward map[signatureVariable]signatureVariable) bool {
+	if previous, exists := forward[left]; exists {
+		return previous == right
+	}
+	for _, previous := range forward {
+		if previous == right {
+			return false
+		}
+	}
+	forward[left] = right
 	return true
 }

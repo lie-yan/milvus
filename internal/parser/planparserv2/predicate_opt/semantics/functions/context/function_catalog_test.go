@@ -286,3 +286,49 @@ func TestConcreteCatalogLookupReuse(t *testing.T) {
 	_, err = catalog.LookupFunction(definition.Name, arguments)
 	requireLookupError(t, err, UnsupportedLookup)
 }
+
+func TestCatalogWholeTypeVariables(t *testing.T) {
+	definition := func(name string) declarations.FunctionDeclaration {
+		variable := declarations.NewTypeVariableSignature(name, false)
+		array := declarations.NewParameterizedTypeSignature(semantics.NewArrayType(semantics.BoolType, false), []declarations.TypeSignatureParameter{declarations.TypeParameter(variable)}, false)
+		return declarations.NewFunctionDeclaration(
+			functionutils.NewFunctionName("test", "array_item"),
+			declarations.NewDeclarationSignature([]*declarations.TypeSignature{array, variable}, variable),
+			"array_item", utils.Some(functionutils.BuiltInFunctionName("array_item")),
+			utils.Optional[functionutils.OperatorType]{},
+			[]functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull},
+		)
+	}
+	generic := definition("T")
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{generic, definition("U")})
+	require.Len(t, catalog.entries, 1)
+	limit := uint64(16)
+	for _, domain := range []*semantics.Type{semantics.Int64Type, semantics.NewVarCharType(&limit, false)} {
+		arguments := []*semantics.Type{semantics.NewArrayType(domain, false), domain.WithNullability(true)}
+		handle, err := catalog.LookupFunction(generic.Name, arguments)
+		require.NoError(t, err)
+		builtin, err := catalog.LookupBuiltInFunction("array_item", arguments)
+		require.NoError(t, err)
+		require.True(t, handle.Equal(builtin))
+		require.True(t, handle.Signature().ArgumentTypeAt(0).Equal(arguments[0]))
+		require.True(t, handle.Signature().ArgumentTypeAt(1).Equal(domain))
+		require.True(t, handle.Signature().ResultType().Equal(domain))
+		effective, err := handle.metadata.BindFunctionSignature(arguments)
+		require.NoError(t, err)
+		require.True(t, effective.ResultType().Equal(domain.WithNullability(true)))
+		for _, invalid := range [][]*semantics.Type{
+			{arguments[0], semantics.BoolType},
+			{semantics.NewArrayType(domain.WithNullability(true), false), domain},
+		} {
+			refused, err := catalog.LookupFunction(generic.Name, invalid)
+			require.Nil(t, refused)
+			requireLookupError(t, err, UnsupportedLookup)
+		}
+		fixed := generic
+		fixed.Signature = functions.DeclarationFromSignature(handle.Signature())
+		for _, definitions := range [][]declarations.FunctionDeclaration{{generic, fixed}, {fixed, generic}} {
+			_, err := NewFunctionCatalog(definitions).LookupFunction(generic.Name, arguments)
+			requireLookupError(t, err, AmbiguousLookup)
+		}
+	}
+}
