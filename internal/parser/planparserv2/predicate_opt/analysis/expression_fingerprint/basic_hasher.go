@@ -24,6 +24,11 @@ func (f Fingerprint) Compare(other Fingerprint) int {
 	return cmp.Compare(f.digest, other.digest)
 }
 
+// OR these bits across a set to reject impossible containment; matches still need exact checks.
+func (f Fingerprint) Signature() uint64 {
+	return uint64(1)<<(f.digest&63) | uint64(1)<<((f.digest>>6)&63)
+}
+
 // Initialized once; mutable hashers remain operation-local.
 var processSeed = maphash.MakeSeed()
 

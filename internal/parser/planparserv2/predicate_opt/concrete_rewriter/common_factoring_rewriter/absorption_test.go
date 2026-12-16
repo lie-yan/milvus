@@ -24,6 +24,38 @@ func absorptionPredicate(t *testing.T, id int64, nullable bool) expressions.Expr
 	return admissionCall(t, runtime.SharedFunctionContext(), fu.Equal, ref, expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true)))
 }
 
+func TestAbsorptionSignatures(t *testing.T) {
+	for _, outer := range []expressions.LogicalOperator{expressions.And, expressions.Or} {
+		for _, collision := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/collision=%t", outer, collision), func(t *testing.T) {
+				if collision {
+					patch := mockey.Mock(expression_fingerprint.Fingerprint.Signature).Return(uint64(1)).Build()
+					defer patch.UnPatch()
+				}
+				inner := expressions.And
+				if outer == expressions.And {
+					inner = expressions.Or
+				}
+				a, b := absorptionPredicate(t, 1, false), absorptionPredicate(t, 2, false)
+				children := []expressions.Expression{logical(inner, a, b), absorptionPredicate(t, 1, false)}
+				for i := 0; i < absorptionSignatureThreshold; i++ {
+					children = append(children, absorptionPredicate(t, int64(i+10), false))
+				}
+				rule := NewCommonFactoringRewriter(runtime.SharedFunctionContext())
+				node := expressions.NewLogicalExpression(outer, children)
+				groups, err := rule.absorptionGroups(node)
+				require.NoError(t, err)
+				for _, group := range groups {
+					require.NotZero(t, group.signature)
+				}
+				result, err := rule.absorb(node)
+				require.NoError(t, err)
+				require.True(t, result.Equal(expressions.NewLogicalExpression(outer, children[1:])))
+			})
+		}
+	}
+}
+
 func TestAbsorptionGroups(t *testing.T) {
 	a, b, c := absorptionPredicate(t, 1, false), absorptionPredicate(t, 2, false), absorptionPredicate(t, 3, false)
 	sameA := absorptionPredicate(t, 1, false)
@@ -67,12 +99,15 @@ func TestAbsorptionGroups(t *testing.T) {
 				source, want expressions.Expression
 			}{"miss", source, source})
 		}
-		for _, collision := range []bool{false, true} {
+		for _, collision := range []string{"none", "fingerprint", "signature"} {
 			for _, tc := range cases {
-				t.Run(fmt.Sprintf("%s/collision=%t/%s", outer, collision, tc.name), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%s/collision=%s/%s", outer, collision, tc.name), func(t *testing.T) {
 					rule := NewCommonFactoringRewriter(runtime.SharedFunctionContext())
-					if collision {
+					if collision == "fingerprint" {
 						patch := mockey.Mock((*expression_fingerprint.ExpressionHasher).Hash).Return(expression_fingerprint.Fingerprint{}).Build()
+						defer patch.UnPatch()
+					} else if collision == "signature" {
+						patch := mockey.Mock(expression_fingerprint.Fingerprint.Signature).Return(uint64(1)).Build()
 						defer patch.UnPatch()
 					}
 					before := tc.source.String()
