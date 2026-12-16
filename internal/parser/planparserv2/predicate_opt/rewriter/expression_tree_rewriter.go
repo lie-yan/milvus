@@ -126,6 +126,8 @@ func (t *ExpressionTreeRewriter[C]) dispatch(node expressions.Expression, contex
 		return t.rule.RewriteSpecialForm(n, context, t)
 	case *expressions.OpaqueExpression:
 		return t.rule.RewriteOpaque(n, context, t)
+	case *expressions.MatchExpression:
+		return t.rule.RewriteMatch(n, context, t)
 	case *expressions.ElementFilterExpression:
 		return t.rule.RewriteElementFilter(n, context, t)
 	default:

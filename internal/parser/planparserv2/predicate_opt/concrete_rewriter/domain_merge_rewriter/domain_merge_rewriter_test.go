@@ -482,3 +482,65 @@ func TestDomainMergeFloat32(t *testing.T) {
 		requireEqualExpr(t, b.in(t, one, two), runMerge(t, ctx, template))
 	}
 }
+
+func TestFilteringScopeReconstruction(t *testing.T) {
+	ctx := runtime.SharedFunctionContext()
+	scope := new(expressions.FieldScopeId)
+	b := newBuilder(t, ctx, semantics.Int64TypeNullable, 1, "x")
+	b.ref = expressions.NewScopedReferenceExpression(&planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}, semantics.Int64TypeNullable, "x", scope)
+	conflict := and(b.cmp(t, fu.Equal, literalInt(1)), b.cmp(t, fu.Equal, literalInt(3)))
+	not := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{conflict})
+	other := newBuilder(t, ctx, semantics.Int64Type.WithNullability(true), 2, "y")
+	partial := and(conflict, other.cmp(t, fu.Equal, literalInt(1)))
+	opaque := expressions.NewOpaqueExpression(&planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}, semantics.BoolTypeNullable, "opaque")
+	for _, body := range []expressions.Expression{conflict, not, partial, and(conflict, opaque)} {
+		requireEqualExpr(t, body, runMerge(t, ctx, body))
+		carrier := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchExact, Count: 0}}}
+		match := expressions.NewMatchExpression(carrier, body, scope)
+		filter := expressions.NewElementFilterExpression(body, conflict, "items", scope)
+		for _, source := range []expressions.Expression{match, filter} {
+			result := runMerge(t, ctx, source)
+			require.Equal(t, source.Kind(), result.Kind())
+			if body == conflict {
+				lit, ok := result.ChildAt(0).(*expressions.LiteralExpression)
+				require.True(t, ok)
+				require.False(t, lit.Value().Bool())
+				require.True(t, lit.Type().Equal(body.Type()))
+			} else {
+				requireEqualExpr(t, body, result.ChildAt(0))
+			}
+			switch result := result.(type) {
+			case *expressions.MatchExpression:
+				require.Same(t, scope, result.FieldScopeId())
+				require.Equal(t, planpb.MatchType_MatchExact, result.MatchType())
+				require.Zero(t, result.Count())
+			case *expressions.ElementFilterExpression:
+				require.Same(t, scope, result.FieldScopeId())
+				requireEqualExpr(t, conflict, result.Predicate())
+			}
+			require.Same(t, body, source.ChildAt(0))
+		}
+	}
+}
+
+func TestFilteringScopeOccurrences(t *testing.T) {
+	ctx := runtime.SharedFunctionContext()
+	b := newBuilder(t, ctx, semantics.Int64TypeNullable, 1, "x")
+	conflict := and(b.cmp(t, fu.Equal, literalInt(1)), b.cmp(t, fu.Equal, literalInt(3)))
+	wrap := func(body expressions.Expression) *expressions.MatchExpression {
+		return expressions.NewMatchExpression(&planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchAny}}}, body, new(expressions.FieldScopeId))
+	}
+	inner := wrap(conflict)
+	outer := wrap(and(inner, conflict))
+	source := and(outer, wrap(conflict), expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{conflict}))
+	result := runMerge(t, ctx, source)
+	outerResult := result.ChildAt(0).(*expressions.MatchExpression)
+	innerResult := outerResult.Predicate().ChildAt(0).(*expressions.MatchExpression)
+	require.False(t, innerResult.Predicate().(*expressions.LiteralExpression).Value().Bool())
+	requireEqualExpr(t, conflict, outerResult.Predicate().ChildAt(1))
+	require.False(t, result.ChildAt(1).(*expressions.MatchExpression).Predicate().(*expressions.LiteralExpression).Value().Bool())
+	requireEqualExpr(t, source.ChildAt(2), result.ChildAt(2))
+	require.Same(t, inner.FieldScopeId(), innerResult.FieldScopeId())
+	require.Same(t, outer.FieldScopeId(), outerResult.FieldScopeId())
+	require.Same(t, conflict, inner.Predicate())
+}

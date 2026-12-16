@@ -13,27 +13,25 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// Resolves a plain column and constructs an owned reference, including for inline operands.
-func (t *Translator) translateReference(column *planpb.ColumnInfo, expectedType *semantics.Type, context *planpb.Expr) (expressions.Expression, error) {
+// Dispatches by scope and path while preserving each reference's native metadata.
+func (t *Translator) translateReference(column *planpb.ColumnInfo, expectedType *semantics.Type, context translatorContext) (expressions.Expression, error) {
+	assertions.True(column != nil, "expected a column descriptor")
+	if column.IsElementLevel {
+		return t.translateElementReference(column, expectedType, context)
+	}
+	assertions.True(context.fieldScopeId == nil, "expected document references outside element scope")
 	field, err := t.resolveColumn(column)
 	if err != nil {
 		return nil, err
 	}
-	if len(column.NestedPath) != 0 {
-		if field.DataType == schemapb.DataType_Array {
-			return translateArrayReference(column, field, expectedType, context)
-		}
-		typ, found := t.inference.ResolvedType(column, context)
-		if !found {
-			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unresolved JSON path context")
-		}
-		return expressions.NewReferenceExpression(column, typ, field.Name), nil
+	switch {
+	case len(column.NestedPath) == 0:
+		return translateScalarReference(column, field, expectedType)
+	case field.DataType == schemapb.DataType_Array:
+		return translateArrayReference(column, field, expectedType, context)
+	default:
+		return t.translateJSONReference(column, field, context)
 	}
-	typ, err := referenceType(field, expectedType)
-	if err != nil {
-		return nil, err
-	}
-	return expressions.NewReferenceExpression(column, typ, field.Name), nil
 }
 
 // Resolves trusted plain-column metadata independently of scalar Type construction.
@@ -56,10 +54,57 @@ func (t *Translator) resolveColumn(column *planpb.ColumnInfo) (*schemapb.FieldSc
 	return field, nil
 }
 
+// Constructs a scalar reference using its schema domain and parameters.
+func translateScalarReference(column *planpb.ColumnInfo, field *schemapb.FieldSchema, expectedType *semantics.Type) (expressions.Expression, error) {
+	typ, err := referenceType(field, expectedType)
+	if err != nil {
+		return nil, err
+	}
+	return expressions.NewReferenceExpression(column, typ, field.Name), nil
+}
+
+// Uses the effective type inferred for this path in its consuming context.
+func (t *Translator) translateJSONReference(column *planpb.ColumnInfo, field *schemapb.FieldSchema, context translatorContext) (expressions.Expression, error) {
+	typ, found := t.inference.ResolvedType(column, context.expr)
+	if !found {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unresolved JSON path context")
+	}
+	return expressions.NewReferenceExpression(column, typ, field.Name), nil
+}
+
+// Resolves scalar subfields without changing the parser's native descriptor form.
+func (t *Translator) translateElementReference(column *planpb.ColumnInfo, expectedType *semantics.Type, context translatorContext) (expressions.Expression, error) {
+	if context.fieldScopeId == nil {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: element reference without field scope")
+	}
+	if len(column.NestedPath) != 0 {
+		return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: nested element path")
+	}
+	if context.expr != nil {
+		switch context.expr.Expr.(type) {
+		case *planpb.Expr_UnaryRangeExpr, *planpb.Expr_BinaryRangeExpr, *planpb.Expr_TermExpr:
+		default:
+			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported element context")
+		}
+	}
+	field, err := t.schema.GetFieldFromID(column.FieldId)
+	assertions.True(err == nil, "expected an element field belonging to the schema")
+	assertions.True(typeutil.IsStructSubField(field.Name) && field.DataType == schemapb.DataType_Array &&
+		column.ElementType == field.ElementType && (column.DataType == field.ElementType || column.DataType == schemapb.DataType_Array),
+		"expected parser-resolved element metadata")
+	element := &schemapb.FieldSchema{DataType: field.ElementType, Nullable: column.Nullable,
+		TypeParams: field.TypeParams, IndexParams: field.IndexParams, TypeSchema: field.TypeSchema}
+	typ, err := referenceType(element, expectedType)
+	if err != nil {
+		return nil, err
+	}
+	return expressions.NewScopedReferenceExpression(column, typ, field.Name, context.fieldScopeId), nil
+}
+
 // Admits scalar constant-index predicates while preserving native storage metadata.
-func translateArrayReference(column *planpb.ColumnInfo, field *schemapb.FieldSchema, expectedType *semantics.Type, context *planpb.Expr) (expressions.Expression, error) {
-	if context != nil {
-		switch context.Expr.(type) {
+func translateArrayReference(column *planpb.ColumnInfo, field *schemapb.FieldSchema, expectedType *semantics.Type, context translatorContext) (expressions.Expression, error) {
+	if context.expr != nil {
+		switch context.expr.Expr.(type) {
 		case *planpb.Expr_UnaryRangeExpr, *planpb.Expr_BinaryRangeExpr, *planpb.Expr_TermExpr:
 		default:
 			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported indexed array context")

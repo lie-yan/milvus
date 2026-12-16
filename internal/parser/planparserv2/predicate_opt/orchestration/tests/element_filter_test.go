@@ -12,10 +12,11 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// An element-scoped test is retained opaquely; the document predicate is translated.
+// Both scopes round-trip while retaining element-level field metadata.
 func TestRoundTripElementFilter(t *testing.T) {
 	schema := &schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
 		{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64},
+		{FieldID: 101, Name: "items[value]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64},
 	}}
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	require.NoError(t, err)
@@ -46,7 +47,7 @@ func TestRoundTripElementFilter(t *testing.T) {
 			require.True(t, proto.Equal(before, candidate))
 			require.NotSame(t, source, candidate)
 			require.Same(t, validated, candidate)
-			require.Same(t, source.GetElementFilterExpr().ElementExpr, candidate.GetElementFilterExpr().ElementExpr)
+			require.True(t, proto.Equal(source.GetElementFilterExpr().ElementExpr, candidate.GetElementFilterExpr().ElementExpr))
 		})
 	}
 }
@@ -55,6 +56,7 @@ func TestRoundTripElementFilter(t *testing.T) {
 func TestOptimizeElementFilterPredicate(t *testing.T) {
 	schema := &schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
 		{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64},
+		{FieldID: 101, Name: "items[value]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64},
 	}}
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	require.NoError(t, err)

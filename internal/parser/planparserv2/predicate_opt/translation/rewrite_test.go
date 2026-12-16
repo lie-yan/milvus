@@ -79,8 +79,8 @@ func TestRewriteRoundTrip(t *testing.T) {
 	}}}
 	match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{
 		StructName: "items", MatchType: planpb.MatchType_MatchExact, Count: 2,
-		Predicate: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
-			ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true}, Op: planpb.OpType_Equal, Value: value,
+		Predicate: &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{
+			ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true}, Op: planpb.NullExpr_IsNull,
 		}}},
 	}}}
 	not := func(child *planpb.Expr) *planpb.Expr {

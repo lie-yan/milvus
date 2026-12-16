@@ -113,3 +113,8 @@ func (r *FoldingRewriter) RewriteOpaque(node *expressions.OpaqueExpression, cont
 func (r *FoldingRewriter) RewriteElementFilter(node *expressions.ElementFilterExpression, context interpreter.Environment, tree *rewriter.ExpressionTreeRewriter[interpreter.Environment]) (utils.Optional[expressions.Expression], error) {
 	return r.RewriteExpression(node, context, tree)
 }
+
+// Retains quantified evaluation as unavailable to the scalar interpreter.
+func (r *FoldingRewriter) RewriteMatch(node *expressions.MatchExpression, context interpreter.Environment, tree *rewriter.ExpressionTreeRewriter[interpreter.Environment]) (utils.Optional[expressions.Expression], error) {
+	return r.RewriteExpression(node, context, tree)
+}

@@ -46,6 +46,10 @@ func checkNodeSanity(node Expression) error {
 				}
 			}
 		}
+	case *MatchExpression:
+		if e.predicate.Type().Kind() != schemapb.DataType_Bool {
+			return invalid()
+		}
 	case *ElementFilterExpression:
 		if e.elementExpr.Type().Kind() != schemapb.DataType_Bool ||
 			(e.predicate != nil && e.predicate.Type().Kind() != schemapb.DataType_Bool) {

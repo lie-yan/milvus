@@ -24,9 +24,8 @@ func TestReferenceContextHandoff(t *testing.T) {
 	value := semantics.NewInteger(semantics.Int64Type, 23).GetGenericValue()
 	literal := &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: value}}}
 	for name, context := range map[string]*planpb.Expr{
-		"unary child":          {Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: ref}}},
-		"binary child":         {Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: ref, Right: ref}}},
-		"element filter child": {Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{ElementExpr: ref, Predicate: ref}}},
+		"unary child":  {Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: ref}}},
+		"binary child": {Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: ref, Right: ref}}},
 
 		"unary range":           {Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_GreaterThan, Value: value}}},
 		"binary range":          {Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{ColumnInfo: column, LowerValue: value, UpperValue: value}}},
@@ -42,11 +41,17 @@ func TestReferenceContextHandoff(t *testing.T) {
 			translator := NewTranslator(&typeutil.SchemaHelper{}, functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog(nil), nil))
 			stopped := merr.Wrap(merr.ErrServiceUnimplemented, "stop at reference boundary")
 			called := false
-			patch := mockey.Mock((*Translator).translateReference).To(func(receiver *Translator, got *planpb.ColumnInfo, _ *semantics.Type, consuming *planpb.Expr) (expressions.Expression, error) {
+			var expectedScope *expressions.FieldScopeId
+			patch := mockey.Mock((*Translator).translateReference).To(func(receiver *Translator, got *planpb.ColumnInfo, _ *semantics.Type, consuming translatorContext) (expressions.Expression, error) {
 				called = true
 				require.NotNil(t, receiver.inference)
 				require.Same(t, column, got)
-				require.Same(t, context, consuming)
+				require.Same(t, context, consuming.expr)
+				if expectedScope == nil {
+					require.Nil(t, consuming.fieldScopeId)
+				} else {
+					require.Same(t, expectedScope, consuming.fieldScopeId)
+				}
 				return nil, stopped
 			}).Build()
 			defer patch.UnPatch()
@@ -54,6 +59,15 @@ func TestReferenceContextHandoff(t *testing.T) {
 			require.Nil(t, result)
 			require.ErrorIs(t, err, stopped)
 			require.True(t, called)
+			expectedScope = new(expressions.FieldScopeId)
+			attempt := *translator
+			attempt.inference = &type_analysis.TypeInference{}
+			require.NoError(t, attempt.inference.Infer(source))
+			called = false
+			_, err = attempt.fromExpr(source, semantics.BoolType, translatorContext{fieldScopeId: expectedScope})
+			require.ErrorIs(t, err, stopped)
+			require.True(t, called)
+			require.Nil(t, translator.inference)
 		})
 	}
 }
@@ -66,18 +80,18 @@ func TestResolvedContextHandoff(t *testing.T) {
 	translator := NewTranslator(&typeutil.SchemaHelper{}, functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog(nil), nil))
 	stopped := merr.Wrap(merr.ErrServiceUnimplemented, "stop before JSON admission")
 	visited := []*planpb.Expr{}
-	patch := mockey.Mock((*Translator).translateReference).To(func(receiver *Translator, got *planpb.ColumnInfo, _ *semantics.Type, context *planpb.Expr) (expressions.Expression, error) {
+	patch := mockey.Mock((*Translator).translateReference).To(func(receiver *Translator, got *planpb.ColumnInfo, _ *semantics.Type, context translatorContext) (expressions.Expression, error) {
 		require.Same(t, column, got)
-		typ, found := receiver.inference.ResolvedType(got, context)
+		typ, found := receiver.inference.ResolvedType(got, context.expr)
 		require.True(t, found)
 		require.True(t, typ.Nullable())
-		if context == numeric {
+		if context.expr == numeric {
 			require.True(t, typ.IsUnion())
 		} else {
-			require.Same(t, textual, context)
+			require.Same(t, textual, context.expr)
 			require.True(t, typ.Equal(semantics.NewVarCharType(nil, true)))
 		}
-		visited = append(visited, context)
+		visited = append(visited, context.expr)
 		return nil, stopped
 	}).Build()
 	defer patch.UnPatch()

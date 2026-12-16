@@ -192,11 +192,13 @@ func TestExpressionMatcherElementFilters(t *testing.T) {
 	opaque := expressions.NewOpaqueExpression(native, semantics.BoolType, "")
 	other := expressions.NewOpaqueExpression(native, semantics.BoolType, "")
 	a, b := boolRef(1), boolRef(2)
+	scope := new(expressions.FieldScopeId)
 	filter := func(element *expressions.OpaqueExpression, predicate expressions.Expression, name string) expressions.Expression {
-		return expressions.NewElementFilterExpression(element, predicate, name)
+		return expressions.NewElementFilterExpression(element, predicate, name, scope)
 	}
 	matcherModes(t, func(t *testing.T, m *ExpressionMatcher) {
 		require.True(t, matches(m, filter(opaque, nil, "items"), filter(opaque, nil, "items")))
+		require.False(t, matches(m, filter(opaque, nil, "items"), expressions.NewElementFilterExpression(opaque, nil, "items", new(expressions.FieldScopeId))))
 		require.False(t, matches(m, filter(opaque, nil, "items"), filter(other, nil, "items")))
 		require.False(t, matches(m, filter(opaque, nil, "items"), filter(opaque, nil, "other")))
 		require.False(t, matches(m, filter(opaque, nil, "items"), filter(opaque, a, "items")))
@@ -588,5 +590,47 @@ func TestBoundTemplateMatchingAcrossNames(t *testing.T) {
 		differentType := expressions.NewTemplateLiteralExpression(semantics.NewInteger(semantics.Int64TypeNullable, 7), "a")
 		operands = append(operands, differentValue, differentType)
 		require.Equal(t, []expressions.Expression{plain, differentValue, differentType}, matcher.Deduplicate(operands))
+	})
+}
+
+func TestExpressionMatcherFieldScopes(t *testing.T) {
+	matcherModes(t, func(t *testing.T, m *ExpressionMatcher) {
+		column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Bool, IsElementLevel: true}
+		scope, otherScope := new(expressions.FieldScopeId), new(expressions.FieldScopeId)
+		ref := func(scope *expressions.FieldScopeId) expressions.Expression {
+			return expressions.NewScopedReferenceExpression(column, semantics.BoolType, "", scope)
+		}
+		first, same, other := ref(scope), ref(scope), ref(otherScope)
+		for _, count := range []int{2, 6} {
+			candidates := make([]expressions.Expression, count)
+			for i := range candidates {
+				candidates[i] = ref(scope)
+			}
+			require.True(t, m.Contains(candidates, same))
+			require.False(t, m.Contains(candidates, other))
+			candidates[0], candidates[1] = first, other
+			unique := m.Deduplicate(candidates)
+			require.Len(t, unique, 2)
+			require.Same(t, first, unique[0])
+			require.Same(t, other, unique[1])
+		}
+	})
+}
+
+func TestMatchBindingAndMetadata(t *testing.T) {
+	matcherModes(t, func(t *testing.T, m *ExpressionMatcher) {
+		scope := new(expressions.FieldScopeId)
+		body := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+		source := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchAny}}}
+		first := expressions.NewMatchExpression(source, body, scope)
+		same := expressions.NewMatchExpression(source, body, scope)
+		distinct := expressions.NewMatchExpression(source, body, new(expressions.FieldScopeId))
+		metadata := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchAny}}}
+		metadata.GetMatchExpr().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+		changed := expressions.NewMatchExpression(metadata, body, scope)
+		require.True(t, matches(m, first, same))
+		require.False(t, matches(m, first, distinct))
+		require.False(t, matches(m, first, changed))
+		require.Len(t, m.Deduplicate([]expressions.Expression{first, same, distinct, changed, first, same}), 3)
 	})
 }

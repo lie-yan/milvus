@@ -24,6 +24,8 @@ const (
 	OpaqueKind
 	// Element_filter: an opaque element-scoped predicate AND an optional document predicate.
 	ElementFilterKind
+	// A quantified Boolean body over a struct-array binding.
+	MatchKind
 )
 
 // Describes an immutable scalar computation with complete effective typing.

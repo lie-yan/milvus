@@ -34,11 +34,7 @@ func TestLegacyOmissionScalarBoundary(t *testing.T) {
 			omitted, err := parser.ParseExpr(helper, tc.query, nil)
 			require.NoError(t, err)
 			for id, count := range counts {
-				if id == "C01" || id == "C10" {
-					require.Zero(t, count, "retired generic rule %s", id)
-				} else {
-					require.Positive(t, count, "omitted rule must be reached: %s", id)
-				}
+				require.Positive(t, count, "omitted rule must be reached: %s", id)
 			}
 			require.True(t, proto.Equal(baseline, omitted), "retired generic rules cannot change the source")
 			observation := observeOmissionAttempt(t)
@@ -77,7 +73,7 @@ func TestLegacyOmissionJSONNormalization(t *testing.T) {
 	query := `(x == 1 or x == 3) and j["k"] in [1, "v"] and a == []`
 	omitted, err := parser.ParseExpr(helper, query, nil)
 	require.NoError(t, err)
-	require.Zero(t, counts["C01"], "generic C01 is retired")
+	require.NotContains(t, counts, "C01")
 	observation := observeOmissionAttempt(t)
 	configure(true, true)
 	served, err := parser.ParseExpr(helper, query, nil)
@@ -180,7 +176,7 @@ func TestLegacyOmissionDisabledSwitches(t *testing.T) {
 	source, err := parser.ParseExpr(helper, "x in [3,1,3]", nil)
 	require.NoError(t, err)
 	require.Zero(t, observation.attempts)
-	require.Zero(t, counts["C01"])
+	require.NotContains(t, counts, "C01")
 	term := source.GetTermExpr()
 	require.NotNil(t, term)
 	require.Len(t, term.Values, 2)
@@ -189,7 +185,7 @@ func TestLegacyOmissionDisabledSwitches(t *testing.T) {
 	configure(false, true)
 	served, err := parser.ParseExpr(helper, "x == 1 or x == 3", nil)
 	require.NoError(t, err)
-	require.Zero(t, counts["C01"], "disabled visitor must not invoke the selected rule")
+	require.NotContains(t, counts, "C01")
 	require.Equal(t, 1, observation.attempts)
 	require.NoError(t, observation.err)
 	require.Same(t, observation.candidate, served)
@@ -484,14 +480,7 @@ func TestLegacyOmissionDomainMergeJoint(t *testing.T) {
 						counts := rewriter.OmitLegacyRulesForTest(t, ids...)
 						omitted, err := parser.ParseExpr(helper, tc.query, nil)
 						require.NoError(t, err)
-						reached := 0
-						for id, count := range counts {
-							if id == "C01" || id == "C10" {
-								require.Zero(t, count, "retired generic rule %s", id)
-							}
-							reached += count
-						}
-						require.Zero(t, reached)
+						require.Empty(t, counts)
 						omittedMerge, omittedReduced := omissionDomainMerge(t, omitted, helper)
 						observation := observeOmissionAttempt(t)
 						configure(true, true)
@@ -637,11 +626,7 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 						requireSameThreeValued(t, raw, served, rows, "served")
 						requireSameThreeValued(t, notExpr(raw), notExpr(served), rows, "served NOT")
 					}
-					for id, count := range counts {
-						if id == "C01" || id == "C10" {
-							require.Zero(t, count, "%s generic call must remain retired", id)
-						}
-					}
+					require.Empty(t, counts)
 					require.True(t, proto.Equal(snapshot, raw))
 					t.Logf("raw_refused=%t omitted_refused=%t", tc.refused, observation.err != nil)
 				})
@@ -660,11 +645,9 @@ func TestLegacyOmissionDomainMergeOpaqueAndTemplates(t *testing.T) {
 	require.True(t, changed, "unwrapped positive control")
 	for _, source := range []*planpb.Expr{
 		{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5, Predicate: body}}},
-		{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{Predicate: body}}},
 	} {
 		t.Run(fmt.Sprintf("%T", source.Expr), func(t *testing.T) {
-			// Synthetic wrapper boundary: preservation is asserted, not random-draw
-			// equivalence or native MATCH validity.
+			// Preservation does not establish native random-draw equivalence.
 			snapshot := proto.Clone(source)
 			merged, changed := omissionDomainMerge(t, source, helper)
 			require.False(t, changed)

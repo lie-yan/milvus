@@ -12,8 +12,8 @@ import (
 )
 
 // Constructs an ordinary comparison with field-first operands and catalog-derived effective typing.
-func (t *Translator) translateUnaryRange(context *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
-	source := context.GetUnaryRangeExpr()
+func (t *Translator) translateUnaryRange(context translatorContext, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.expr.GetUnaryRangeExpr()
 	assertions.True(source != nil, "expected a unary range payload")
 	operator, err := comparisonOperator(source.Op)
 	if err != nil {
@@ -28,12 +28,12 @@ func (t *Translator) translateUnaryRange(context *planpb.Expr, expectedType *sem
 	if err != nil {
 		return nil, err
 	}
-	return t.bindComparison(operator, reference, literal, expectedType, context)
+	return t.bindComparison(operator, reference, literal, expectedType, context.expr)
 }
 
 // Resolves two columns in native order without casts or implicit widening.
-func (t *Translator) translateCompare(context *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
-	source := context.GetCompareExpr()
+func (t *Translator) translateCompare(context translatorContext, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.expr.GetCompareExpr()
 	assertions.True(source != nil, "expected a column comparison payload")
 	operator, err := comparisonOperator(source.Op)
 	if err != nil {
@@ -47,7 +47,7 @@ func (t *Translator) translateCompare(context *planpb.Expr, expectedType *semant
 	if err != nil {
 		return nil, err
 	}
-	return t.bindComparison(operator, left, right, expectedType, context)
+	return t.bindComparison(operator, left, right, expectedType, context.expr)
 }
 
 // Binds admitted scalar domains and constructs a call with the catalog's effective result Type.

@@ -50,6 +50,9 @@ func EstimateNodeOperations(node expressions.Expression) int {
 	switch typed := node.(type) {
 	case *expressions.LiteralExpression, *expressions.ReferenceExpression:
 		return 0
+	case *expressions.MatchExpression, *expressions.ElementFilterExpression:
+		// Count the wrapper once; array cardinality is unavailable to this structural estimate.
+		return 1
 	case *expressions.LogicalExpression:
 		if typed.Operator() == expressions.Not {
 			return 1

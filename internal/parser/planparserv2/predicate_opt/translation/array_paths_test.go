@@ -135,6 +135,9 @@ func TestIndexedArrayDomainMerge(t *testing.T) {
 	or := func(a, b *planpb.Expr) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalOr, Left: a, Right: b}}}
 	}
+	interval := func(lo, hi int64) *planpb.Expr {
+		return and(bound(planpb.OpType_GreaterEqual, lo), bound(planpb.OpType_LessEqual, hi))
+	}
 	different := proto.Clone(column).(*planpb.ColumnInfo)
 	different.NestedPath = []string{"1"}
 	for _, tc := range []struct {
@@ -144,6 +147,7 @@ func TestIndexedArrayDomainMerge(t *testing.T) {
 		{"stronger bound", and(bound(planpb.OpType_GreaterThan, 10), bound(planpb.OpType_GreaterThan, 20)), bound(planpb.OpType_GreaterThan, 20)},
 		{"weaker bound", or(bound(planpb.OpType_GreaterThan, 10), bound(planpb.OpType_GreaterThan, 20)), bound(planpb.OpType_GreaterEqual, 11)},
 		{"membership", or(bound(planpb.OpType_Equal, 1), bound(planpb.OpType_Equal, 3)), &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: []*planpb.GenericValue{i(1), i(3)}}}}},
+		{"compact interval union", or(interval(4, 6), or(interval(0, 3), interval(8, 9))), or(interval(0, 6), interval(8, 9))},
 		{"bounded range", &planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{ColumnInfo: column, LowerValue: i(10), UpperValue: i(20)}}}, nil},
 		{"contradiction retains unknown", and(bound(planpb.OpType_GreaterThan, 10), bound(planpb.OpType_LessThan, 0)), nil},
 		{"negated contradiction", &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: and(bound(planpb.OpType_GreaterThan, 10), bound(planpb.OpType_LessThan, 0))}}}, nil},
@@ -156,6 +160,10 @@ func TestIndexedArrayDomainMerge(t *testing.T) {
 				require.True(t, proto.Equal(tc.expected, got), "got %v", got)
 			}
 			p := func(n int64) *int64 { return &n }
+			for value := int64(-1); value <= 10; value++ {
+				row := []*int64{p(value)}
+				require.Equal(t, evalArrayPredicate(t, tc.source, row), evalArrayPredicate(t, got, row), "value=%d", value)
+			}
 			for _, row := range [][]*int64{nil, {}, {nil}, {p(-1)}, {p(1)}, {p(3)}, {p(15)}, {p(25), p(2)}} {
 				require.Equal(t, evalArrayPredicate(t, tc.source, row), evalArrayPredicate(t, got, row))
 			}

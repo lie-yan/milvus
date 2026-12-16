@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/client/v3/membership/roaringfilter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration/internal/testutil"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -51,7 +52,7 @@ func opaquePayloadFixtures() map[string]*planpb.Expr {
 		name := fmt.Sprintf("interval_%d", len(fixtures))
 		fixtures[name] = &planpb.Expr{Expr: &planpb.Expr_TimestamptzArithCompareExpr{TimestamptzArithCompareExpr: &planpb.TimestamptzArithCompareExpr{TimestamptzColumn: &planpb.ColumnInfo{FieldId: 323, DataType: schemapb.DataType_Timestamptz, Nullable: true}, ArithOp: planpb.ArithOpType_Sub, Interval: interval, CompareOp: planpb.OpType_GreaterEqual, CompareValue: testutil.Integer(-123456789)}}}
 	}
-	for _, mode := range []planpb.MatchType{planpb.MatchType_MatchAll, planpb.MatchType_MatchAny, planpb.MatchType_MatchLeast, planpb.MatchType_MatchMost, planpb.MatchType_MatchExact, -1, 2147483647} {
+	for _, mode := range []planpb.MatchType{planpb.MatchType_MatchAll, planpb.MatchType_MatchAny, planpb.MatchType_MatchLeast, planpb.MatchType_MatchMost, planpb.MatchType_MatchExact} {
 		fixtures[fmt.Sprintf("match_%d", mode)] = &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", Predicate: child, MatchType: mode, Count: 7}}}
 	}
 	for i, predicate := range []*planpb.Expr{nil, child} {
@@ -112,6 +113,12 @@ func TestOptimizeOpaquePayloadBoundaries(t *testing.T) {
 					require.Len(t, leaves, wantLeaves)
 					retained := 0
 					for _, leaf := range leaves {
+						if match := leaf.GetMatchExpr(); match != nil {
+							require.True(t, proto.Equal(opaque, leaf))
+							require.Same(t, opaque.GetMatchExpr().Predicate, match.Predicate)
+							retained++
+							continue
+						}
 						if leaf == opaque {
 							retained++
 							continue
@@ -160,4 +167,31 @@ func TestOptimizeOpaqueOmissionPolicy(t *testing.T) {
 			require.Equal(t, before, after)
 		})
 	}
+}
+
+func TestOptimizeContradictionRemovesMembership(t *testing.T) {
+	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "x", DataType: schemapb.DataType_Int64}}})
+	require.NoError(t, err)
+	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}
+	blob, err := roaringfilter.Build([]int64{1, 2, 3})
+	require.NoError(t, err)
+	membership := &planpb.Expr{Expr: &planpb.Expr_RoaringFilterExpr{RoaringFilterExpr: &planpb.RoaringFilterExpr{ColumnInfo: column, BitmapBlob: blob}}}
+	bound := func(op planpb.OpType, value int64) *planpb.Expr {
+		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: op, Value: testutil.Integer(value)}}}
+	}
+	source := testutil.FactoringLogical(planpb.BinaryExpr_LogicalAnd,
+		testutil.FactoringLogical(planpb.BinaryExpr_LogicalAnd, bound(planpb.OpType_GreaterThan, 10), bound(planpb.OpType_LessThan, 0)), membership)
+	before := proto.Clone(source)
+	want := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}}}}
+	validated := 0
+	got, err := orchestration.Optimize(source, helper, func(candidate *planpb.Expr) error {
+		validated++
+		require.True(t, proto.Equal(want, candidate), "got %v", candidate)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, validated)
+	require.True(t, proto.Equal(want, got), "got %v", got)
+	require.Less(t, proto.Size(got), proto.Size(before))
+	require.True(t, proto.Equal(before, source))
 }

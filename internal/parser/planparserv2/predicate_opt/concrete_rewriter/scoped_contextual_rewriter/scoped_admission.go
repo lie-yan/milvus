@@ -30,7 +30,7 @@ func areScopedChildrenReplaceable(context *fc.FunctionContext, source expression
 		return true, nil
 	}
 	switch node := source.(type) {
-	case *expressions.LogicalExpression:
+	case *expressions.LogicalExpression, *expressions.MatchExpression, *expressions.ElementFilterExpression:
 		return true, nil
 	case *expressions.CallExpression:
 		metadata, err := node.Context().Metadata(node.Handle())

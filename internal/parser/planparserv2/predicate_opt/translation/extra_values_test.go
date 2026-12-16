@@ -61,10 +61,10 @@ func TestUnaryRangeExtraValuesPrecondition(t *testing.T) {
 			before := proto.Clone(source)
 			if assertions.Enabled {
 				require.Panics(t, func() {
-					_, _ = translator.translateUnaryRange(&planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: source}}, nil)
+					_, _ = translator.translateUnaryRange(translatorContext{expr: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: source}}}, nil)
 				})
 			} else {
-				result, err := translator.translateUnaryRange(&planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: source}}, nil)
+				result, err := translator.translateUnaryRange(translatorContext{expr: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: source}}}, nil)
 				require.NoError(t, err)
 				exported, err := result.ToExpr()
 				require.NoError(t, err)

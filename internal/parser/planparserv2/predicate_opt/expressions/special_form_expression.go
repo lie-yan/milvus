@@ -188,7 +188,7 @@ func exportIsNull(reference *ReferenceExpression) (*planpb.Expr, error) {
 func (e *SpecialFormExpression) exportIn(reference *ReferenceExpression) (*planpb.Expr, error) {
 	column := reference.GetExpr().GetColumnExpr().Info
 	jsonPath := column.DataType == schemapb.DataType_JSON && len(column.NestedPath) != 0 && !column.IsElementLevel
-	if column.IsElementLevel || len(column.NestedPath) != 0 && !jsonPath && !reference.isIndexedArrayElement() {
+	if column.IsElementLevel && !reference.isScopedScalarElement() || len(column.NestedPath) != 0 && !jsonPath && !reference.isIndexedArrayElement() {
 		return nil, unsupportedSpecialForm("path and element-level targets are not supported")
 	}
 	if len(e.arguments) == 1 {

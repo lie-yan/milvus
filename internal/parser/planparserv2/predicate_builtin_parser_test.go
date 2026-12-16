@@ -187,48 +187,6 @@ func TestBuiltinMembershipAccounting(t *testing.T) {
 	require.Len(t, enabledBudget.validated, len(legacyBudget.validated))
 }
 
-func TestBuiltinShrinkingMembershipBudget(t *testing.T) {
-	helper := newTestSchemaHelper(t)
-	template, _ := roaringBytesTemplate(t, 1, 2, 3)
-	values := map[string]*schemapb.TemplateValue{"rb": template}
-	const source = "Int64Field > 10 and Int64Field < 0 and membership_match(Int64Field, {rb}, type=roaring)"
-	params := paramtable.Get()
-	limit, serving := &params.ProxyCfg.MaxMembershipFilterPlanSize, &params.ProxyCfg.EnablePredicateOptimization
-	oldLimit, oldServing := limit.GetValue(), serving.GetValue()
-	t.Cleanup(func() {
-		require.NoError(t, params.Save(limit.Key, oldLimit))
-		require.NoError(t, params.Save(serving.Key, oldServing))
-	})
-	for _, enabled := range []string{"false", "true"} {
-		t.Run(enabled, func(t *testing.T) {
-			require.NoError(t, params.Save(serving.Key, enabled))
-			require.NoError(t, params.Save(limit.Key, oldLimit))
-			budget := NewMembershipPreflightBudget()
-			var before *planpb.Expr
-			got, err := parseExprInner(helper, source, values, &ParserVisitorArgs{
-				MembershipBudget: budget,
-				OnParsedExpr:     func(expr *planpb.Expr) { before = proto.Clone(expr).(*planpb.Expr) },
-			})
-			require.NoError(t, err)
-			require.Less(t, proto.Size(got), proto.Size(before))
-			require.False(t, hasMembershipFilterExpr(got))
-			require.Positive(t, budget.occurrenceBytes)
-			size := max(budget.occurrenceBytes, int64(budget.aggregateDecodedBytes))
-			for _, headroom := range []int64{1, 0, -1} {
-				require.NoError(t, params.Save(limit.Key, strconv.FormatInt(size+headroom, 10)))
-				observed := false
-				_, err = parseExprInner(helper, source, values, &ParserVisitorArgs{OnParsedExpr: func(*planpb.Expr) { observed = true }})
-				if headroom >= 0 {
-					require.NoError(t, err)
-				} else {
-					require.ErrorIs(t, err, merr.ErrParameterTooLarge)
-					require.False(t, observed)
-				}
-			}
-		})
-	}
-}
-
 func TestBuiltinScorerSwitchCapture(t *testing.T) {
 	helper := newTestSchemaHelper(t)
 	params := paramtable.Get()

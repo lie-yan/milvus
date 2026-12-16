@@ -46,7 +46,7 @@ func TestCompactIntegerReconstruction(t *testing.T) {
 					ctx := contextFor(semantics.Int8Type, []fu.OperatorType{fu.Equal, fu.NotEqual, fu.LessThan, fu.LessThanOrEqual, fu.GreaterThan, fu.GreaterThanOrEqual}, &calls)
 					s := summary(t, typ, semantics.BoolType.WithNullability(nullable), set, semantics.Null)
 					r := NewScalarReconstructor(ctx)
-					result, ok := r.Reconstruct(s).Get()
+					result, ok := r.Reconstruct(s, CanonicalBehavior).Get()
 					require.True(t, ok)
 					require.Zero(t, calls)
 					size := MeasureExpression(result)
@@ -67,7 +67,7 @@ func TestCompactIntegerReconstruction(t *testing.T) {
 					require.True(t, ok)
 					require.True(t, s.TrueSet().EqualsTo(extracted.TrueSet()))
 					require.True(t, s.NullSet().EqualsTo(extracted.NullSet()))
-					again, ok := r.Reconstruct(extracted).Get()
+					again, ok := r.Reconstruct(extracted, CanonicalBehavior).Get()
 					require.True(t, ok)
 					require.True(t, result.Equal(again), "reconstruction must be stable")
 					for n := int64(-128); n <= 127; n++ {
@@ -98,7 +98,7 @@ func TestCompactIntegerExtrema(t *testing.T) {
 		set, err := finite.NewEquatableValueSet(semantics.Int64Type, values)
 		require.NoError(t, err)
 		s := summary(t, semantics.Int64Type, semantics.BoolType, set, semantics.Null)
-		result, ok := NewScalarReconstructor(ctx).Reconstruct(s).Get()
+		result, ok := NewScalarReconstructor(ctx).Reconstruct(s, CanonicalBehavior).Get()
 		require.True(t, ok)
 		expectedLiterals := 1
 		if numbers[1] == 0 {
@@ -129,7 +129,7 @@ func TestCompactReconstructionDomainBoundary(t *testing.T) {
 			set, err := finite.NewEquatableValueSet(typ, values)
 			require.NoError(t, err)
 			s := summary(t, typ, semantics.BoolType, set, semantics.Null)
-			result, ok := NewScalarReconstructor(ctx).Reconstruct(s).Get()
+			result, ok := NewScalarReconstructor(ctx).Reconstruct(s, CanonicalBehavior).Get()
 			require.True(t, ok)
 			expected := 3
 			if typ.Equal(semantics.TimestamptzType) {
@@ -158,7 +158,7 @@ func TestCompactReconstructionFullNullableDomain(t *testing.T) {
 	set, err := finite.NewEquatableValueSet(semantics.Int8Type, values)
 	require.NoError(t, err)
 	s := summary(t, semantics.Int8Type.WithNullability(true), semantics.BoolTypeNullable, set, semantics.Null)
-	_, ok := NewScalarReconstructor(ctx).Reconstruct(s).Get()
+	_, ok := NewScalarReconstructor(ctx).Reconstruct(s, CanonicalBehavior).Get()
 	// TRUE would discard the NULL result, so the existing constant policy declines.
 	require.False(t, ok)
 }

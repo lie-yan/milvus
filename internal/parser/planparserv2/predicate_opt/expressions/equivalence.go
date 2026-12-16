@@ -1,6 +1,8 @@
 package expressions
 
-import "slices"
+import (
+	"slices"
+)
 
 // Binding precedes optimization: provenance does not change a literal's value.
 // Structural Equal still distinguishes metadata for rebuilding and round trips.
@@ -66,14 +68,20 @@ func (e *SpecialFormExpression) EquivalentConservatively(other Expression) bool 
 	return true
 }
 
-// Compares scope, opaque occurrence and optional document predicate.
+// Compares binding identity and both predicates conservatively.
 func (e *ElementFilterExpression) EquivalentConservatively(other Expression) bool {
 	filter, ok := other.(*ElementFilterExpression)
-	if !ok || e.structName != filter.structName || !e.typ.Equal(filter.typ) || !e.elementExpr.EquivalentConservatively(filter.elementExpr) {
+	if !ok || e.fieldScopeId != filter.fieldScopeId || e.structName != filter.structName || !e.typ.Equal(filter.typ) || !e.elementExpr.EquivalentConservatively(filter.elementExpr) {
 		return false
 	}
 	if e.predicate == nil || filter.predicate == nil {
 		return e.predicate == filter.predicate
 	}
 	return e.predicate.EquivalentConservatively(filter.predicate)
+}
+
+// Compares the same binding and wrapper metadata with conservative body matching.
+func (e *MatchExpression) EquivalentConservatively(other Expression) bool {
+	match, ok := other.(*MatchExpression)
+	return ok && e.isSameBinding(match) && e.predicate.EquivalentConservatively(match.predicate)
 }

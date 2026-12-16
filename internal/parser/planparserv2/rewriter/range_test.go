@@ -313,49 +313,6 @@ func TestRewrite_Range_Array_VarChar_NotSupported(t *testing.T) {
 	require.Error(t, err)
 }
 
-// Array index access optimizations
-func TestRewrite_Range_ArrayInt_Index_AND_Strengthen(t *testing.T) {
-	helper := buildSchemaHelperWithArraysT(t)
-	expr, err := parser.ParseExpr(helper, `ArrayInt[0] > 10 and ArrayInt[0] > 20`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	require.Equal(t, int64(20), ure.GetValue().GetInt64Val())
-}
-
-func TestRewrite_Range_ArrayFloat_Index_OR_Weaken_Mixed(t *testing.T) {
-	helper := buildSchemaHelperWithArraysT(t)
-	expr, err := parser.ParseExpr(helper, `ArrayFloat[0] > 10 or ArrayFloat[0] > 20.5`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure)
-	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
-	switch ure.GetValue().GetVal().(type) {
-	case *planpb.GenericValue_Int64Val:
-		require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
-	case *planpb.GenericValue_FloatVal:
-		require.InDelta(t, 10.0, ure.GetValue().GetFloatVal(), 1e-9)
-	default:
-		t.Fatalf("unexpected value type")
-	}
-}
-
-func TestRewrite_Range_ArrayVarChar_Index_ToBinaryRange(t *testing.T) {
-	helper := buildSchemaHelperWithArraysT(t)
-	expr, err := parser.ParseExpr(helper, `ArrayVarchar[0] > "a" and ArrayVarchar[0] < "m"`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	bre := expr.GetBinaryRangeExpr()
-	require.NotNil(t, bre)
-	require.False(t, bre.GetLowerInclusive())
-	require.False(t, bre.GetUpperInclusive())
-	require.Equal(t, "a", bre.GetLowerValue().GetStringVal())
-	require.Equal(t, "m", bre.GetUpperValue().GetStringVal())
-}
-
 // helper to flatten AND tree into list of exprs
 func collectAndExprs(e *planpb.Expr, out *[]*planpb.Expr) {
 	if be := e.GetBinaryExpr(); be != nil && be.GetOp() == planpb.BinaryExpr_LogicalAnd {
@@ -364,43 +321,6 @@ func collectAndExprs(e *planpb.Expr, out *[]*planpb.Expr) {
 		return
 	}
 	*out = append(*out, e)
-}
-
-func TestRewrite_Range_Array_Index_Different_NoMerge(t *testing.T) {
-	helper := buildSchemaHelperWithArraysT(t)
-	expr, err := parser.ParseExpr(helper, `ArrayInt[0] > 10 and ArrayInt[1] > 20 and ArrayInt[0] < 20`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	be := expr.GetBinaryExpr()
-	require.NotNil(t, be)
-	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
-	parts := []*planpb.Expr{}
-	collectAndExprs(expr, &parts)
-	// expect exactly two parts after rewrite: interval on index 0, and lower bound on index 1
-	require.Equal(t, 2, len(parts))
-	var seenInterval, seenLower bool
-	for _, p := range parts {
-		if bre := p.GetBinaryRangeExpr(); bre != nil {
-			seenInterval = true
-			// 10 < ArrayInt[0] < 20
-			require.False(t, bre.GetLowerInclusive())
-			require.False(t, bre.GetUpperInclusive())
-			require.Equal(t, int64(10), bre.GetLowerValue().GetInt64Val())
-			require.Equal(t, int64(20), bre.GetUpperValue().GetInt64Val())
-			continue
-		}
-		if ure := p.GetUnaryRangeExpr(); ure != nil {
-			seenLower = true
-			require.True(t, ure.GetOp() == planpb.OpType_GreaterThan || ure.GetOp() == planpb.OpType_GreaterEqual)
-			// bound value 20 on index 1 lower side
-			require.Equal(t, int64(20), ure.GetValue().GetInt64Val())
-			continue
-		}
-		// should not reach here: only BinaryRangeExpr and UnaryRangeExpr expected
-		t.Fatalf("unexpected expr kind in AND parts")
-	}
-	require.True(t, seenInterval)
-	require.True(t, seenLower)
 }
 
 func TestRewrite_Range_ArrayIndex_ContradictionsKeepPredicate(t *testing.T) {

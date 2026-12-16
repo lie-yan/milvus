@@ -15,22 +15,20 @@ The rewriter can be configured via the following parameter (refreshable at runti
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `common.enabledOptimizeExpr` | `true` | Enable remaining legacy ARRAY contains, range, TEXT_MATCH and scoped optimizations |
+| `common.enabledOptimizeExpr` | `true` | Enable remaining legacy ARRAY contains, TEXT_MATCH and visitor simplifications |
 
-The independent `proxy.enablePredicateOptimization` switch controls the subsequent typed `predicate_opt` pipeline. Generic discrete algebra and common factoring belong to that pipeline. Disabled or refused attempts retain the normalized source without those reductions.
+The independent `proxy.enablePredicateOptimization` switch controls the subsequent typed `predicate_opt` pipeline. Scalar algebra, common factoring and scoped MATCH/ELEMENT_FILTER body optimization belong to that pipeline. Disabled or refused attempts retain the normalized source without those reductions.
 
 **IMPORTANT**: IN/NOT IN value list sorting and deduplication **always** runs regardless of this configuration setting, because the execution engine depends on sorted value lists.
 
 ### Implemented Rules
 
-1) IN / NOT IN handling (`entry.go`, `util.go`, `term_in.go`)
+1) IN / NOT IN handling (`entry.go`, `util.go`)
 - Sort and deduplicate membership lists regardless of the legacy switch.
 - Retain unary/singleton normalization and Boolean handling in the visitor.
-- Generic C01–C08 discrete merges are disconnected unconditionally, and C02–C08
-  implementations and their private lookup/intersection helpers are deleted. Supported
-  scalar union, intersection and exclusion reductions run in `predicate_opt`.
-- `match.go` retains its direct OR-equalities-to-IN helper for MATCH predicates.
-  Unsupported generic paths may keep separate comparisons or membership nodes.
+- C01–C08 implementations are deleted, including the former scoped C01 caller.
+  Supported scalar union, intersection and exclusion reductions run in `predicate_opt`.
+  Unsupported paths may keep separate comparisons or membership nodes.
 
 2) TEXT_MATCH OR merge (`text_match.go`)
 - Merge ORs of `TEXT_MATCH(field, "literal")` on the same column (no options):
@@ -50,51 +48,17 @@ The independent `proxy.enablePredicateOptimization` switch controls the subseque
 - Only `ColumnInfo.DataType == Array` participates. JSON columns remain unchanged even though ARRAY and JSON predicates share `JSONContainsExpr` and either function spelling may be used on an ARRAY column.
 - Nil, array-valued, unknown, and NaN elements are excluded from merging. `ElementsSameType` is recomputed and consumed template metadata is cleared on the merged node.
 
-4) Range predicate simplification (`range.go`)
-- AND tighten (same column):
-  - Lower bounds: `a > 10 AND a > 20` → `a > 20` (pick strongest lower)
-  - Upper bounds: `a < 50 AND a < 60` → `a < 50` (pick strongest upper)
-  - Mixed lower and upper: `a > 10 AND a < 50` → `10 < a < 50` (BinaryRangeExpr)
-  - Inclusion respected (>, >=, <, <=). On ties, exclusive is considered stronger than inclusive for tightening.
-- OR weaken (same column, same direction):
-  - Lower bounds: `a > 10 OR a > 20` → `a > 10` (pick weakest lower)
-  - Upper bounds: `a < 10 OR a < 20` → `a < 20` (pick weakest upper)
-  - Inclusion respected, preferring inclusive for weakening in ties.
-- Mixed-direction OR (lower vs upper) is not merged.
-- Equivalent-bound collapses (same column, same value):
-  - AND: `a ≥ x AND a > x` → `a > x`; `a ≤ y AND a < y` → `a < y`
-  - OR:  `a ≥ x OR a > x` → `a ≥ x`; `a ≤ y OR a < y` → `a ≤ y`
-  - Symmetric dedup: `a > 10 AND a ≥ 10` → `a > 10`; `a < 5 OR a ≤ 5` → `a ≤ 5`
-- IN ∩ range filtering:
-  - AND: `(a ∈ {…}) AND (range)` → keep only values in the set that satisfy the range
-    - e.g., `{1,3,5} AND a > 3` → `{5}`
-- Supported columns for range optimization:
-  - Scalar: Int8/Int16/Int32/Int64, Float/Double, VarChar
-  - Array element access: when indexing an element (e.g., `ArrayInt[0]`), the element type above applies
-  - JSON/dynamic fields with nested paths (e.g., `JSONField["price"]`, `$meta["age"]`) are range-optimized
-    - Type determined from literal value (int, float, string)
-    - Numeric types (int and float) are compatible and normalized to Double for merging
-    - Different type categories are not merged (e.g., `json["a"] > 10` and `json["a"] > "hello"` remain separate)
-    - Bool literals are not optimized (no meaningful ranges)
-- Literal compatibility:
-  - Integer columns require integer literals (e.g., `Int64Field > 10`)
-  - Float/Double columns accept both integer and float literals (e.g., `FloatField > 10` or `> 10.5`)
-- Column identity:
-  - Merges only happen within the same `ColumnInfo` (including nested path and element index). For example, `ArrayInt[0]` and `ArrayInt[1]` are different columns and are not merged with each other.
-- BinaryRangeExpr merging:
-  - AND: Merge multiple `BinaryRangeExpr` nodes on the same column to compute intersection (max lower, min upper)
-    - `(10 < x < 50) AND (20 < x < 40)` → `(20 < x < 40)`
-    - Empty intersection → constant `false`
-  - AND with UnaryRangeExpr: Update appropriate bound of `BinaryRangeExpr`
-    - `(10 < x < 50) AND (x > 30)` → `(30 < x < 50)`
-  - AND with equality on an ordinary integer column: treat `x == v` as the closed interval `[v, v]` and keep the original equality when the intersection is nonempty. An empty intersection can fold to `false` only when the column is non-nullable.
-  - OR with equality on an ordinary integer column: union `[v, v]` with a containing or adjacent range, including a one-sided range. For example, `x == 7 OR x > 7` becomes `x >= 7`, and `x == 7 OR (8 <= x <= 10)` becomes `7 <= x <= 10`.
-  - OR: Merge overlapping or adjacent `BinaryRangeExpr` nodes into wider interval
-    - `(10 < x < 25) OR (20 < x < 40)` → `(10 < x < 40)` (overlapping)
-    - `(10 < x <= 20) OR (20 <= x < 30)` → `(10 < x < 30)` (adjacent with inclusive)
-    - Integer columns (Int8/Int16/Int32/Int64, including array elements) also merge inclusive bounds one apart: `(1 <= x <= 1) OR (2 <= x <= 2)` → `(1 <= x <= 2)`. JSON and float columns do not, since they can hold values between two integers.
-    - Disjoint intervals remain separate: `(10 < x < 20) OR (30 < x < 40)` → remains as OR
-  - Inclusivity handling: AND prefers exclusive on equal bounds (stronger), OR prefers inclusive (weaker)
+4) Range predicates (`range.go`)
+- Generic C09–C13 calls are removed. `predicate_opt` owns supported scalar
+  IN/range filtering, bound tightening/weakening, and interval intersection/union.
+- C09–C13 implementations and their private helpers are deleted, including scoped C10.
+- Parser `CompareRangeValues` and its exact mixed-number comparison helpers
+  remain for validating native binary-range bounds.
+- Unsupported JSON paths and indexed-array regions retain separate predicates.
+  Disabled or failed typed attempts likewise retain the normalized source.
+- Typed integer reconstruction can use inclusive neighboring bounds, and a union
+  of singleton ranges can become IN. Equivalent plan shapes need not match legacy
+  output; no execution-speed claim follows from a smaller predicate tree.
 
 5) Common factoring
 - Legacy factoring calls are disconnected. The typed `predicate_opt` pipeline
@@ -104,40 +68,31 @@ The independent `proxy.enablePredicateOptimization` switch controls the subseque
 - All merges require operands to target the same column (same `ColumnInfo`, including nested path/element type).
 - Rewrite runs after template value filling; template placeholders do not appear here.
 - Same-operator chains are flattened once, their operand subtrees are rewritten, and the result is rebuilt as a balanced binary tree. Parser balancing also runs before template filling.
-- Each `MatchExpr` rewrites same-element OR equalities to IN and tightens AND bounds. Both MATCH and ELEMENT_FILTER can fold conflicting equalities or empty intervals at the element predicate root to FALSE because only TRUE contributes a hit. ELEMENT_FILTER keeps its document predicate and returns the positions of matching elements. The quantifier retains parent validity and empty-array semantics. Both operators accept explicit TRUE and FALSE predicates. Queries using those literals require QueryNodes that support element-sized constant predicates.
+- The typed pipeline rewrites same-element OR equalities to IN and tightens AND bounds inside MATCH/ELEMENT_FILTER. Both MATCH and ELEMENT_FILTER can fold conflicting equalities or empty intervals at the element predicate root to FALSE because only TRUE contributes a hit. ELEMENT_FILTER keeps its document predicate and returns the positions of matching elements. The quantifier retains parent validity and empty-array semantics. Both operators accept explicit TRUE and FALSE predicates. Queries using those literals require QueryNodes that support element-sized constant predicates.
 - Sorting/dedup for IN/NOT IN is deterministic; duplicates are removed post-sort.
-- Nullable fields keep contradiction/tautology predicates instead of folding to valid `true`/`false`, because NULL must remain unknown under outer logical operators such as `NOT`. Fixed JSON/array paths also avoid domain-wide folds that assume every path/index exists.
+- Outside complete filtering-body boundaries, nullable fields keep contradiction/tautology predicates instead of folding to valid `true`/`false`, because NULL must remain unknown under outer logical operators such as `NOT`. Fixed JSON/array paths also avoid domain-wide folds that assume every path/index exists.
 
 ### Pass Ordering (current)
 
 After flattening and visiting operands, the generic legacy schedule runs:
 
-- OR: ARRAY Contains/ContainsAny merge, TEXT_MATCH merge, range weakening,
-  binary-range union, constant cleanup and balanced rebuilding.
-- AND: ARRAY Contains/ContainsAll merge, range tightening, binary-range
-  intersection, IN/range filtering, constant cleanup and balanced rebuilding.
+- OR: ARRAY Contains/ContainsAny merge, TEXT_MATCH merge, constant cleanup
+  and balanced rebuilding.
+- AND: ARRAY Contains/ContainsAll merge, constant cleanup and balanced rebuilding.
 
-C09–C13 range rules and direct scoped callbacks remain. There is no generic
-C01–C08 path, including for floating or mixed-column expressions. Required
-normalization remains independent of optional optimization. The parser then
-attempts the typed pipeline when enabled; import, rewrite, export or validation
-failure retains its input.
+There is no generic C01–C13 path, including for floating or mixed-column
+expressions, and no scoped C01/C10 callbacks. Required normalization
+remains independent of optional optimization. The parser then attempts the typed
+pipeline when enabled; import, rewrite, export or validation failure retains its input.
 
 ### File Structure
 - `entry.go`      — rewrite entry and visitor orchestration
 - `util.go`       — shared helpers (column keying, value classification, sorting/dedup, constructors)
 - `array_contains.go` — physical ARRAY contains Any/All merges
-- `term_in.go`    — scoped C01 equality merging, shared NOT constructor and C09 IN/range filtering
 - `text_match.go` — TEXT_MATCH OR merge (no options)
-- `range.go`      — range tightening/weakening and interval construction
+- `range.go`      — parser comparison utilities for native range validation
 - `common_factor.go` — retained helper dependencies from legacy factoring
 
-### Future Extensions
-- More IN-range algebra (e.g., `IN` vs exact equality propagation across subtrees).
-- Merging phrase_match or other string ops with clearly-defined token rules.
-- More algebraic simplifications around equality and null checks:
-  - Extend equality contradiction detection beyond ordinary integer columns.
-  - Tautology detection: `(a > 10) OR (a <= 10)` → `true` (for non-NULL values)
-- Advanced BinaryRangeExpr merging:
-  - OR with 3+ intervals: Currently limited to 2 intervals. Full interval merging algorithm needed for `(10 < x < 20) OR (15 < x < 25) OR (22 < x < 30)` → `(10 < x < 30)`.
-  - OR with unbounded + bounded: Currently skipped. Could optimize `(x > 10) OR (5 < x < 15)` → `x > 5`.
+### Remaining migration work
+- Retire ARRAY/TEXT rules and remaining visitor responsibilities separately.
+- Keep required normalization and parser validation utilities until their owners move.

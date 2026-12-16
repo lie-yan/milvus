@@ -16,6 +16,7 @@ import (
 // Holds an already-resolved column or supported path with complete typing.
 // Construction is required; the zero value is invalid.
 type ReferenceExpression struct {
+	fieldScopeId *FieldScopeId
 	// Owned frozen column representation and complete result Type.
 	typ     *semantics.Type
 	carrier *planpb.Expr
@@ -26,11 +27,22 @@ type ReferenceExpression struct {
 
 var _ Expression = (*ReferenceExpression)(nil)
 
-// Copies a trusted resolved column descriptor and shares its immutable Type.
-// Callers establish contextual path typing and missing-value semantics; separate uses of the same path may have different Types.
+// Copies trusted column metadata and shares its immutable contextual type.
+// Callers establish path typing and missing-value semantics.
 func NewReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, displayName string) *ReferenceExpression {
 	return newReferenceExpression(column, typ, displayName, referencePath(column))
 }
+
+// Binds an element-level field to the enclosing wrapper's immutable identity.
+func NewScopedReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, displayName string, scope *FieldScopeId) *ReferenceExpression {
+	assertions.True(column != nil && column.IsElementLevel && scope != nil, "expected an element-level column and field scope")
+	reference := NewReferenceExpression(column, typ, displayName)
+	reference.fieldScopeId = scope
+	return reference
+}
+
+// Returns the enclosing binding identity; nil denotes an unbound reference.
+func (e *ReferenceExpression) FieldScopeId() *FieldScopeId { return e.fieldScopeId }
 
 // Retains a trusted native array descriptor with an already-parsed constant index.
 func NewIndexedReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, displayName string, index int64) *ReferenceExpression {
@@ -55,6 +67,17 @@ func newReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, disp
 	return &ReferenceExpression{typ: typ, carrier: carrier, path: path, displayName: displayName}
 }
 
+// Identifies a scalar element reference with an explicit binder and no nested access.
+func (e *ReferenceExpression) isScopedScalarElement() bool {
+	column := e.carrier.GetColumnExpr().Info
+	kind := e.typ.Kind()
+	if kind == schemapb.DataType_VarChar && column.ElementType == schemapb.DataType_String {
+		kind = schemapb.DataType_String
+	}
+	return column.IsElementLevel && e.fieldScopeId != nil && len(column.NestedPath) == 0 &&
+		column.ElementType == kind && (column.DataType == kind || column.DataType == schemapb.DataType_Array)
+}
+
 // Recognizes scalar fixed-index accesses whose missing elements are represented as NULL.
 func (e *ReferenceExpression) isIndexedArrayElement() bool {
 	column := e.carrier.GetColumnExpr().Info
@@ -63,7 +86,7 @@ func (e *ReferenceExpression) isIndexedArrayElement() bool {
 		(e.typ.Kind() == column.ElementType || column.ElementType == schemapb.DataType_String && e.typ.Kind() == schemapb.DataType_VarChar)
 }
 
-// Returns the native field identifier, interpreted with its path in the current optimization context.
+// Returns the native field ID; scope and path complete its identity.
 func (e *ReferenceExpression) FieldID() int64 { return e.carrier.GetColumnExpr().Info.FieldId }
 
 // Returns an independent copy of the native path components.
@@ -73,7 +96,7 @@ func (e *ReferenceExpression) NestedPath() []string {
 
 func (e *ReferenceExpression) PathLength() int { return len(e.path) }
 
-// Returns a component by value without exposing the owned slice.
+// Returns a path component by value.
 func (e *ReferenceExpression) PathComponentAt(index int) PathComponent { return e.path[index] }
 
 // Returns an owned descriptor, including native flags and unknown fields.
@@ -84,7 +107,7 @@ func (e *ReferenceExpression) ColumnInfo() *planpb.ColumnInfo {
 // Returns the diagnostic label, which may be empty.
 func (e *ReferenceExpression) DisplayName() string { return e.displayName }
 
-// Returns the complete bound result Type rather than inferring it from native storage.
+// Returns the resolved effective type.
 func (e *ReferenceExpression) Type() *semantics.Type { return e.typ }
 
 // Identifies a resolved value source.
@@ -96,7 +119,7 @@ func (e *ReferenceExpression) Children() []Expression { return nil }
 // Returns zero because a reference is a leaf.
 func (e *ReferenceExpression) ChildCount() int { return 0 }
 
-// Rejects every index in debug builds; leaves have no valid operand index.
+// Rejects child access in debug builds.
 func (e *ReferenceExpression) ChildAt(index int) Expression {
 	assertions.True(false, "reference has no expression children")
 	return nil
@@ -110,10 +133,10 @@ func (e *ReferenceExpression) WithChildren(children []Expression) (Expression, e
 	return e, nil
 }
 
-// Compares complete Type, field, path and element-level identity; other native metadata and labels are ignored.
+// Compares scope, type, field, path and element-level identity, ignoring other metadata.
 func (e *ReferenceExpression) Equal(other Expression) bool {
 	reference, ok := other.(*ReferenceExpression)
-	if !ok || !e.Type().Equal(reference.Type()) {
+	if !ok || e.fieldScopeId != reference.fieldScopeId || !e.Type().Equal(reference.Type()) {
 		return false
 	}
 	left, right := e.carrier.GetColumnExpr().Info, reference.carrier.GetColumnExpr().Info

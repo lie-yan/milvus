@@ -369,7 +369,7 @@ func TestRewriteOrRangeUnionSplitUnitRanges(t *testing.T) {
 func rangeUnionSchema(t *testing.T, column *planpb.ColumnInfo) *typeutil.SchemaHelper {
 	t.Helper()
 	schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{
-		FieldID: column.FieldId, Name: "x", DataType: column.DataType, Nullable: column.Nullable,
+		FieldID: column.FieldId, Name: "x", DataType: column.DataType, ElementType: column.ElementType, Nullable: column.Nullable,
 	}}})
 	require.NoError(t, err)
 	return schema
@@ -398,37 +398,19 @@ func assertTypedRangeUnion(t *testing.T, column *planpb.ColumnInfo, input, want 
 		}
 	}
 	source := orUnionChain(parts...)
+	wrapped := source
+	unwrap := func(e *planpb.Expr) *planpb.Expr { return e }
 	if column.GetIsElementLevel() {
-		parts := make([]*planpb.Expr, len(input))
-		for i, interval := range input {
-			parts[i] = orUnionRange(column, interval)
+		wrapped = &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{StructName: "items", ElementExpr: source}}}
+		unwrap = func(e *planpb.Expr) *planpb.Expr {
+			require.NotNil(t, e.GetElementFilterExpr())
+			require.Equal(t, "items", e.GetElementFilterExpr().StructName)
+			return e.GetElementFilterExpr().ElementExpr
 		}
-		output := rewriter.RewriteExprWithConfig(orUnionChain(parts...), true)
-		var got []orUnionInterval
-		for _, leaf := range orUnionLeaves(output) {
-			predicate := leaf.GetBinaryRangeExpr()
-			require.NotNil(t, predicate)
-			require.Equal(t, column.GetDataType(), predicate.GetColumnInfo().GetDataType())
-			require.Equal(t, column.GetIsElementLevel(), predicate.GetColumnInfo().GetIsElementLevel())
-			got = append(got, orUnionInterval{predicate.GetLowerValue().GetInt64Val(), predicate.GetUpperValue().GetInt64Val(), predicate.GetLowerInclusive(), predicate.GetUpperInclusive()})
-		}
-		require.ElementsMatch(t, want, got)
-		matches := func(sample int64, intervals []orUnionInterval) bool {
-			for _, interval := range intervals {
-				if (sample > interval.lower || sample == interval.lower && interval.lowerInc) &&
-					(sample < interval.upper || sample == interval.upper && interval.upperInc) {
-					return true
-				}
-			}
-			return false
-		}
-		for sample := int64(-130); sample <= 130; sample++ {
-			require.Equal(t, matches(sample, input), matches(sample, got), "sample=%d", sample)
-		}
-		return
 	}
 
-	output, changed := omissionDomainMerge(t, source, rangeUnionSchema(t, column))
+	output, changed := omissionDomainMerge(t, wrapped, rangeUnionSchema(t, column))
+	output = unwrap(output)
 	if len(want) < len(input) {
 		require.True(t, changed, "replacement must reduce the interval group")
 	}
@@ -436,9 +418,10 @@ func assertTypedRangeUnion(t *testing.T, column *planpb.ColumnInfo, input, want 
 	assertExactIntegerUnion(t, column, output, want)
 	require.LessOrEqual(t, scalarRangeLiteralCount(output), literalLimit, "standalone expression must remain compact")
 	validations := 0
-	served, err := builtin.Optimize(source, rangeUnionSchema(t, column), func(*planpb.Expr) error { validations++; return nil })
+	served, err := builtin.Optimize(wrapped, rangeUnionSchema(t, column), func(*planpb.Expr) error { validations++; return nil })
 	require.NoError(t, err)
 	require.Equal(t, 1, validations)
+	served = unwrap(served)
 	require.LessOrEqual(t, omissionAtomCount(served), 2*len(want))
 	assertExactIntegerUnion(t, column, served, want)
 	require.LessOrEqual(t, scalarRangeLiteralCount(served), literalLimit, "serving expression must remain compact")
@@ -507,7 +490,11 @@ func TestRewriteOrRangeUnionNullableJSONUnderNot(t *testing.T) {
 func assertExactIntegerUnion(t *testing.T, column *planpb.ColumnInfo, output *planpb.Expr, want []orUnionInterval) {
 	t.Helper()
 	lower, upper := int64(math.MinInt64), int64(math.MaxInt64)
-	switch column.DataType {
+	kind := column.DataType
+	if column.IsElementLevel && kind == schemapb.DataType_Array {
+		kind = column.ElementType
+	}
+	switch kind {
 	case schemapb.DataType_Int8:
 		lower, upper = math.MinInt8, math.MaxInt8
 	case schemapb.DataType_Int16:

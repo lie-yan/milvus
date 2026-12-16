@@ -13,18 +13,6 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// These rewrites compare plan literals directly. FLOAT execution narrows
-// literals to float32, so distinct plan values can compare equal in segcore.
-// Floating-point range unions also need to account for NaN before folding a
-// range that covers all ordered values to true. Keep both float types out.
-func supportsSetAndPointRangeRewrite(col *planpb.ColumnInfo) bool {
-	dt := col.GetDataType()
-	// Partition-key isolation validates the rewritten predicate. Keep these
-	// predicates visible so a constant or simpler predicate cannot hide them.
-	return (typeutil.IsIntegerType(dt) || dt == schemapb.DataType_VarChar) &&
-		!col.GetIsPartitionKey() && !col.GetIsElementLevel() && len(col.GetNestedPath()) == 0
-}
-
 func columnKey(c *planpb.ColumnInfo) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d|%t|%d|",
@@ -113,50 +101,29 @@ func sortGenericValues(values []*planpb.GenericValue) []*planpb.GenericValue {
 		return values
 	}
 	var kind string
-	var firstNil *planpb.GenericValue
-	hasNil := false
 	for _, v := range values {
 		if v == nil || v.GetVal() == nil {
-			if !hasNil {
-				hasNil = true
-				firstNil = v
-			}
 			continue
 		}
-		if kind == "" {
-			k := valueCase(v)
-			if k != "" && k != "other" && k != "array" {
-				kind = k
-			}
-		}
-	}
-	if kind == "" {
-		return values
-	}
-	target := values
-	if hasNil {
-		target = make([]*planpb.GenericValue, 0, len(values))
-		for _, v := range values {
-			if v == nil || v.GetVal() == nil {
-				continue
-			}
-			target = append(target, v)
+		kind = valueCase(v)
+		if kind != "" && kind != "other" && kind != "array" {
+			break
 		}
 	}
 	switch kind {
 	case "bool":
-		sort.Slice(target, func(i, j int) bool {
-			return !target[i].GetBoolVal() && target[j].GetBoolVal()
+		sort.Slice(values, func(i, j int) bool {
+			return !values[i].GetBoolVal() && values[j].GetBoolVal()
 		})
-		target = lo.UniqBy(target, func(v *planpb.GenericValue) bool { return v.GetBoolVal() })
+		values = lo.UniqBy(values, func(v *planpb.GenericValue) bool { return v.GetBoolVal() })
 	case "int64":
-		sort.Slice(target, func(i, j int) bool {
-			return target[i].GetInt64Val() < target[j].GetInt64Val()
+		sort.Slice(values, func(i, j int) bool {
+			return values[i].GetInt64Val() < values[j].GetInt64Val()
 		})
-		target = lo.UniqBy(target, func(v *planpb.GenericValue) int64 { return v.GetInt64Val() })
+		values = lo.UniqBy(values, func(v *planpb.GenericValue) int64 { return v.GetInt64Val() })
 	case "float":
-		sort.Slice(target, func(i, j int) bool {
-			a, b := target[i].GetFloatVal(), target[j].GetFloatVal()
+		sort.Slice(values, func(i, j int) bool {
+			a, b := values[i].GetFloatVal(), values[j].GetFloatVal()
 			// NaN sorts last to maintain strict weak ordering required by sort.Slice
 			if math.IsNaN(a) {
 				return false
@@ -166,17 +133,14 @@ func sortGenericValues(values []*planpb.GenericValue) []*planpb.GenericValue {
 			}
 			return a < b
 		})
-		target = lo.UniqBy(target, func(v *planpb.GenericValue) float64 { return v.GetFloatVal() })
+		values = lo.UniqBy(values, func(v *planpb.GenericValue) float64 { return v.GetFloatVal() })
 	case "string":
-		sort.Slice(target, func(i, j int) bool {
-			return target[i].GetStringVal() < target[j].GetStringVal()
+		sort.Slice(values, func(i, j int) bool {
+			return values[i].GetStringVal() < values[j].GetStringVal()
 		})
-		target = lo.UniqBy(target, func(v *planpb.GenericValue) string { return v.GetStringVal() })
+		values = lo.UniqBy(values, func(v *planpb.GenericValue) string { return v.GetStringVal() })
 	}
-	if hasNil {
-		target = append(target, firstNil)
-	}
-	return target
+	return values
 }
 
 func newTermExpr(col *planpb.ColumnInfo, values []*planpb.GenericValue) *planpb.Expr {
@@ -267,29 +231,6 @@ func canRewriteNotEqual(col *planpb.ColumnInfo, value *planpb.GenericValue) bool
 	return !hasMissingPathSemantics(col)
 }
 
-// canBuildTermExpr reports whether values can be represented by one segcore
-// TermExpr. TermExpr selects one scalar executor for the entire value list, so
-// the values must be concrete, homogeneous scalars; array-valued literals are
-// lowered to equality expressions instead.
-func canBuildTermExpr(values ...*planpb.GenericValue) bool {
-	if len(values) == 0 {
-		return false
-	}
-	kind := valueCaseWithNil(values[0])
-	if kind == "nil" || kind == "other" || kind == "array" {
-		return false
-	}
-	for _, value := range values {
-		if valueCaseWithNil(value) != kind {
-			return false
-		}
-		if kind == "float" && math.IsNaN(value.GetFloatVal()) {
-			return false
-		}
-	}
-	return true
-}
-
 func newAlwaysFalseExpr() *planpb.Expr {
 	return &planpb.Expr{
 		Expr: &planpb.Expr_UnaryExpr{
@@ -347,35 +288,13 @@ func equalsGeneric(a, b *planpb.GenericValue) bool {
 	return false
 }
 
-func satisfiesLower(dt schemapb.DataType, v, lower *planpb.GenericValue, inclusive bool) bool {
-	c := cmpGeneric(dt, v, lower)
-	if inclusive {
-		return c >= 0
+func notExpr(child *planpb.Expr) *planpb.Expr {
+	return &planpb.Expr{
+		Expr: &planpb.Expr_UnaryExpr{
+			UnaryExpr: &planpb.UnaryExpr{
+				Op:    planpb.UnaryExpr_Not,
+				Child: child,
+			},
+		},
 	}
-	return c > 0
-}
-
-func satisfiesUpper(dt schemapb.DataType, v, upper *planpb.GenericValue, inclusive bool) bool {
-	c := cmpGeneric(dt, v, upper)
-	if inclusive {
-		return c <= 0
-	}
-	return c < 0
-}
-
-func filterValuesByRange(dt schemapb.DataType, values []*planpb.GenericValue, lower *planpb.GenericValue, lowerInc bool, upper *planpb.GenericValue, upperInc bool) []*planpb.GenericValue {
-	out := make([]*planpb.GenericValue, 0, len(values))
-	for _, v := range values {
-		pass := true
-		if lower != nil && !satisfiesLower(dt, v, lower, lowerInc) {
-			pass = false
-		}
-		if pass && upper != nil && !satisfiesUpper(dt, v, upper, upperInc) {
-			pass = false
-		}
-		if pass {
-			out = append(out, v)
-		}
-	}
-	return out
 }

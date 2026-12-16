@@ -10,54 +10,45 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Represents an immutable element_filter predicate: an opaque element-scoped test
-// combined with an optional translated document-level predicate.
-// Children are positionally ordered: index 0 is the opaque ElementExpr, index 1
-// is the document Predicate when present. The StructArray name is plain metadata.
+// Selects elements within one binding, optionally restricted by a document predicate.
+// Child 0 is the element body; child 1 is the document predicate when present.
 type ElementFilterExpression struct {
-	// Opaque element-scoped predicate over struct-array sub-fields; never traversed.
-	elementExpr *OpaqueExpression
-	// Translated document-level predicate; nil when the native node carries none.
-	predicate Expression
-	// StructArray field name the element expression is evaluated against.
-	structName string
-	// Complete conservative Boolean result Type.
-	typ *semantics.Type
+	elementExpr  Expression
+	predicate    Expression
+	structName   string
+	fieldScopeId *FieldScopeId
+	typ          *semantics.Type
 }
 
 var _ Expression = (*ElementFilterExpression)(nil)
 
-// Constructs an element_filter with a required opaque element expression and an optional
-// Boolean document predicate. The StructArray name must be non-empty.
-func NewElementFilterExpression(elementExpr *OpaqueExpression, predicate Expression, structName string) *ElementFilterExpression {
-	assertions.True(elementExpr != nil, "expected an opaque element-scoped expression")
+// Attaches a Boolean element body and optional document predicate to a named binding.
+func NewElementFilterExpression(elementExpr Expression, predicate Expression, structName string, fieldScopeId *FieldScopeId) *ElementFilterExpression {
+	assertions.True(elementExpr != nil, "expected an element-scoped expression")
 	assertions.True(elementExpr.Type().Kind() == semantics.BoolType.Kind(), "element expression must be Boolean")
-	assertions.True(structName != "", "expected a StructArray field name")
+	assertions.True(structName != "" && fieldScopeId != nil, "expected a named element-filter binding")
 	assertions.True(predicate == nil || predicate.Type().Kind() == semantics.BoolType.Kind(), "document predicate must be Boolean")
 	return &ElementFilterExpression{
-		elementExpr: elementExpr,
-		predicate:   predicate,
-		structName:  structName,
-		typ:         semantics.BoolTypeNullable,
+		elementExpr:  elementExpr,
+		predicate:    predicate,
+		structName:   structName,
+		fieldScopeId: fieldScopeId,
+		typ:          semantics.BoolTypeNullable,
 	}
 }
 
-// Returns the opaque element-scoped expression.
-func (e *ElementFilterExpression) ElementExpr() *OpaqueExpression { return e.elementExpr }
+func (e *ElementFilterExpression) ElementExpr() Expression     { return e.elementExpr }
+func (e *ElementFilterExpression) FieldScopeId() *FieldScopeId { return e.fieldScopeId }
 
-// Returns the translated document predicate, or nil when the native node carries none.
 func (e *ElementFilterExpression) Predicate() Expression { return e.predicate }
 
-// Returns the StructArray field name.
 func (e *ElementFilterExpression) StructName() string { return e.structName }
 
-// Returns the complete conservative Boolean result Type.
 func (e *ElementFilterExpression) Type() *semantics.Type { return e.typ }
 
-// Identifies element_filter semantics distinct from logical and opaque forms.
 func (e *ElementFilterExpression) Kind() ExpressionKind { return ElementFilterKind }
 
-// Returns ordered children: the opaque element expression and, when present, the document predicate.
+// Returns ordered children: the element body and, when present, the document predicate.
 func (e *ElementFilterExpression) Children() []Expression {
 	if e.predicate == nil {
 		return []Expression{e.elementExpr}
@@ -87,8 +78,7 @@ func (e *ElementFilterExpression) ChildAt(index int) Expression {
 	}
 }
 
-// Rebuilds with the same StructArray name, requiring the element expression to remain an
-// opaque Boolean occurrence and the optional document predicate to remain Boolean.
+// Replaces Boolean children while preserving the binding and their element/document positions.
 func (e *ElementFilterExpression) WithChildren(children []Expression) (Expression, error) {
 	if len(children) != 1 && len(children) != 2 {
 		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: element_filter operand count must be one or two")}
@@ -98,9 +88,9 @@ func (e *ElementFilterExpression) WithChildren(children []Expression) (Expressio
 			assertions.True(child != nil, "expected a constructed element_filter operand")
 		}
 	}
-	elementExpr, ok := children[0].(*OpaqueExpression)
-	if !ok || !elementExpr.Type().Equal(e.elementExpr.Type()) {
-		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: element expression must remain an opaque Boolean occurrence")}
+	elementExpr := children[0]
+	if elementExpr.Type().Kind() != semantics.BoolType.Kind() {
+		return nil, &ExpressionError{category: IncompatibleChildren, cause: merr.Wrap(merr.ErrServiceUnimplemented, "predicate_opt: element expression must remain Boolean")}
 	}
 	var predicate Expression
 	if len(children) == 2 {
@@ -112,13 +102,13 @@ func (e *ElementFilterExpression) WithChildren(children []Expression) (Expressio
 	if (e.predicate == nil) == (predicate == nil) && elementExpr == e.elementExpr && (predicate == nil || predicate == e.predicate) {
 		return e, nil
 	}
-	return NewElementFilterExpression(elementExpr, predicate, e.structName), nil
+	return NewElementFilterExpression(elementExpr, predicate, e.structName, e.fieldScopeId), nil
 }
 
-// Compares the StructArray name, the opaque occurrence identity and the optional document predicate.
+// Compares binding identity and both predicates.
 func (e *ElementFilterExpression) Equal(other Expression) bool {
 	filter, ok := other.(*ElementFilterExpression)
-	if !ok || e.structName != filter.structName || !e.typ.Equal(filter.typ) || !e.elementExpr.Equal(filter.elementExpr) {
+	if !ok || e.fieldScopeId != filter.fieldScopeId || e.structName != filter.structName || !e.typ.Equal(filter.typ) || !e.elementExpr.Equal(filter.elementExpr) {
 		return false
 	}
 	if e.predicate == nil || filter.predicate == nil {
@@ -136,8 +126,7 @@ func (e *ElementFilterExpression) String() string {
 	return fmt.Sprintf("element_filter(%s)[%s]: %s", e.structName, strings.Join(parts, ", "), e.typ)
 }
 
-// Re-encodes the native element_filter carrier, reusing the retained element expression
-// and re-exporting the document predicate when present.
+// Exports both predicates in their native positions, retaining the wrapper even for constant bodies.
 func (e *ElementFilterExpression) ToExpr() (*planpb.Expr, error) {
 	elementExpr, err := e.elementExpr.ToExpr()
 	if err != nil {
@@ -157,5 +146,4 @@ func (e *ElementFilterExpression) ToExpr() (*planpb.Expr, error) {
 	}}}, nil
 }
 
-// Marks a package-owned expression variant.
 func (*ElementFilterExpression) isExpression() {}

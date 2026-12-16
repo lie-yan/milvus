@@ -12,8 +12,8 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
-// Selects candidate matches within this process; equality requires exact verification.
-// Zero is a valid digest. Never persist a fingerprint.
+// Filters candidates for exact matching; scoped fingerprints require the same hasher.
+// Zero is valid, and digests must not be persisted.
 type Fingerprint struct {
 	// Process-seeded digest, deliberately inaccessible to consumers.
 	digest uint64

@@ -71,7 +71,6 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 	}
 
 	if columnInfo.GetDataType() != schemapb.DataType_JSON {
-		sortTermValues(term)
 		return original
 	}
 
@@ -86,7 +85,6 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 	// executor.
 	if len(buckets) == 1 {
 		if _, hasArrays := buckets["array"]; !hasArrays {
-			sortTermValues(term)
 			return original
 		}
 	}
@@ -108,7 +106,7 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 			parts = append(parts, newUnaryRangeExpr(
 				term.GetColumnInfo(), planpb.OpType_Equal, values[0]))
 		} else {
-			parts = append(parts, newTermExpr(term.GetColumnInfo(), sortGenericValues(values)))
+			parts = append(parts, newTermExpr(term.GetColumnInfo(), values))
 		}
 	}
 
@@ -124,7 +122,7 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 			}
 		}
 		if !known && len(values) > 0 {
-			parts = append(parts, newTermExpr(term.GetColumnInfo(), sortGenericValues(values)))
+			parts = append(parts, newTermExpr(term.GetColumnInfo(), values))
 		}
 	}
 
@@ -132,32 +130,4 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 		return original
 	}
 	return foldBinary(planpb.BinaryExpr_LogicalOr, parts)
-}
-
-func valueGroupKey(col *planpb.ColumnInfo, values ...*planpb.GenericValue) (string, bool) {
-	if col == nil || !canBuildTermExpr(values...) {
-		return "", false
-	}
-	// IN intersections and exclusions compare plan literals. Distinct literals
-	// can represent the same element after narrowing (e.g. FLOAT 2^24+1).
-	if col.GetIsElementLevel() {
-		dt := effectiveDataType(col)
-		for _, value := range values {
-			if !elementLiteralIsExact(dt, value) {
-				return "", false
-			}
-		}
-	}
-	key := columnKey(col)
-	if col.GetDataType() == schemapb.DataType_JSON {
-		key += "|" + valueCase(values[0])
-	}
-	return key, true
-}
-
-func termGroupKey(term *planpb.TermExpr) (string, bool) {
-	if term == nil || term.GetIsInField() {
-		return "", false
-	}
-	return valueGroupKey(term.GetColumnInfo(), term.GetValues()...)
 }

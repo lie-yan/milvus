@@ -109,9 +109,9 @@ func TestLegacyOmissionParserIntegration(t *testing.T) {
 					} else {
 						require.Equal(t, wantPrefix, countEqual(prefix, factor))
 					}
-					// Only C01 and C10 still have scoped implementations.
-					require.Zero(t, omitted["C01"], "generic C01 must remain retired")
-					require.Zero(t, omitted["C10"], "generic C10 must remain retired")
+					// Deleted scalar rules have no omission hooks.
+					require.NotContains(t, omitted, "C01")
+					require.NotContains(t, omitted, "C10")
 					require.Zero(t, omitted["factor_or"]+omitted["factor_and"], "production must never call legacy factoring")
 					if stage == "disabled" {
 						require.Zero(t, observation.attempts)
@@ -351,6 +351,7 @@ func TestLegacyOmissionFactoringScopeCoverage(t *testing.T) {
 		{FieldID: 105, Name: "f", DataType: schemapb.DataType_Float, Nullable: true},
 		{FieldID: 106, Name: "tiny", DataType: schemapb.DataType_Int8, Nullable: true},
 		{FieldID: 107, Name: "text", DataType: schemapb.DataType_VarChar, Nullable: true, TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "2"}}},
+		{FieldID: 200, Name: "items[value]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64},
 	}
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: fields})
 	require.NoError(t, err)

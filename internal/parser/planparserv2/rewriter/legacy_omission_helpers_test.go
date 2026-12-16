@@ -1132,7 +1132,7 @@ func checkFloatingLogicalStages(t *testing.T, source *planpb.Expr, schema *typeu
 			expected := map[tri]semantics.TruthValue{triFalse: semantics.False, triTrue: semantics.True, triUnknown: semantics.Null}[want[i]]
 			require.Equal(t, expected, truth, "extraction row=%v", row)
 		}
-		if rebuilt, present := reconstruction.NewScalarReconstructor(context).Reconstruct(summary).Get(); present {
+		if rebuilt, present := reconstruction.NewScalarReconstructor(context).Reconstruct(summary, reconstruction.CanonicalBehavior).Get(); present {
 			export("reconstruction", rebuilt)
 		}
 	}

@@ -7,7 +7,6 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
-	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
@@ -29,13 +28,14 @@ func unavailableType(reason string) error {
 }
 
 // Resolves effective call typing; a Boolean expected Type supplies predicate context, not nonnullability.
-func (t *Translator) translateCall(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) translateCall(context translatorContext, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.expr
 	node := source.GetCallExpr()
 	name := functionutils.NewFunctionName(NativeFunctionNamespace, node.FunctionName)
 	arguments := make([]*semantics.Type, len(node.FunctionParameters))
 	typed := true
 	for i, parameter := range node.FunctionParameters {
-		argument, err := t.fromExpr(parameter, nil, source)
+		argument, err := t.fromExpr(parameter, nil, context)
 		if err != nil {
 			var unavailable *unavailableTypeError
 			if errors.As(err, &unavailable) {

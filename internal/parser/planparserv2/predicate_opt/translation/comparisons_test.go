@@ -85,13 +85,13 @@ func TestTranslateUnaryRange(t *testing.T) {
 func TestUnaryRangeRefusals(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64})
 	node := &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64}, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 18).GetGenericValue()}
-	result, err := translator.translateUnaryRange(&planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: node}}, nil)
+	result, err := translator.translateUnaryRange(translatorContext{expr: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: node}}}, nil)
 	require.NoError(t, err)
 	require.Equal(t, expressions.OpaqueKind, result.Kind())
 	translator.functions = comparisonContext(functionutils.GreaterThan, semantics.Int64Type)
 	unsupported := proto.Clone(node).(*planpb.UnaryRangeExpr)
 	unsupported.Op = planpb.OpType(999)
-	result, err = translator.translateUnaryRange(&planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: unsupported}}, nil)
+	result, err = translator.translateUnaryRange(translatorContext{expr: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: unsupported}}}, nil)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	if assertions.Enabled {
@@ -101,7 +101,7 @@ func TestUnaryRangeRefusals(t *testing.T) {
 			copy := proto.Clone(node).(*planpb.UnaryRangeExpr)
 			edit(copy)
 			require.Panics(t, func() {
-				_, _ = translator.translateUnaryRange(&planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: copy}}, nil)
+				_, _ = translator.translateUnaryRange(translatorContext{expr: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: copy}}}, nil)
 			})
 		}
 	}
@@ -109,7 +109,7 @@ func TestUnaryRangeRefusals(t *testing.T) {
 	translator.functions = comparisonContext(functionutils.GreaterThan, semantics.BoolType)
 	node.ColumnInfo.DataType = schemapb.DataType_Bool
 	node.Value = semantics.NewBool(semantics.BoolType, true).GetGenericValue()
-	result, err = translator.translateUnaryRange(&planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: node}}, nil)
+	result, err = translator.translateUnaryRange(translatorContext{expr: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: node}}}, nil)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 }
