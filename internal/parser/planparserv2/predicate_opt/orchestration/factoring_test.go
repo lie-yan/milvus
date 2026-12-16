@@ -12,6 +12,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration/internal/testutil"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
+	runtimedeclarations "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime/declarations"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/translation"
@@ -56,7 +57,7 @@ func TestFactoringINWithoutLookup(t *testing.T) {
 }
 
 func TestFactoringDoesNotEvaluate(t *testing.T) {
-	definitions := runtime.ScalarComparisonDeclarations()
+	definitions := runtimedeclarations.ScalarComparisonDeclarations()
 	var registrations []fc.ImplementationRegistration
 	for _, definition := range definitions {
 		registrations = append(registrations, fc.ImplementationRegistration{

@@ -13,6 +13,7 @@ import (
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/scoped_contextual_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
+	runtimedeclarations "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime/declarations"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
@@ -78,7 +79,7 @@ func TestSharedFunctionContextConcurrentReuse(t *testing.T) {
 
 func TestSharedFunctionContextOwnershipAndUnavailableFunctions(t *testing.T) {
 	ctx := SharedFunctionContext()
-	foreign := fc.NewFunctionContext(fc.NewFunctionCatalog(ScalarComparisonDeclarations()), nil)
+	foreign := fc.NewFunctionContext(fc.NewFunctionCatalog(runtimedeclarations.ScalarComparisonDeclarations()), nil)
 	handle, err := foreign.ComparisonFunction(fu.Equal, semantics.Int64Type, semantics.Int64Type)
 	require.NoError(t, err)
 	_, err = ctx.Metadata(handle)
@@ -88,7 +89,7 @@ func TestSharedFunctionContextOwnershipAndUnavailableFunctions(t *testing.T) {
 	_, err = ctx.LookupFunction(fu.NewFunctionName("milvus", "unknown"), nil)
 	requireCatalogError(t, err, fc.UnsupportedLookup)
 	array := semantics.NewArrayType(semantics.Int64Type, false)
-	_, err = ctx.LookupBuiltInFunction(fu.BuiltInArrayContains, []*semantics.Type{array, semantics.Int64Type})
+	_, err = ctx.LookupBuiltInFunction(fu.BuiltInArrayContains, []*semantics.Type{array, semantics.Float64Type})
 	requireCatalogError(t, err, fc.UnsupportedLookup)
 	// Arithmetic is registered in the shared catalog; only mismatched domains remain unavailable.
 	handle, err = ctx.ArithmeticFunction(fu.Add, []*semantics.Type{semantics.Int64Type, semantics.Int64Type})
@@ -157,4 +158,11 @@ func TestSharedFunctionContextPredicatePipeline(t *testing.T) {
 	_, err = result.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(before, source))
+}
+
+func requireCatalogError(t *testing.T, err error, category fc.CatalogErrorCategory) {
+	t.Helper()
+	var catalogErr *fc.CatalogError
+	require.ErrorAs(t, err, &catalogErr)
+	require.Equal(t, category, catalogErr.Category())
 }

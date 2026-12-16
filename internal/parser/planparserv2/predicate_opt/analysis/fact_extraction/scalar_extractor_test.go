@@ -14,6 +14,7 @@ import (
 	finite "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/value_set/equatable_value_set"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
+	runtimedeclarations "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime/declarations"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
@@ -380,7 +381,7 @@ func TestNumericJSONLogicalConstants(t *testing.T) {
 
 func TestNumericJSONMembershipRequiresBothOverloads(t *testing.T) {
 	var ds []declarations.FunctionDeclaration
-	for _, declaration := range runtime.ScalarComparisonDeclarations() {
+	for _, declaration := range runtimedeclarations.ScalarComparisonDeclarations() {
 		if declaration.Name.Name != "json_numeric.Double_bound.eq" {
 			ds = append(ds, declaration)
 		}

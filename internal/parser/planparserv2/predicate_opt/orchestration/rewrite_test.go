@@ -17,6 +17,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
+	runtimedeclarations "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime/declarations"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/translation"
@@ -150,7 +151,7 @@ func TestPipelineRewriteAndExportFailureFallback(t *testing.T) {
 }
 
 func TestRewriteDoesNotEvaluate(t *testing.T) {
-	definitions := runtime.ScalarComparisonDeclarations()
+	definitions := runtimedeclarations.ScalarComparisonDeclarations()
 	calls := 0
 	registrations := make([]fc.ImplementationRegistration, 0, len(definitions))
 	for _, definition := range definitions {
