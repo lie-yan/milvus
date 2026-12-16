@@ -332,3 +332,182 @@ func TestCatalogWholeTypeVariables(t *testing.T) {
 		}
 	}
 }
+
+func operatorDeclaration(name string, operator functionutils.OperatorType, typ *declarations.TypeSignature, requirements ...declarations.OperatorDependency) declarations.FunctionDeclaration {
+	classification := utils.Optional[functionutils.OperatorType]{}
+	if operator != 0 {
+		classification = utils.Some(operator)
+	}
+	return declarations.NewFunctionDeclaration(functionutils.NewFunctionName("test", name),
+		declarations.NewDeclarationSignature([]*declarations.TypeSignature{typ, typ}, declarations.NewConcreteTypeSignature(semantics.BoolType)), name,
+		utils.Some(functionutils.BuiltInFunctionName(name)), classification,
+		[]functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull}, requirements...)
+}
+
+func dependency(operator functionutils.OperatorType, typ *declarations.TypeSignature) declarations.OperatorDependency {
+	return declarations.NewOperatorDependency(operator, []*declarations.TypeSignature{typ, typ})
+}
+
+func TestCatalogOperatorDependencies(t *testing.T) {
+	variable := declarations.NewTypeVariableSignature("T", false)
+	parent := operatorDeclaration("parent", 0, variable, dependency(functionutils.Equal, variable), dependency(functionutils.LessThan, variable))
+	renamed := declarations.NewTypeVariableSignature("U", false)
+	duplicate := operatorDeclaration("parent", 0, renamed, dependency(functionutils.Equal, renamed), dependency(functionutils.LessThan, renamed))
+	equal := operatorDeclaration("equal", functionutils.Equal, variable)
+	less := operatorDeclaration("less", functionutils.LessThan, variable, dependency(functionutils.Equal, variable))
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{parent, duplicate, less, equal})
+	require.Len(t, catalog.entries, 3)
+	bound := uint64(16)
+	for _, typ := range []*semantics.Type{semantics.Int64Type, semantics.NewVarCharType(&bound, false)} {
+		arguments := []*semantics.Type{typ.WithNullability(true), typ}
+		handle, err := catalog.LookupFunction(parent.Name, arguments)
+		require.NoError(t, err)
+		builtin, err := catalog.LookupBuiltInFunction("parent", arguments)
+		require.NoError(t, err)
+		require.True(t, handle.Equal(builtin))
+		require.Len(t, handle.Dependencies(), 2)
+		for i, operator := range []functionutils.OperatorType{functionutils.Equal, functionutils.LessThan} {
+			expected, err := catalog.ComparisonFunction(operator, []*semantics.Type{typ, typ})
+			require.NoError(t, err)
+			require.True(t, handle.Dependencies()[i].Equal(expected))
+			require.True(t, handle.Dependencies()[i].Signature().ArgumentTypeAt(0).Equal(typ))
+		}
+		require.True(t, handle.Dependencies()[1].Dependencies()[0].Equal(handle.Dependencies()[0]))
+
+	}
+}
+
+func TestConcreteDependenciesAndRefusal(t *testing.T) {
+	typ := declarations.NewConcreteTypeSignature(semantics.Int64Type)
+	parent := operatorDeclaration("parent", 0, typ, dependency(functionutils.Equal, typ), dependency(functionutils.LessThan, typ))
+	equal := operatorDeclaration("equal", functionutils.Equal, typ)
+	less := operatorDeclaration("less", functionutils.LessThan, typ)
+	arguments := []*semantics.Type{semantics.Int64Type, semantics.Int64Type}
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{parent, equal})
+	require.Nil(t, catalog.fixed[0], "concrete requirements must not bypass lookup")
+	require.NotNil(t, catalog.fixed[1])
+	for range 2 {
+		handle, err := catalog.LookupFunction(parent.Name, arguments)
+		require.Nil(t, handle)
+		requireLookupError(t, err, UnsupportedLookup)
+		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+		require.ErrorContains(t, err, "dependency 1")
+	}
+	complete := NewFunctionCatalog([]declarations.FunctionDeclaration{parent, equal, less})
+	handle, err := complete.LookupFunction(parent.Name, arguments)
+	require.NoError(t, err)
+	require.Len(t, handle.Dependencies(), 2)
+	require.Same(t, complete.fixed[1], handle.Dependencies()[0])
+
+	ambiguousEqual := operatorDeclaration("other_equal", functionutils.Equal, typ)
+	ambiguous := NewFunctionCatalog([]declarations.FunctionDeclaration{parent, equal, ambiguousEqual, less})
+	handle, err = ambiguous.LookupFunction(parent.Name, arguments)
+	require.Nil(t, handle)
+	requireLookupError(t, err, AmbiguousLookup)
+	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	// A refused generic candidate does not suppress an independent valid overload.
+	variable := declarations.NewTypeVariableSignature("T", false)
+	generic := operatorDeclaration("fallback", 0, variable, dependency(functionutils.Equal, variable))
+	fallback := operatorDeclaration("fallback", 0, typ)
+	catalog = NewFunctionCatalog([]declarations.FunctionDeclaration{generic, fallback})
+	handle, err = catalog.LookupFunction(fallback.Name, arguments)
+	require.NoError(t, err)
+	require.Empty(t, handle.Dependencies())
+}
+
+func TestDependencyCyclesAndContractPrecedence(t *testing.T) {
+	variable := declarations.NewTypeVariableSignature("T", false)
+	self := operatorDeclaration("self", functionutils.Equal, variable, dependency(functionutils.Equal, variable))
+	indirect := operatorDeclaration("indirect", functionutils.Equal, variable, dependency(functionutils.LessThan, variable))
+	less := operatorDeclaration("less", functionutils.LessThan, variable, dependency(functionutils.Equal, variable))
+	// Refusal must not hide a cycle in a later requirement.
+	refused := operatorDeclaration("refused", functionutils.Equal, variable, dependency(functionutils.GreaterThan, variable), dependency(functionutils.Equal, variable))
+	// Re-entering a declaration with expanding types must terminate too.
+	array := declarations.NewParameterizedTypeSignature(semantics.NewArrayType(semantics.BoolType, false), []declarations.TypeSignatureParameter{declarations.TypeParameter(variable)}, false)
+	expanding := operatorDeclaration("expanding", functionutils.Equal, variable, dependency(functionutils.Equal, array))
+	arguments := []*semantics.Type{semantics.Int64Type, semantics.Int64Type}
+	for _, definitions := range [][]declarations.FunctionDeclaration{{self}, {indirect, less}, {refused}, {expanding}} {
+		catalog := NewFunctionCatalog(definitions)
+		for range 2 {
+			handle, err := catalog.ComparisonFunction(functionutils.Equal, arguments)
+			require.Nil(t, handle)
+			requireLookupError(t, err, ContractViolation)
+			require.ErrorIs(t, err, merr.ErrServiceInternal)
+			require.ErrorContains(t, err, "recursive operator dependency")
+		}
+	}
+	// An otherwise ambiguous candidate set must still expose the recursive contract failure.
+	first := operatorDeclaration("first", functionutils.Equal, variable)
+	second := operatorDeclaration("second", functionutils.Equal, variable)
+	for _, definitions := range [][]declarations.FunctionDeclaration{{first, second, self}, {self, second, first}} {
+		_, err := NewFunctionCatalog(definitions).ComparisonFunction(functionutils.Equal, arguments)
+		requireLookupError(t, err, ContractViolation)
+	}
+}
+
+func TestDependencyDuplicateContracts(t *testing.T) {
+	if !assertions.Enabled {
+		t.Skip("requires debug assertions")
+	}
+	variable := declarations.NewTypeVariableSignature("T", false)
+	first := operatorDeclaration("parent", 0, variable, dependency(functionutils.Equal, variable))
+	conflict := operatorDeclaration("parent", 0, variable, dependency(functionutils.LessThan, variable))
+	require.Panics(t, func() { NewFunctionCatalog([]declarations.FunctionDeclaration{first, conflict}) })
+}
+
+func TestUnboundDependencyContract(t *testing.T) {
+	if assertions.Enabled {
+		t.Skip("constructor assertions reject this malformed declaration")
+	}
+	typ := declarations.NewConcreteTypeSignature(semantics.Int64Type)
+	missing := declarations.NewTypeVariableSignature("missing", false)
+	parent := operatorDeclaration("parent", 0, typ, dependency(functionutils.Equal, missing))
+	handle, err := NewFunctionCatalog([]declarations.FunctionDeclaration{parent}).LookupFunction(parent.Name, []*semantics.Type{semantics.Int64Type, semantics.Int64Type})
+	require.Nil(t, handle)
+	requireLookupError(t, err, ContractViolation)
+	require.ErrorIs(t, err, merr.ErrServiceInternal)
+	require.ErrorContains(t, err, "unbound type variable")
+}
+
+func TestArrayElementDependencyBinding(t *testing.T) {
+	variable := declarations.NewTypeVariableSignature("T", false)
+	array := declarations.NewParameterizedTypeSignature(semantics.NewArrayType(semantics.BoolType, false), []declarations.TypeSignatureParameter{declarations.TypeParameter(variable)}, false)
+	parent := declarations.NewFunctionDeclaration(functionutils.NewFunctionName("test", "array_item"),
+		declarations.NewDeclarationSignature([]*declarations.TypeSignature{array, variable}, declarations.NewConcreteTypeSignature(semantics.BoolType)), "array_item",
+		utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Optional[functionutils.OperatorType]{},
+		[]functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull}, dependency(functionutils.Equal, variable))
+	integer := declarations.NewConcreteTypeSignature(semantics.Int64Type)
+	equal := operatorDeclaration("equal", functionutils.Equal, integer)
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{parent, equal})
+	handle, err := catalog.LookupFunction(parent.Name, []*semantics.Type{semantics.NewArrayType(semantics.Int64Type, true), semantics.Int64TypeNullable})
+	require.NoError(t, err)
+	require.Len(t, handle.Dependencies(), 1)
+	require.True(t, handle.Dependencies()[0].Signature().ArgumentTypeAt(0).Equal(semantics.Int64Type))
+	context := NewFunctionContext(catalog, nil)
+	value := semantics.NewInteger(semantics.Int64Type, 1)
+	_, err = context.Evaluate(handle.Dependencies()[0], []*semantics.Value{value, value})
+	requireEvaluationCategory(t, err, EvaluationUnavailable)
+	for _, arguments := range [][]*semantics.Type{
+		{semantics.NewArrayType(semantics.Int64TypeNullable, false), semantics.Int64Type},
+		{semantics.NewArrayType(semantics.Float64Type, false), semantics.Float64Type},
+	} {
+		refused, err := catalog.LookupFunction(parent.Name, arguments)
+		require.Nil(t, refused)
+		requireLookupError(t, err, UnsupportedLookup)
+	}
+}
+
+func TestUnaryArithmeticDependency(t *testing.T) {
+	variable := declarations.NewTypeVariableSignature("T", false)
+	negation := declarations.NewOperatorDependency(functionutils.Negate, []*declarations.TypeSignature{variable})
+	parent := operatorDeclaration("parent", 0, variable, negation)
+	negate := declarations.NewFunctionDeclaration(functionutils.NewFunctionName("test", "negate"),
+		declarations.NewDeclarationSignature([]*declarations.TypeSignature{variable}, variable), "negate",
+		utils.Optional[functionutils.BuiltInFunctionName]{}, utils.Some(functionutils.Negate), []functionutils.NullPolicy{functionutils.PropagateNull})
+	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{parent, negate})
+	handle, err := catalog.LookupFunction(parent.Name, []*semantics.Type{semantics.Int64Type, semantics.Int64Type})
+	require.NoError(t, err)
+	expected, err := catalog.ArithmeticFunction(functionutils.Negate, []*semantics.Type{semantics.Int64Type})
+	require.NoError(t, err)
+	require.True(t, handle.Dependencies()[0].Equal(expected))
+}

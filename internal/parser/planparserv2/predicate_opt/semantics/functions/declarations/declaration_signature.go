@@ -57,10 +57,14 @@ func (s *DeclarationSignature) Result() *TypeSignature {
 
 // Compares signatures modulo one bijective variable renaming across arguments and result.
 func (s *DeclarationSignature) Equal(other *DeclarationSignature) bool {
+	return s.equal(other, make(map[signatureVariable]signatureVariable))
+}
+
+// Extends a shared renaming for comparisons that also include declaration dependencies.
+func (s *DeclarationSignature) equal(other *DeclarationSignature, forward map[signatureVariable]signatureVariable) bool {
 	if len(s.arguments) != len(other.arguments) {
 		return false
 	}
-	forward := make(map[signatureVariable]signatureVariable)
 	for i, argument := range s.arguments {
 		if !equalSignature(argument, other.arguments[i], forward) {
 			return false
