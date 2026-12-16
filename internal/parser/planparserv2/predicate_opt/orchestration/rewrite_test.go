@@ -54,7 +54,7 @@ func TestRewriteSchedule(t *testing.T) {
 	require.IsType(t, &merge.DomainMergeRewriter{}, rules[4])
 	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[5])
 	require.IsType(t, &cr.ArrayContainsNormalizationRewriter{}, rules[6])
-	require.IsType(t, &cr.ArrayExclusionGroupingRewriter{}, rules[7])
+	require.IsType(t, &cr.ArrayContainmentGroupingRewriter{}, rules[7])
 
 	var order []int
 	tracked := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)

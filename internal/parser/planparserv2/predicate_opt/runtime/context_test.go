@@ -135,7 +135,7 @@ func TestSharedFunctionContextPredicatePipeline(t *testing.T) {
 	require.NoError(t, err)
 	for _, rule := range []rewriter.ExpressionRewriter[struct{}]{
 		scoped.NewScopedContextualRewriter(ctx), cr.NewBooleanCleanupRewriter(ctx), cr.NewLogicalFlatteningRewriter(),
-		cr.NewArrayContainsNormalizationRewriter(), cr.NewArrayExclusionGroupingRewriter(),
+		cr.NewArrayContainsNormalizationRewriter(), cr.NewArrayContainmentGroupingRewriter(),
 	} {
 		result, err = rewriter.NewExpressionTreeRewriter[struct{}](rule).Rewrite(result, struct{}{})
 		require.NoError(t, err)

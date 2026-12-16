@@ -11,21 +11,22 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 )
 
-// Combines compatible negated array containment calls across an AND region without evaluating them.
+// Combines compatible array containment calls across a logical region without evaluating them.
 // Grouping requires stable successful reference bindings and pure, stable, total array containment semantics.
-type ArrayExclusionGroupingRewriter struct {
+// The current schedule registers the negated-exclusion kind; positive Any/All grouping is added in a later step.
+type ArrayContainmentGroupingRewriter struct {
 	rewriter.BaseExpressionRewriter[struct{}]
 }
 
-var _ rewriter.ExpressionRewriter[struct{}] = (*ArrayExclusionGroupingRewriter)(nil)
+var _ rewriter.ExpressionRewriter[struct{}] = (*ArrayContainmentGroupingRewriter)(nil)
 
 // Creates a stateless rule using each array containment call's retained context.
-func NewArrayExclusionGroupingRewriter() *ArrayExclusionGroupingRewriter {
-	return &ArrayExclusionGroupingRewriter{}
+func NewArrayContainmentGroupingRewriter() *ArrayContainmentGroupingRewriter {
+	return &ArrayContainmentGroupingRewriter{}
 }
 
 // Rewrites children once and publishes only a fully constructed grouping result.
-func (r *ArrayExclusionGroupingRewriter) RewriteLogical(node *expressions.LogicalExpression, context struct{}, tree *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
+func (r *ArrayContainmentGroupingRewriter) RewriteLogical(node *expressions.LogicalExpression, context struct{}, tree *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
 	absent := utils.Optional[expressions.Expression]{}
 	if node.Operator() != expressions.And {
 		return absent, nil
@@ -34,7 +35,7 @@ func (r *ArrayExclusionGroupingRewriter) RewriteLogical(node *expressions.Logica
 	if err != nil {
 		return absent, err
 	}
-	result, err := groupArrayExclusions(rebuilt, rebuilt.Children())
+	result, err := groupContainments(rebuilt, rebuilt.Children(), []containmentGrouping{negativeContainmentGrouping()})
 	if err != nil {
 		return absent, err
 	}
@@ -42,17 +43,29 @@ func (r *ArrayExclusionGroupingRewriter) RewriteLogical(node *expressions.Logica
 }
 
 // Records a source position and its admitted immutable array containment arguments.
-type arrayExclusion struct {
+type arrayContainment struct {
 	// Boundary position used for stable replacement placement.
 	index int
-	// Array containment invocation beneath logical NOT.
+	// Array containment invocation; the negated kind records the call beneath logical NOT.
 	call *expressions.CallExpression
 	// Ordered candidate Values; nested arrays remain individual candidates.
 	candidates []*semantics.Value
 }
 
+// Binds one grouping kind's recognizer, compatibility test and replacement builder.
+type containmentGrouping struct {
+	recognize  func(index int, node expressions.Expression) (*arrayContainment, error)
+	compatible func(left, right *arrayContainment) bool
+	build      func(group []*arrayContainment) (expressions.Expression, error)
+}
+
+// Describes negated-exclusion grouping: NOT Contains/ContainsAny merges into NOT ContainsAny under AND.
+func negativeContainmentGrouping() containmentGrouping {
+	return containmentGrouping{recognize: recognizeArrayExclusion, compatible: compatibleArrayExclusions, build: buildArrayExclusion}
+}
+
 // Recognizes literal exclusions over references or shared literal arrays before querying metadata.
-func recognizeArrayExclusion(index int, node expressions.Expression) (*arrayExclusion, error) {
+func recognizeArrayExclusion(index int, node expressions.Expression) (*arrayContainment, error) {
 	not, ok := node.(*expressions.LogicalExpression)
 	if !ok || not.Operator() != expressions.Not {
 		return nil, nil
@@ -94,11 +107,11 @@ func recognizeArrayExclusion(index int, node expressions.Expression) (*arrayExcl
 	if actual, _ := metadata.BuiltInName().Get(); actual != name {
 		return nil, nil
 	}
-	return &arrayExclusion{index: index, call: call, candidates: candidates}, nil
+	return &arrayContainment{index: index, call: call, candidates: candidates}, nil
 }
 
 // Requires identical contexts and reference identity or shared literal nodes, with exact array Types.
-func compatibleArrayExclusions(left, right *arrayExclusion) bool {
+func compatibleArrayExclusions(left, right *arrayContainment) bool {
 	if left.call.Context() != right.call.Context() {
 		return false
 	}
@@ -112,44 +125,53 @@ func compatibleArrayExclusions(left, right *arrayExclusion) bool {
 	return a == b
 }
 
-// Prepares independent groups in first-occurrence order; any error prevents partial publication.
-func groupArrayExclusions(source expressions.Expression, operands []expressions.Expression) (expressions.Expression, error) {
-	var groups [][]*arrayExclusion
-	for index, operand := range operands {
-		occurrence, err := recognizeArrayExclusion(index, operand)
-		if err != nil {
-			return nil, err
-		}
-		if occurrence == nil {
-			continue
-		}
-		found := false
-		for i, group := range groups {
-			if compatibleArrayExclusions(group[0], occurrence) {
-				groups[i] = append(group, occurrence)
-				found = true
-				break
+// Prepares independent groups per kind in first-occurrence order; any error prevents partial publication.
+func groupContainments(source expressions.Expression, operands []expressions.Expression, kinds []containmentGrouping) (expressions.Expression, error) {
+	type collectedGroup struct {
+		kind    int
+		members []*arrayContainment
+	}
+	var groups []collectedGroup
+	for kind, grouping := range kinds {
+		for index, operand := range operands {
+			occurrence, err := grouping.recognize(index, operand)
+			if err != nil {
+				return nil, err
 			}
-		}
-		if !found {
-			groups = append(groups, []*arrayExclusion{occurrence})
+			if occurrence == nil {
+				continue
+			}
+			found := false
+			for i := range groups {
+				if groups[i].kind != kind {
+					continue
+				}
+				if grouping.compatible(groups[i].members[0], occurrence) {
+					groups[i].members = append(groups[i].members, occurrence)
+					found = true
+					break
+				}
+			}
+			if !found {
+				groups = append(groups, collectedGroup{kind: kind, members: []*arrayContainment{occurrence}})
+			}
 		}
 	}
 	children := append([]expressions.Expression(nil), operands...)
 	changed := false
-	for _, group := range groups {
-		if len(group) < 2 {
+	for _, collected := range groups {
+		if len(collected.members) < 2 {
 			continue
 		}
-		replacement, err := buildArrayExclusion(group)
+		replacement, err := kinds[collected.kind].build(collected.members)
 		if err != nil {
 			return nil, err
 		}
 		if replacement == nil {
 			continue
 		}
-		children[group[0].index] = replacement
-		for _, member := range group[1:] {
+		children[collected.members[0].index] = replacement
+		for _, member := range collected.members[1:] {
 			children[member.index] = nil
 		}
 		changed = true
@@ -174,7 +196,7 @@ func groupArrayExclusions(source expressions.Expression, operands []expressions.
 }
 
 // Concatenates candidates without sorting or deduplication and resolves contains-any through the anchor context.
-func buildArrayExclusion(group []*arrayExclusion) (expressions.Expression, error) {
+func buildArrayExclusion(group []*arrayContainment) (expressions.Expression, error) {
 	anchor := group[0].call
 	input := anchor.ChildAt(0)
 	element, _ := input.Type().Element()

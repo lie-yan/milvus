@@ -144,7 +144,7 @@ func rewriteTouchstone(t *testing.T, f *touchstoneFixture) []expressions.Express
 		{"Boolean cleanup", cr.NewBooleanCleanupRewriter(f.context)},
 		{"Logical flattening", cr.NewLogicalFlatteningRewriter()},
 		{"Array normalization", cr.NewArrayContainsNormalizationRewriter()},
-		{"Array grouping", cr.NewArrayExclusionGroupingRewriter()},
+		{"Array grouping", cr.NewArrayContainmentGroupingRewriter()},
 	}
 	before := f.evaluations
 	snapshot, err := f.input.ToExpr()

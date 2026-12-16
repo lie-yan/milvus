@@ -93,6 +93,6 @@ func benchmarkPasses(context *fc.FunctionContext) []struct {
 		{"ResidualDomainMerge", func() rewriter.ExpressionRewriter[struct{}] { return merge.NewDomainMergeRewriter(context) }},
 		{"ResidualCleanup", func() rewriter.ExpressionRewriter[struct{}] { return cr.NewBooleanCleanupRewriter(context) }},
 		{"Normalization", func() rewriter.ExpressionRewriter[struct{}] { return cr.NewArrayContainsNormalizationRewriter() }},
-		{"Grouping", func() rewriter.ExpressionRewriter[struct{}] { return cr.NewArrayExclusionGroupingRewriter() }},
+		{"Grouping", func() rewriter.ExpressionRewriter[struct{}] { return cr.NewArrayContainmentGroupingRewriter() }},
 	}
 }

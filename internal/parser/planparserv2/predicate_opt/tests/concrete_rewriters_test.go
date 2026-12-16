@@ -36,7 +36,7 @@ var missingCompositionInput = compositionEnvironment(func(*expressions.Reference
 func composeConcrete(t *testing.T, node expressions.Expression, ctx *fc.FunctionContext, groupingFirst bool) expressions.Expression {
 	t.Helper()
 	normalization := cr.NewArrayContainsNormalizationRewriter()
-	grouping := cr.NewArrayExclusionGroupingRewriter()
+	grouping := cr.NewArrayContainmentGroupingRewriter()
 	rules := []rewriter.ExpressionRewriter[struct{}]{cr.NewLogicalFlatteningRewriter(), normalization, grouping}
 	if groupingFirst {
 		rules[1], rules[2] = grouping, normalization

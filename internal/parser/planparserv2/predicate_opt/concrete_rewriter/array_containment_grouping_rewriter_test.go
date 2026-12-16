@@ -71,7 +71,7 @@ func TestArrayExclusionGrouping(t *testing.T) {
 			flattenLogical(t, expressions.And, first, otherFirst),
 			flattenLogical(t, expressions.And, flag, second, otherSecond))
 		before := root.String()
-		tree := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayExclusionGroupingRewriter())
+		tree := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayContainmentGroupingRewriter())
 		flat, err := rewriter.NewExpressionTreeRewriter[struct{}](NewLogicalFlatteningRewriter()).Rewrite(root, struct{}{})
 		require.NoError(t, err)
 		result, err := tree.Rewrite(flat, struct{}{})
@@ -105,7 +105,7 @@ func TestArrayExclusionGroupingIdentity(t *testing.T) {
 		flattenLogical(t, expressions.And, exclusion(t, ctx, opaque, value, false), exclusion(t, ctx, opaque, value, false)),
 		flattenLogical(t, expressions.Or, first, first),
 	} {
-		result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayExclusionGroupingRewriter()).Rewrite(root, struct{}{})
+		result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayContainmentGroupingRewriter()).Rewrite(root, struct{}{})
 		require.NoError(t, err)
 		require.Same(t, root, result)
 	}
@@ -114,7 +114,7 @@ func TestArrayExclusionGroupingIdentity(t *testing.T) {
 	nestedContext := groupingContext(array, 1, &evaluations)
 	nestedInput := cleanupLiteral(t, semantics.NewArray(semantics.NewArrayType(array, false), []*semantics.Value{nested}))
 	not := exclusion(t, nestedContext, nestedInput, nested, false)
-	result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayExclusionGroupingRewriter()).Rewrite(flattenLogical(t, expressions.And, not, not), struct{}{})
+	result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayContainmentGroupingRewriter()).Rewrite(flattenLogical(t, expressions.And, not, not), struct{}{})
 	require.NoError(t, err)
 	payload := result.ChildAt(0).ChildAt(1).(*expressions.LiteralExpression).Value()
 	require.Equal(t, 2, payload.ElementCount())
@@ -134,7 +134,7 @@ func TestArrayExclusionGroupingPublication(t *testing.T) {
 		a, b := exclusion(t, good, input, value, false), exclusion(t, other, input, value, false)
 		root := flattenLogical(t, expressions.And, a, b, a, b)
 		before := root.String()
-		result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayExclusionGroupingRewriter()).Rewrite(root, struct{}{})
+		result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayContainmentGroupingRewriter()).Rewrite(root, struct{}{})
 		if targets == 2 {
 			require.Nil(t, result)
 			var failure *fc.CatalogError
@@ -162,7 +162,7 @@ func TestArrayExclusionReferenceIdentity(t *testing.T) {
 	first := exclusion(t, ctx, reference(1), value, false)
 	for _, id := range []int64{1, 2} {
 		root := flattenLogical(t, expressions.And, first, exclusion(t, ctx, reference(id), value, false))
-		result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayExclusionGroupingRewriter()).Rewrite(root, struct{}{})
+		result, err := rewriter.NewExpressionTreeRewriter[struct{}](NewArrayContainmentGroupingRewriter()).Rewrite(root, struct{}{})
 		require.NoError(t, err)
 		if id == 1 {
 			require.Equal(t, expressions.Not, result.(*expressions.LogicalExpression).Operator())
@@ -174,7 +174,7 @@ func TestArrayExclusionReferenceIdentity(t *testing.T) {
 }
 
 type groupingObserver struct {
-	*ArrayExclusionGroupingRewriter
+	*ArrayContainmentGroupingRewriter
 	visits             int
 	input, replacement expressions.Expression
 }
@@ -197,7 +197,7 @@ func TestArrayExclusionGroupingTraversal(t *testing.T) {
 	replacement := cleanupLiteral(t, input.Value())
 	not := exclusion(t, ctx, input, value, false)
 	root := flattenLogical(t, expressions.And, flattenLogical(t, expressions.And, not, not), not)
-	rule := &groupingObserver{ArrayExclusionGroupingRewriter: NewArrayExclusionGroupingRewriter(), input: input, replacement: replacement}
+	rule := &groupingObserver{ArrayContainmentGroupingRewriter: NewArrayContainmentGroupingRewriter(), input: input, replacement: replacement}
 	result, err := rewriter.NewExpressionTreeRewriter[struct{}](rule).Rewrite(root, struct{}{})
 	require.NoError(t, err)
 	require.Equal(t, 6, rule.visits)
