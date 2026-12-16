@@ -164,3 +164,17 @@ func TestFoldingContractFailures(t *testing.T) {
 	require.Nil(t, result)
 	require.ErrorIs(t, err, providerFailure)
 }
+
+func TestFoldingRetainsMatchWrapper(t *testing.T) {
+	calls := 0
+	body := foldingCall(t, semantics.BoolType, func([]*semantics.Value) (*semantics.Value, error) {
+		calls++
+		return semantics.NewBool(semantics.BoolType, true), nil
+	})
+	match := expressions.NewMatchExpression(&planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchAll}}}, body, new(expressions.FieldScopeId))
+	rule := NewFoldingRewriter(interpreter.NewExpressionInterpreter(), false)
+	result, err := rewriter.NewExpressionTreeRewriter[interpreter.Environment](rule).Rewrite(match, missingFoldingInput)
+	require.NoError(t, err)
+	require.Same(t, match, result)
+	require.Zero(t, calls)
+}

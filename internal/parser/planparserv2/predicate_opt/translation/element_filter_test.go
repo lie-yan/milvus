@@ -15,9 +15,9 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Preserve the element-scoped test opaquely while translating the optional document predicate.
+// Translate the element body and optional document predicate in separate scopes.
 func TestElementFilterExpression(t *testing.T) {
-	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64})
+	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64}, &schemapb.FieldSchema{FieldID: 101, Name: "items[value]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64})
 	translator.functions = comparisonContext(functionutils.GreaterThan, semantics.Int64Type)
 	element := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
 		ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true},
@@ -41,10 +41,10 @@ func TestElementFilterExpression(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, expressions.ElementFilterKind, result.Kind())
 				require.True(t, result.Type().Equal(semantics.BoolTypeNullable))
-				require.Equal(t, expressions.OpaqueKind, result.ChildAt(0).Kind())
+				require.Equal(t, expressions.CallKind, result.ChildAt(0).Kind())
 				filter := result.(*expressions.ElementFilterExpression)
 				require.Equal(t, "items", filter.StructName())
-				require.Empty(t, filter.ElementExpr().Children())
+				require.Same(t, filter.FieldScopeId(), filter.ElementExpr().ChildAt(0).(*expressions.ReferenceExpression).FieldScopeId())
 				if test.name == "bare" {
 					require.Equal(t, 1, result.ChildCount())
 					require.Nil(t, filter.Predicate())
@@ -52,11 +52,12 @@ func TestElementFilterExpression(t *testing.T) {
 					require.Equal(t, 2, result.ChildCount())
 					require.Equal(t, expressions.CallKind, result.ChildAt(1).Kind())
 					require.NotNil(t, filter.Predicate())
+					require.Nil(t, filter.Predicate().ChildAt(0).(*expressions.ReferenceExpression).FieldScopeId())
 				}
 				exported, err := result.ToExpr()
 				require.NoError(t, err)
 				require.True(t, proto.Equal(source, exported))
-				require.Same(t, source.GetElementFilterExpr().ElementExpr, exported.GetElementFilterExpr().ElementExpr)
+				require.True(t, proto.Equal(source.GetElementFilterExpr().ElementExpr, exported.GetElementFilterExpr().ElementExpr))
 				again, err := result.ToExpr()
 				require.NoError(t, err)
 				require.True(t, proto.Equal(exported, again))
@@ -65,7 +66,7 @@ func TestElementFilterExpression(t *testing.T) {
 	}
 }
 
-// The reconstruction contract pins the opaque element expression and Boolean predicate.
+// Rebuilding retains child roles and accepts Boolean replacements.
 func TestElementFilterExpressionWithChildren(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "pk", DataType: schemapb.DataType_Int64})
 	translator.functions = comparisonContext(functionutils.GreaterThan, semantics.Int64Type)
@@ -102,5 +103,52 @@ func TestElementFilterExpressionWithChildren(t *testing.T) {
 		require.Panics(t, func() {
 			_, _ = translator.FromExpr(&planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{StructName: "items"}}}, nil)
 		})
+	}
+}
+
+func TestElementFilterTranslationScopeIsolation(t *testing.T) {
+	tr := elementTranslator(t, schemapb.DataType_Int64)
+	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true}
+	body := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, 10).GetGenericValue()}}}
+	source := &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{StructName: "items", ElementExpr: body, Predicate: &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchAny, Predicate: body}}}}}}
+	var previous *expressions.FieldScopeId
+	for i := 0; i < 2; i++ {
+		result, err := tr.FromExpr(source, nil)
+		require.NoError(t, err)
+		filter := result.(*expressions.ElementFilterExpression)
+		match := filter.Predicate().(*expressions.MatchExpression)
+		require.NotSame(t, filter.FieldScopeId(), match.FieldScopeId())
+		if previous != nil {
+			require.NotSame(t, previous, filter.FieldScopeId())
+		}
+		previous = filter.FieldScopeId()
+		elementRef := filter.ElementExpr().ChildAt(0).(*expressions.ReferenceExpression)
+		matchRef := match.Predicate().ChildAt(0).(*expressions.ReferenceExpression)
+		require.Same(t, filter.FieldScopeId(), elementRef.FieldScopeId())
+		require.Same(t, match.FieldScopeId(), matchRef.FieldScopeId())
+		require.False(t, elementRef.Equal(matchRef))
+		exported, err := result.ToExpr()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(source, exported))
+	}
+}
+
+func TestElementFilterUnsupportedBodyFallback(t *testing.T) {
+	tr := elementTranslator(t, schemapb.DataType_Float)
+	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, IsElementLevel: true}
+	for _, body := range []*planpb.Expr{
+		{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_Equal, Value: &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: 0.1}}}}},
+		{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNull}}},
+		{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: column}}},
+	} {
+		source := &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{StructName: "items", ElementExpr: body}}}
+		result, err := tr.FromExpr(source, nil)
+		require.NoError(t, err)
+		require.Equal(t, expressions.ElementFilterKind, result.Kind())
+		require.Equal(t, expressions.OpaqueKind, result.ChildAt(0).Kind())
+		exported, err := result.ToExpr()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(source, exported))
+		require.Same(t, body, exported.GetElementFilterExpr().ElementExpr)
 	}
 }

@@ -72,6 +72,8 @@ func prettyChildRole(parent Expression, index int) string {
 		} else {
 			role = "arg"
 		}
+	case *MatchExpression:
+		return "predicate"
 	case *ElementFilterExpression:
 		if index == 0 {
 			return "element_expr"
@@ -117,6 +119,13 @@ func writePrettyLabel(out *strings.Builder, expression Expression) {
 	case *OpaqueExpression:
 		out.WriteString("OpaqueExpression name=")
 		out.WriteString(strconv.QuoteToASCII(node.DisplayName()))
+	case *MatchExpression:
+		out.WriteString("MatchExpression struct_name=")
+		out.WriteString(strconv.QuoteToASCII(node.StructName()))
+		out.WriteString(" mode=")
+		out.WriteString(node.MatchType().String())
+		out.WriteString(" count=")
+		out.WriteString(strconv.FormatInt(node.Count(), 10))
 	case *ElementFilterExpression:
 		out.WriteString("ElementFilterExpression struct_name=")
 		out.WriteString(strconv.QuoteToASCII(node.StructName()))

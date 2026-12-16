@@ -98,7 +98,7 @@ func exportReferenceComparison(left, right *ReferenceExpression, op planpb.OpTyp
 func exportReferenceLiteralComparison(reference *ReferenceExpression, literal *LiteralExpression, operator functionutils.OperatorType, op planpb.OpType) (*planpb.Expr, error) {
 	column := reference.GetExpr().GetColumnExpr().Info
 	jsonPath := column.DataType == schemapb.DataType_JSON && len(column.NestedPath) != 0 && !column.IsElementLevel
-	if column.IsElementLevel || (len(column.NestedPath) != 0 && !jsonPath && !reference.isIndexedArrayElement()) {
+	if column.IsElementLevel && !reference.isScopedScalarElement() || (len(column.NestedPath) != 0 && !jsonPath && !reference.isIndexedArrayElement()) {
 		return nil, unsupportedCall("path and element-level comparisons are unsupported")
 	}
 	if jsonPath {

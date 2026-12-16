@@ -117,9 +117,11 @@ func TestExpressionHasherExpressionVariants(t *testing.T) {
 	// Intentionally coarse hashes do not establish occurrence equality.
 	require.Equal(t, h.Hash(opaque), h.Hash(other))
 	require.False(t, opaque.Equal(other))
-	filter := expressions.NewElementFilterExpression(opaque, nil, "items")
-	require.NotEqual(t, h.Hash(filter), h.Hash(expressions.NewElementFilterExpression(opaque, null, "items")))
-	require.NotEqual(t, h.Hash(filter), h.Hash(expressions.NewElementFilterExpression(opaque, nil, "other")))
+	scope := new(expressions.FieldScopeId)
+	filter := expressions.NewElementFilterExpression(opaque, nil, "items", scope)
+	require.NotEqual(t, h.Hash(filter), h.Hash(expressions.NewElementFilterExpression(opaque, nil, "items", new(expressions.FieldScopeId))))
+	require.NotEqual(t, h.Hash(filter), h.Hash(expressions.NewElementFilterExpression(opaque, null, "items", scope)))
+	require.NotEqual(t, h.Hash(filter), h.Hash(expressions.NewElementFilterExpression(opaque, nil, "other", scope)))
 }
 
 func TestExpressionHasherSharedDAG(t *testing.T) {
@@ -174,4 +176,49 @@ func TestReferencePathFingerprint(t *testing.T) {
 	require.NotEqual(t, h.Hash(makeReference(schemapb.DataType_Array, "0")), h.Hash(makeReference(schemapb.DataType_JSON, "0")))
 	require.NotEqual(t, h.Hash(makeReference(schemapb.DataType_JSON, "a", "b")), h.Hash(makeReference(schemapb.DataType_JSON, "b", "a")))
 	require.NotEqual(t, h.Hash(makeReference(schemapb.DataType_JSON, "a", "b")), h.Hash(makeReference(schemapb.DataType_JSON, "ab")))
+}
+
+func TestExpressionHasherFieldScopes(t *testing.T) {
+	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Bool, IsElementLevel: true}
+	scope, otherScope := new(expressions.FieldScopeId), new(expressions.FieldScopeId)
+	ref := func(scope *expressions.FieldScopeId) expressions.Expression {
+		return expressions.NewScopedReferenceExpression(column, semantics.BoolType, "", scope)
+	}
+	first, same, other := ref(scope), ref(scope), ref(otherScope)
+	var h ExpressionHasher
+	fp := h.Hash(first)
+	require.NotEqual(t, fp, h.Hash(other))
+	require.Equal(t, fp, h.Hash(same))
+	require.Equal(t, fp, h.Hash(first))
+	require.NotEqual(t, fp, h.Hash(expressions.NewReferenceExpression(column, semantics.BoolType, "")))
+	left := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{first, other, same})
+	right := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{other, same})
+	require.Equal(t, h.Hash(left), h.Hash(right))
+	var reversed ExpressionHasher
+	reversed.Hash(other)
+	require.Equal(t, reversed.Hash(first), reversed.Hash(same))
+	require.NotEqual(t, reversed.Hash(first), reversed.Hash(other))
+}
+
+func TestMatchFingerprint(t *testing.T) {
+	scope := new(expressions.FieldScopeId)
+	yes := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	no := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
+	makeMatch := func(scope *expressions.FieldScopeId, name string, mode planpb.MatchType, count int64, body expressions.Expression) expressions.Expression {
+		return expressions.NewMatchExpression(&planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: name, MatchType: mode, Count: count}}}, body, scope)
+	}
+	var h ExpressionHasher
+	body := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{yes, no})
+	original := makeMatch(scope, "items", planpb.MatchType_MatchLeast, 2, body)
+	reordered := makeMatch(scope, "items", planpb.MatchType_MatchLeast, 2, expressions.NewLogicalExpression(expressions.And, []expressions.Expression{no, yes}))
+	require.Equal(t, h.Hash(original), h.Hash(reordered))
+	for _, other := range []expressions.Expression{
+		makeMatch(new(expressions.FieldScopeId), "items", planpb.MatchType_MatchLeast, 2, body),
+		makeMatch(scope, "other", planpb.MatchType_MatchLeast, 2, body),
+		makeMatch(scope, "items", planpb.MatchType_MatchMost, 2, body),
+		makeMatch(scope, "items", planpb.MatchType_MatchLeast, 3, body),
+		makeMatch(scope, "items", planpb.MatchType_MatchLeast, 2, yes),
+	} {
+		require.NotEqual(t, h.Hash(original), h.Hash(other))
+	}
 }

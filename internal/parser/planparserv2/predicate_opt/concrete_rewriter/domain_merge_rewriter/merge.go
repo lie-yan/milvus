@@ -55,7 +55,7 @@ func mergeSameColumnRegion(operator expressions.LogicalOperator, source expressi
 		if !exact {
 			continue
 		}
-		candidate, present := reconstructor.Reconstruct(summary).Get()
+		candidate, present := reconstructor.Reconstruct(summary, reconstruction.CanonicalBehavior).Get()
 		if !present {
 			continue
 		}

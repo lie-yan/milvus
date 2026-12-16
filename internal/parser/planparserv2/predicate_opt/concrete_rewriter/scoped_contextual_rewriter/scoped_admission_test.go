@@ -342,3 +342,18 @@ func TestContextualArrayElementTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchChildReplacementAdmission(t *testing.T) {
+	yes := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
+	no := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, false))
+	context := fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil)
+	source := expressions.NewMatchExpression(&planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items"}}}, yes, new(expressions.FieldScopeId))
+	admitted, err := areScopedChildrenReplaceable(context, source, []expressions.Expression{no})
+	require.NoError(t, err)
+	require.True(t, admitted)
+	for _, children := range [][]expressions.Expression{nil, {expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, false))}} {
+		admitted, err = areScopedChildrenReplaceable(context, source, children)
+		require.Error(t, err)
+		require.False(t, admitted)
+	}
+}

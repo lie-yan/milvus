@@ -9,8 +9,8 @@ import (
 )
 
 // Interprets native Boolean negation without folding its child.
-func (t *Translator) translateUnary(context *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
-	source := context.GetUnaryExpr()
+func (t *Translator) translateUnary(context translatorContext, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.expr.GetUnaryExpr()
 	assertions.True(source != nil, "expected a unary payload")
 	if source.Op != planpb.UnaryExpr_Not {
 		return nil, merr.Wrapf(merr.ErrServiceUnimplemented, "predicate translation: unsupported unary operator %s", source.Op)
@@ -19,8 +19,8 @@ func (t *Translator) translateUnary(context *planpb.Expr, expectedType *semantic
 }
 
 // Maps binary Boolean operations while retaining their original grouping and operand order.
-func (t *Translator) translateBinary(context *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
-	source := context.GetBinaryExpr()
+func (t *Translator) translateBinary(context translatorContext, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.expr.GetBinaryExpr()
 	assertions.True(source != nil, "expected a binary payload")
 	var operator expressions.LogicalOperator
 	switch source.Op {
@@ -35,7 +35,7 @@ func (t *Translator) translateBinary(context *planpb.Expr, expectedType *semanti
 }
 
 // Translates children in order and relies on logical construction for Boolean operand validity.
-func (t *Translator) translateLogical(operator expressions.LogicalOperator, sources []*planpb.Expr, expectedType *semantics.Type, context *planpb.Expr) (expressions.Expression, error) {
+func (t *Translator) translateLogical(operator expressions.LogicalOperator, sources []*planpb.Expr, expectedType *semantics.Type, context translatorContext) (expressions.Expression, error) {
 	children := make([]expressions.Expression, len(sources))
 	for i, source := range sources {
 		child, err := t.fromExpr(source, semantics.BoolType, context)

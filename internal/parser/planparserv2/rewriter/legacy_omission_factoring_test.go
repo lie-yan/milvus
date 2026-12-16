@@ -13,6 +13,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
 func TestLegacyOmissionFactoringOr_Cases(t *testing.T) {
@@ -249,28 +250,39 @@ func TestLegacyOmissionFactoringOr_UnsupportedColumnsAndExpressions(t *testing.T
 	}
 }
 
-func TestLegacyOmissionFactoringOr_MatchExprBoundary(t *testing.T) {
-	// Two identical OR-of-AND trees: one at the top level, one inside a
-	// MatchExpr predicate. Common-factor extraction is scoped to row expressions, so
-	// only the top-level copy may be factored.
+func TestLegacyOmissionFactoringOr_MatchExprScope(t *testing.T) {
 	col := func(id int64) *planpb.ColumnInfo {
-		return &planpb.ColumnInfo{FieldId: id, DataType: schemapb.DataType_Int64, Nullable: true}
+		c := &planpb.ColumnInfo{FieldId: id, DataType: schemapb.DataType_Int64, Nullable: true}
+		if id >= 100 {
+			c.DataType = schemapb.DataType_Array
+			c.ElementType = schemapb.DataType_Int64
+			c.IsElementLevel = true
+		}
+		return c
 	}
-	build := func() *planpb.Expr {
-		return orExpr(
-			andExpr(eqI64(col(1), 7), gtI64(col(2), 1)),
-			andExpr(eqI64(col(1), 7), gtI64(col(3), 1)),
-		)
+	build := func(offset int64) *planpb.Expr {
+		return orExpr(andExpr(eqI64(col(offset+1), 7), gtI64(col(offset+2), 1)), andExpr(eqI64(col(offset+1), 7), gtI64(col(offset+3), 1)))
 	}
-	inner := build()
-	match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{
-		StructName: "s",
-		Predicate:  inner,
-		MatchType:  planpb.MatchType_MatchAll,
-	}}}
-	input := andExpr(match, build())
-	got := rewriteClone(t, input, true)
-
+	schema := &schemapb.CollectionSchema{}
+	for _, offset := range []int64{0, 100} {
+		for i := int64(1); i <= 3; i++ {
+			c := col(offset + i)
+			name := fmt.Sprintf("field_%d", c.FieldId)
+			if c.IsElementLevel {
+				name = fmt.Sprintf("s[field_%d]", c.FieldId)
+			}
+			schema.Fields = append(schema.Fields, &schemapb.FieldSchema{FieldID: c.FieldId, Name: name, DataType: c.DataType, ElementType: c.ElementType, Nullable: true})
+		}
+	}
+	helper, err := typeutil.CreateSchemaHelper(schema)
+	require.NoError(t, err)
+	match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "s", Predicate: build(100), MatchType: planpb.MatchType_MatchAll}}}
+	input := andExpr(match, build(0))
+	snapshot := proto.Clone(input)
+	validated := 0
+	got, err := builtin.Optimize(input, helper, func(*planpb.Expr) error { validated++; return nil })
+	require.NoError(t, err)
+	require.Equal(t, 1, validated)
 	var gotMatch *planpb.MatchExpr
 	for _, part := range []*planpb.Expr{got.GetBinaryExpr().GetLeft(), got.GetBinaryExpr().GetLeft().GetBinaryExpr().GetLeft()} {
 		if m := part.GetMatchExpr(); m != nil {
@@ -278,11 +290,13 @@ func TestLegacyOmissionFactoringOr_MatchExprBoundary(t *testing.T) {
 		}
 	}
 	require.NotNil(t, gotMatch, "%v", got)
-	require.True(t, proto.Equal(inner, gotMatch.GetPredicate()), "MatchExpr predicate must be untouched")
-	// countEqual does not descend into MatchExpr, so this counts the
-	// top-level copies only: the two branches share one factor.
-	require.Equal(t, 1, countEqual(got, eqI64(col(1), 7)), "%v", got)
-	require.Equal(t, 2, countEqual(gotMatch.GetPredicate(), eqI64(col(1), 7)))
+	expectedBody := andExpr(eqI64(col(101), 7), orExpr(gtI64(col(102), 1), gtI64(col(103), 1)))
+	require.True(t, proto.Equal(expectedBody, gotMatch.Predicate), "got %v", gotMatch.Predicate)
+	require.Equal(t, "s", gotMatch.StructName)
+	require.Equal(t, planpb.MatchType_MatchAll, gotMatch.MatchType)
+	require.Equal(t, 1, countEqual(got, eqI64(col(1), 7)))
+	require.Equal(t, 1, countEqual(gotMatch.Predicate, eqI64(col(101), 7)))
+	require.True(t, proto.Equal(snapshot, input))
 }
 
 func TestLegacyOmissionFactoringOr_DoesNotMutateInput(t *testing.T) {

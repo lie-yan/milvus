@@ -13,10 +13,11 @@ import (
 )
 
 // Expands a numeric range into lower then upper comparisons, sharing one immutable reference.
-func (t *Translator) translateBinaryRange(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) translateBinaryRange(context translatorContext, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.expr
 	node := source.GetBinaryRangeExpr()
 	assertions.True(node != nil && node.LowerValue != nil && node.UpperValue != nil, "expected populated range operands")
-	reference, err := t.translateReference(node.ColumnInfo, nil, source)
+	reference, err := t.translateReference(node.ColumnInfo, nil, context)
 	if err != nil {
 		return nil, err
 	}

@@ -209,7 +209,7 @@ func TestFactoringINAndBoundaries(t *testing.T) {
 		require.Same(t, miss, result)
 	}
 	element := admissionSampling()
-	wrapper := expressions.NewElementFilterExpression(element, source, "items")
+	wrapper := expressions.NewElementFilterExpression(element, source, "items", new(expressions.FieldScopeId))
 	result, err = tree.Rewrite(wrapper, struct{}{})
 	require.NoError(t, err)
 	filter := result.(*expressions.ElementFilterExpression)

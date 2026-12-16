@@ -162,7 +162,8 @@ func TestScopedNativeHandoff(t *testing.T) {
 	and := func(left, right *planpb.Expr) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: left, Right: right}}}
 	}
-	match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchExact, Count: 2, Predicate: comparison(0)}}}
+	elementNull := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}, Op: planpb.NullExpr_IsNull}}}
+	match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchExact, Count: 2, Predicate: elementNull}}}
 	source := and(and(comparison(1), comparison(0)), match)
 	snapshot := proto.Clone(source)
 	original, err := translator.FromExpr(source, semantics.BoolTypeNullable)

@@ -25,11 +25,14 @@ func NewScalarReconstructor(context *fc.FunctionContext) *ScalarReconstructor {
 	return &ScalarReconstructor{context: context}
 }
 
-// Builds an optional equivalent candidate preserving the exact source Type; unsupported forms return absence.
+// Builds an optional candidate under the requested equivalence mode while preserving the source Type.
 // Literal encoding and unique, compatible target comparisons are asserted preconditions.
-func (r *ScalarReconstructor) Reconstruct(summary *facts.PredicateSummary) utils.Optional[expressions.Expression] {
+func (r *ScalarReconstructor) Reconstruct(summary *facts.PredicateSummary, mode ReconstructionMode) utils.Optional[expressions.Expression] {
 	assertions.True(r != nil && r.context != nil, "expected a constructed reconstructor")
 	sourceType := summary.Type() // Also asserts summary construction.
+	if mode == TrueOnlyFiltering && summary.TrueSet().IsEmpty() {
+		return utils.Some[expressions.Expression](expressions.NewLiteralExpression(semantics.NewBool(sourceType, false)))
+	}
 	absent := utils.Optional[expressions.Expression]{}
 	// Legacy reconstruction models only a True region and the result at NULL
 	// input. Prove that projection lossless before inspecting candidate forms.

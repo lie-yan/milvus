@@ -15,18 +15,10 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// OmitLegacyRulesForTest bypasses selected scalar rules, constant cleanup or factoring in the real visitor,
-// including recursive calls from factoring. It leaves normalization, traversal,
-// other rules and configuration reads intact. Tests using it must not run in parallel.
-// Counters exist only for live implementations. Historical fixture IDs C02-C09 and C11-C13
-// refer to deleted methods and receive neither a patch nor a synthetic zero counter.
-// Structural helpers and mixed-purpose unary traversal deliberately have no blanket hook:
-// bypassing those functions would also remove responsibilities outside the candidate.
+// Patches retained visitor rules without bypassing normalization; tests must not run in parallel.
+// Deleted C01–C13 IDs remain dataset labels and create neither patches nor counters.
 func OmitLegacyRulesForTest(t testing.TB, ids ...string) map[string]int {
 	t.Helper()
-	methods := map[string]interface{}{
-		"C01": (*visitor).combineOrEqualsToIn,
-	}
 	calls := make(map[string]int, len(ids))
 	requested := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -35,7 +27,7 @@ func OmitLegacyRulesForTest(t testing.TB, ids ...string) map[string]int {
 		}
 		requested[id] = true
 		switch id {
-		case "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09", "C11", "C12", "C13":
+		case "C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09", "C10", "C11", "C12", "C13":
 			continue
 		}
 		calls[id] = 0
@@ -49,11 +41,6 @@ func OmitLegacyRulesForTest(t testing.TB, ids ...string) map[string]int {
 			patch = mockey.Mock(target).To(func(_ *visitor, _ []*planpb.Expr) *planpb.Expr {
 				calls[id]++
 				return nil
-			}).Build()
-		case "C10":
-			patch = mockey.Mock(combineAndRangePredicates).To(func(parts []*planpb.Expr, _ func(*planpb.ColumnInfo) bool) []*planpb.Expr {
-				calls[id]++
-				return parts
 			}).Build()
 		case "C14":
 			patch = mockey.Mock((*visitor).visitValueExpr).To(func(_ *visitor, _ *planpb.ValueExpr, original *planpb.Expr) interface{} {
@@ -71,14 +58,7 @@ func OmitLegacyRulesForTest(t testing.TB, ids ...string) map[string]int {
 				return buildBalancedBinary(op, parts)
 			}).Build()
 		default:
-			if target, ok := methods[id]; ok {
-				patch = mockey.Mock(target).To(func(_ *visitor, parts []*planpb.Expr) []*planpb.Expr {
-					calls[id]++
-					return parts
-				}).Build()
-			} else {
-				t.Fatalf("no isolated omission hook for %s", id)
-			}
+			t.Fatalf("no isolated omission hook for %s", id)
 		}
 		t.Cleanup(func() { patch.UnPatch() })
 	}
@@ -140,42 +120,32 @@ func TestLegacyOmissionTailTemplateAndMixedBoundary(t *testing.T) {
 	require.Same(t, mixed, balanced.GetBinaryExpr().Right)
 }
 
-// C10 remains reachable only inside same-element scopes. Its generic schedule
-// entry is retired even when the optional legacy optimizer is enabled.
-func TestLegacyOmissionRangeScopedCaller(t *testing.T) {
+// Both wrappers must bypass the retired equality and range schedules.
+func TestLegacyOmissionScopedCallers(t *testing.T) {
 	for _, scope := range []string{"match", "element_filter"} {
-		t.Run(scope, func(t *testing.T) {
-			column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}
-			body := buildBalancedBinary(planpb.BinaryExpr_LogicalAnd, []*planpb.Expr{
-				newUnaryRangeExpr(column, planpb.OpType_GreaterThan, &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 1}}),
-				newUnaryRangeExpr(column, planpb.OpType_LessThan, &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 4}}),
+		for _, op := range []planpb.BinaryExpr_BinaryOp{planpb.BinaryExpr_LogicalAnd, planpb.BinaryExpr_LogicalOr} {
+			t.Run(fmt.Sprintf("%s/%s", scope, op), func(t *testing.T) {
+				column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}
+				left, right := planpb.OpType_GreaterThan, planpb.OpType_LessThan
+				if op == planpb.BinaryExpr_LogicalOr {
+					left, right = planpb.OpType_Equal, planpb.OpType_Equal
+				}
+				body := buildBalancedBinary(op, []*planpb.Expr{
+					newUnaryRangeExpr(column, left, &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 1}}),
+					newUnaryRangeExpr(column, right, &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 4}}),
+				})
+				source := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{Predicate: body}}}
+				if scope == "element_filter" {
+					source = &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{ElementExpr: body}}}
+				}
+				calls := OmitLegacyRulesForTest(t, "C01", "C10")
+				for _, enabled := range []bool{false, true} {
+					result := RewriteExprWithConfig(proto.CloneOf(source), enabled)
+					require.True(t, proto.Equal(source, result))
+					require.NotContains(t, calls, "C01")
+					require.NotContains(t, calls, "C10")
+				}
 			})
-			source := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{Predicate: body}}}
-			predicate := func(e *planpb.Expr) *planpb.Expr { return e.GetMatchExpr().GetPredicate() }
-			if scope == "element_filter" {
-				source = &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{Predicate: newAlwaysTrueExpr(), ElementExpr: body}}}
-				predicate = func(e *planpb.Expr) *planpb.Expr { return e.GetElementFilterExpr().GetElementExpr() }
-			}
-			baseline := RewriteExprWithConfig(proto.CloneOf(source), true)
-			merged := predicate(baseline).GetBinaryRangeExpr()
-			require.NotNil(t, merged)
-			require.True(t, proto.Equal(column, merged.ColumnInfo))
-			require.Equal(t, int64(1), merged.LowerValue.GetInt64Val())
-			require.Equal(t, int64(4), merged.UpperValue.GetInt64Val())
-			require.False(t, merged.LowerInclusive)
-			require.False(t, merged.UpperInclusive)
-			calls := OmitLegacyRulesForTest(t, "C10")
-			omitted := RewriteExprWithConfig(proto.CloneOf(source), true)
-			require.Positive(t, calls["C10"])
-			require.True(t, proto.Equal(body, predicate(omitted)))
-			calls["C10"] = 0
-			generic := proto.CloneOf(body)
-			generic.GetBinaryExpr().Left.GetUnaryRangeExpr().ColumnInfo.IsElementLevel = false
-			generic.GetBinaryExpr().Right.GetUnaryRangeExpr().ColumnInfo.IsElementLevel = false
-			snapshot := proto.CloneOf(generic)
-			result := RewriteExprWithConfig(generic, true)
-			require.Zero(t, calls["C10"])
-			require.True(t, proto.Equal(snapshot, result))
-		})
+		}
 	}
 }

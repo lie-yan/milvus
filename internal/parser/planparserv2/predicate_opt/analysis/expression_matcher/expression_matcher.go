@@ -8,8 +8,8 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 )
 
-// Matches immutable expressions within one column-binding scope without authorizing rewrites.
-// Memoizes fingerprints for its lifetime; not safe for concurrent use.
+// Matches immutable expressions by complete identity, without authorizing rewrites.
+// Retains fingerprint caches and is not safe for concurrent use.
 type ExpressionMatcher struct {
 	// Memoized fingerprints; replaceable locally in tests to force collisions.
 	hash func(expressions.Expression) expression_fingerprint.Fingerprint

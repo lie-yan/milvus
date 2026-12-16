@@ -17,6 +17,7 @@ func TestCheckSanity(t *testing.T) {
 	require.NoError(t, CheckSanity(NewSpecialFormExpression(In, []Expression{integer, integer})))
 	require.NoError(t, CheckSanity(NewSpecialFormExpression(IsNull, []Expression{integer})))
 	for name, node := range map[string]Expression{
+		"MATCH body":    &MatchExpression{predicate: integer},
 		"arity":         &LogicalExpression{typ: semantics.BoolType, operator: Not, children: []Expression{yes, yes}},
 		"operand type":  &LogicalExpression{typ: semantics.BoolType, operator: And, children: []Expression{yes, integer}},
 		"empty IN":      &SpecialFormExpression{typ: semantics.BoolType, form: In},

@@ -133,3 +133,39 @@ func TestPathComponentKinds(t *testing.T) {
 		require.Panics(t, func() { PathComponent{}.Text() })
 	}
 }
+
+func TestReferenceFieldScopeIdentity(t *testing.T) {
+	column := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}
+	column.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+	scope, otherScope := new(FieldScopeId), new(FieldScopeId)
+	require.NotSame(t, scope, otherScope)
+	first := NewScopedReferenceExpression(column, semantics.Int64TypeNullable, "price", scope)
+	same := NewScopedReferenceExpression(column, semantics.Int64TypeNullable, "renamed", scope)
+	other := NewScopedReferenceExpression(column, semantics.Int64TypeNullable, "price", otherScope)
+	unbound := NewReferenceExpression(column, semantics.Int64TypeNullable, "price")
+	require.Same(t, scope, first.FieldScopeId())
+	require.Nil(t, unbound.FieldScopeId())
+	require.True(t, first.Equal(same))
+	require.True(t, first.EquivalentConservatively(same))
+	for _, different := range []*ReferenceExpression{other, unbound} {
+		require.False(t, first.Equal(different))
+		require.False(t, different.Equal(first))
+		require.False(t, first.EquivalentConservatively(different))
+	}
+	rebuilt, err := first.WithChildren(nil)
+	require.NoError(t, err)
+	require.Same(t, first, rebuilt)
+	require.Same(t, scope, rebuilt.(*ReferenceExpression).FieldScopeId())
+	for _, reference := range []*ReferenceExpression{first, same, other, unbound} {
+		exported, err := reference.ToExpr()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(column, exported.GetColumnExpr().Info))
+	}
+	plain := proto.Clone(column).(*planpb.ColumnInfo)
+	plain.IsElementLevel = false
+	require.Nil(t, NewReferenceExpression(plain, semantics.Int64TypeNullable, "price").FieldScopeId())
+	if assertions.Enabled {
+		require.Panics(t, func() { NewScopedReferenceExpression(column, semantics.Int64TypeNullable, "", nil) })
+		require.Panics(t, func() { NewScopedReferenceExpression(plain, semantics.Int64TypeNullable, "", scope) })
+	}
+}

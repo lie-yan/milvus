@@ -155,7 +155,7 @@ func TestReconstructionSemantics(t *testing.T) {
 				for _, set := range regions {
 					s := summary(t, typ.WithNullability(nullable), semantics.BoolType.WithNullability(nullable), set, semantics.Null)
 					before := calls
-					candidate := NewScalarReconstructor(ctx).Reconstruct(s)
+					candidate := NewScalarReconstructor(ctx).Reconstruct(s, CanonicalBehavior)
 					require.Equal(t, before, calls)
 					expr, present := candidate.Get()
 					if nullable && (set.IsEmpty() || set.IsUniversal()) {
@@ -199,7 +199,7 @@ func TestReconstructionBoundaries(t *testing.T) {
 	one, err := finite.NewEquatableValueSet(typ, []*semantics.Value{semantics.NewInteger(typ, 1)})
 	require.NoError(t, err)
 	for _, s := range []*facts.PredicateSummary{summary(t, typ, semantics.BoolTypeNullable, one, semantics.False), summary(t, typ.WithNullability(true), semantics.BoolTypeNullable, one, semantics.True)} {
-		candidate := NewScalarReconstructor(ctx).Reconstruct(s)
+		candidate := NewScalarReconstructor(ctx).Reconstruct(s, CanonicalBehavior)
 		_, present := candidate.Get()
 		require.False(t, present)
 	}
@@ -214,7 +214,7 @@ func TestReconstructionBoundaries(t *testing.T) {
 			nt = semantics.True
 		}
 		s := summary(t, typ.WithNullability(true), semantics.BoolTypeNullable, set, nt)
-		candidate := NewScalarReconstructor(ctx).Reconstruct(s)
+		candidate := NewScalarReconstructor(ctx).Reconstruct(s, CanonicalBehavior)
 		e, present := candidate.Get()
 		require.True(t, present)
 		require.True(t, e.Type().Equal(semantics.BoolTypeNullable))
@@ -226,13 +226,13 @@ func TestReconstructionBoundaries(t *testing.T) {
 	ns, err := inputs.NewInputValueSet(typ, one, false)
 	require.NoError(t, err)
 	generalized := facts.NewPredicateSummary(reference(typ), ts, ns, source)
-	candidate := NewScalarReconstructor(ctx).Reconstruct(generalized)
+	candidate := NewScalarReconstructor(ctx).Reconstruct(generalized, CanonicalBehavior)
 	_, present := candidate.Get()
 	require.False(t, present)
 	nan, err := finite.NewEquatableValueSet(semantics.Float64Type, []*semantics.Value{semantics.NewFloat(semantics.Float64Type, math.NaN())})
 	require.NoError(t, err)
 	for _, set := range []value_set.ValueSet{nan, nan.Complement()} {
-		candidate := NewScalarReconstructor(ctx).Reconstruct(summary(t, semantics.Float64Type, semantics.BoolType, set, semantics.False))
+		candidate := NewScalarReconstructor(ctx).Reconstruct(summary(t, semantics.Float64Type, semantics.BoolType, set, semantics.False), CanonicalBehavior)
 		_, present := candidate.Get()
 		require.False(t, present)
 	}
@@ -244,7 +244,7 @@ func TestReconstructionBoundaries(t *testing.T) {
 			if assertions.Enabled {
 				// Required comparisons must resolve uniquely before reconstruction.
 				require.Panics(t, func() {
-					NewScalarReconstructor(target).Reconstruct(summary(t, typ, semantics.BoolType, set, semantics.False))
+					NewScalarReconstructor(target).Reconstruct(summary(t, typ, semantics.BoolType, set, semantics.False), CanonicalBehavior)
 				})
 			}
 		}
@@ -255,7 +255,7 @@ func TestReconstructionBoundaries(t *testing.T) {
 	if assertions.Enabled {
 		// Reconstruction relies on the literal constructor's encoding assertion.
 		require.Panics(t, func() {
-			NewScalarReconstructor(ctx).Reconstruct(summary(t, text, semantics.BoolType, invalid, semantics.False))
+			NewScalarReconstructor(ctx).Reconstruct(summary(t, text, semantics.BoolType, invalid, semantics.False), CanonicalBehavior)
 		})
 	}
 	require.Zero(t, calls)
@@ -268,4 +268,35 @@ func TestExpressionSize(t *testing.T) {
 	in := expressions.NewSpecialFormExpression(expressions.In, []expressions.Expression{x, v, v})
 	tree := expressions.NewLogicalExpression(expressions.And, []expressions.Expression{in, in})
 	require.Equal(t, ExpressionSize{EstimatedOperations: 7, NodeCount: 9, LiteralOccurrences: 4, InPredicateEntries: 4}, MeasureExpression(tree))
+}
+
+func TestFilteringReconstruction(t *testing.T) {
+	typ := semantics.Int64Type.WithNullability(true)
+	calls := 0
+	ctx := contextFor(semantics.Int64Type, []fu.OperatorType{fu.Equal}, &calls)
+	one, err := finite.NewEquatableValueSet(typ, []*semantics.Value{semantics.NewInteger(typ, 1)})
+	require.NoError(t, err)
+	empty := one.Difference(one)
+	for _, nullOnValues := range []bool{false, true} {
+		ts, err := inputs.NewInputValueSet(typ, empty, false)
+		require.NoError(t, err)
+		nullValues := empty
+		if nullOnValues {
+			nullValues = one
+		}
+		ns, err := inputs.NewInputValueSet(typ, nullValues, true)
+		require.NoError(t, err)
+		s := facts.NewPredicateSummary(reference(typ), ts, ns, literal(t, semantics.NewBool(semantics.BoolTypeNullable, true)))
+		_, present := NewScalarReconstructor(ctx).Reconstruct(s, CanonicalBehavior).Get()
+		require.False(t, present)
+		result, present := NewScalarReconstructor(ctx).Reconstruct(s, TrueOnlyFiltering).Get()
+		require.True(t, present)
+		require.True(t, result.Type().Equal(s.Type()))
+		require.False(t, result.(*expressions.LiteralExpression).Value().Bool())
+	}
+	// NULL itself can belong to the TRUE set even when the non-null set is empty.
+	s := summary(t, typ, semantics.BoolTypeNullable, empty, semantics.True)
+	_, present := NewScalarReconstructor(ctx).Reconstruct(s, TrueOnlyFiltering).Get()
+	require.False(t, present)
+	require.Zero(t, calls)
 }

@@ -105,7 +105,7 @@ func TestRejectedFactorShapes(t *testing.T) {
 	for _, node := range []expressions.Expression{
 		ref, literal, logical(expressions.Not, predicate), logical(expressions.And, predicate, predicate),
 		expressions.NewSpecialFormExpression(expressions.IsNull, []expressions.Expression{ref}),
-		admissionSampling(), expressions.NewElementFilterExpression(admissionSampling(), predicate, "items"),
+		admissionSampling(), expressions.NewElementFilterExpression(admissionSampling(), predicate, "items", new(expressions.FieldScopeId)),
 		admissionCall(t, ctx, fu.Equal, ref, ref), admissionCall(t, ctx, fu.Equal, literal, literal),
 		admissionCall(t, ctx, fu.Equal, path, literal), admissionCall(t, ctx, fu.Equal, element, literal),
 		admissionCall(t, ctx, fu.Equal, arithmetic, literal), arithmetic,

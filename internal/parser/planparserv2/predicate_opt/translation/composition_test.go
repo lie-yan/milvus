@@ -37,12 +37,12 @@ func TestTranslationComposition(t *testing.T) {
 	arithmetic := &planpb.Expr{Expr: &planpb.Expr_BinaryArithOpEvalRangeExpr{BinaryArithOpEvalRangeExpr: &planpb.BinaryArithOpEvalRangeExpr{ColumnInfo: column, ArithOp: planpb.ArithOpType_Add, RightOperand: value(1), Op: planpb.OpType_GreaterThan, Value: value(18)}}}
 	inPredicate := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: []*planpb.GenericValue{value(21), value(18), value(21)}}}}
 	notNull := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNotNull}}}
-	// The complete quantified element scope stays opaque even though its child uses a familiar comparison.
+	// The complete quantified element scope stays opaque because element-level null tests are unsupported.
 	opaque := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{
 		StructName: "items", MatchType: planpb.MatchType_MatchExact, Count: 2,
-		Predicate: &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
+		Predicate: &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{
 			ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true},
-			Op:         planpb.OpType_Equal, Value: value(25),
+			Op:         planpb.NullExpr_IsNull,
 		}}},
 	}}}
 	source := binary(planpb.BinaryExpr_LogicalAnd, interval,

@@ -42,27 +42,10 @@ func (v *visitor) visitExpr(expr *planpb.Expr) interface{} {
 	case *planpb.Expr_RandomSampleExpr:
 		real.RandomSampleExpr.Predicate = v.visitExpr(real.RandomSampleExpr.GetPredicate()).(*planpb.Expr)
 		return expr
-	case *planpb.Expr_MatchExpr:
-		if v.optimizeEnabled {
-			m := real.MatchExpr
-			// Keep MATCH_ANY(arr, FALSE). Both [] and [NULL] have zero hits,
-			// but a NULL array yields UNKNOWN. Folding the whole MATCH to FALSE
-			// would make NOT MATCH_ANY select NULL arrays. MATCH_ALL also needs
-			// the array length: with zero hits, only an empty array matches.
-			m.Predicate = v.rewriteMatchPredicate(m.GetPredicate(), true)
-		}
-		return expr
 	case *planpb.Expr_ElementFilterExpr:
 		ef := real.ElementFilterExpr
 		ef.Predicate = v.visitExpr(ef.GetPredicate()).(*planpb.Expr)
 		ef.ElementExpr = v.visitExpr(ef.GetElementExpr()).(*planpb.Expr)
-		// Keep the usual element_filter rewrites (including IN and text rules).
-		// Only at the root may a contradiction on a nullable element become
-		// FALSE: the filter selects definite TRUE hits, just like MATCH.
-		b := ef.ElementExpr.GetBinaryExpr()
-		if v.optimizeEnabled && b != nil && b.GetOp() == planpb.BinaryExpr_LogicalAnd {
-			ef.ElementExpr = v.mergeElementComparisons(b.GetOp(), flattenLogicalExpr(b), true)
-		}
 		return expr
 	// no optimization for other types
 	default:
@@ -126,12 +109,10 @@ func (v *visitor) visitBinaryExpr(expr *planpb.BinaryExpr) interface{} {
 }
 
 // mergeOrParts applies the remaining OR rules to visited operands.
-// Common factoring and discrete scalar algebra belong to predicate_opt.
+// Common factoring and scalar algebra belong to predicate_opt.
 func (v *visitor) mergeOrParts(parts []*planpb.Expr) *planpb.Expr {
 	parts = combineArrayContains(parts, planpb.JSONContainsExpr_ContainsAny)
 	parts = v.combineOrTextMatchToMerged(parts)
-	parts = v.combineOrRangePredicates(parts)
-	parts = v.combineOrBinaryRanges(parts)
 	// An AlwaysTrue operand decides the OR.
 	_, alwaysTrue := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalOr)
 	if alwaysTrue {
@@ -171,12 +152,9 @@ func dropLogicalConstants(parts []*planpb.Expr, op planpb.BinaryExpr_BinaryOp) (
 }
 
 // mergeAndParts applies the remaining AND rules to visited operands.
-// Common factoring and discrete scalar algebra belong to predicate_opt.
+// Common factoring and scalar algebra belong to predicate_opt.
 func (v *visitor) mergeAndParts(parts []*planpb.Expr) *planpb.Expr {
 	parts = combineArrayContains(parts, planpb.JSONContainsExpr_ContainsAll)
-	parts = combineAndRangePredicates(parts, canFoldPredicateToBoolConstant)
-	parts = v.combineAndBinaryRanges(parts)
-	parts = v.combineAndInWithRange(parts)
 	// An AlwaysFalse operand decides the AND.
 	_, alwaysFalse := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalAnd)
 	if alwaysFalse {

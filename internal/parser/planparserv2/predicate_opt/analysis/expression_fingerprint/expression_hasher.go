@@ -6,15 +6,16 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 )
 
-// Memoizes fingerprints of immutable expressions. The zero value is ready to use.
-// Retains expressions until discarded; not safe for concurrent use.
+// Memoizes immutable expressions for its lifetime; the zero value is ready to use.
+// Not safe for concurrent use.
 type ExpressionHasher struct {
 	// Completed fingerprints keyed by expression occurrence.
-	memo map[expressions.Expression]Fingerprint
+	memo   map[expressions.Expression]Fingerprint
+	scopes map[*expressions.FieldScopeId]uint64
 }
 
-// Computes a fingerprint of a constructed, immutable, acyclic expression.
-// Matching fingerprints only select candidates; callers must verify matches.
+// Fingerprints immutable, acyclic expressions; matches require exact verification.
+// Scoped fingerprints are comparable only within this hasher.
 func (h *ExpressionHasher) Hash(expr expressions.Expression) Fingerprint {
 	if fp, ok := h.memo[expr]; ok {
 		return fp
@@ -34,6 +35,7 @@ func (h *ExpressionHasher) Hash(expr expressions.Expression) Fingerprint {
 		// Column identity includes the nested path and element scope.
 		carrier := e.GetExpr()
 		column := carrier.GetColumnExpr().Info
+		encoder.uint64(h.scopeID(e.FieldScopeId()))
 		encoder.uint64(uint64(column.FieldId))
 		encoder.uint64(uint64(e.PathLength()))
 		for i := 0; i < e.PathLength(); i++ {
@@ -61,7 +63,14 @@ func (h *ExpressionHasher) Hash(expr expressions.Expression) Fingerprint {
 		unordered = e.Operator() == expressions.And || e.Operator() == expressions.Or
 	case *expressions.SpecialFormExpression:
 		encoder.uint64(uint64(e.Form()))
+	case *expressions.MatchExpression:
+		encoder.uint64(h.scopeID(e.FieldScopeId()))
+		encoder.string(e.StructName())
+		encoder.uint64(uint64(e.MatchType()))
+		encoder.uint64(uint64(e.Count()))
+		// Exact matching checks remaining native metadata, including unknown fields.
 	case *expressions.ElementFilterExpression:
+		encoder.uint64(h.scopeID(e.FieldScopeId()))
 		encoder.string(e.StructName())
 	case *expressions.OpaqueExpression:
 		// Intentionally coarse: exact matching must check occurrence identity.
@@ -87,4 +96,20 @@ func (h *ExpressionHasher) Hash(expr expressions.Expression) Fingerprint {
 	fp := encoder.result()
 	h.memo[expr] = fp
 	return fp
+}
+
+// Numbers live binding pointers locally, reserving zero for unbound references.
+func (h *ExpressionHasher) scopeID(scope *expressions.FieldScopeId) uint64 {
+	if scope == nil {
+		return 0
+	}
+	if id, ok := h.scopes[scope]; ok {
+		return id
+	}
+	if h.scopes == nil {
+		h.scopes = make(map[*expressions.FieldScopeId]uint64)
+	}
+	id := uint64(len(h.scopes)) + 1
+	h.scopes[scope] = id
+	return id
 }

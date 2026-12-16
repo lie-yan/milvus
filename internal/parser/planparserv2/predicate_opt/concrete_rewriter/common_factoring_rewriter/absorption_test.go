@@ -178,7 +178,7 @@ func TestAbsorptionINAndElementBoundary(t *testing.T) {
 	}
 	element := admissionSampling()
 	document := logical(expressions.Or, in, logical(expressions.And, same, other))
-	wrapper := expressions.NewElementFilterExpression(element, document, "items")
+	wrapper := expressions.NewElementFilterExpression(element, document, "items", new(expressions.FieldScopeId))
 	result, err = tree.Rewrite(wrapper, struct{}{})
 	require.NoError(t, err)
 	filter := result.(*expressions.ElementFilterExpression)

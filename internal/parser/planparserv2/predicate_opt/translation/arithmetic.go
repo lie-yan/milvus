@@ -10,18 +10,19 @@ import (
 )
 
 // Translates ordered numeric arithmetic, preserving the whole region when its compatible overload is unavailable.
-func (t *Translator) translateArithmetic(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) translateArithmetic(context translatorContext, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.expr
 	node := source.GetBinaryArithExpr()
 	assertions.True(node != nil, "expected a binary arithmetic payload")
 	operator, err := arithmeticOperator(node.Op)
 	if err != nil {
 		return nil, err
 	}
-	left, err := t.fromExpr(node.Left, nil, source)
+	left, err := t.fromExpr(node.Left, nil, context)
 	if err != nil {
 		return nil, err
 	}
-	right, err := t.fromExpr(node.Right, nil, source)
+	right, err := t.fromExpr(node.Right, nil, context)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +76,8 @@ func (t *Translator) bindArithmetic(operator functionutils.OperatorType, left, r
 }
 
 // Constructs a field arithmetic call followed by comparison, preserving the whole predicate on lookup gaps.
-func (t *Translator) translateArithmeticComparison(source *planpb.Expr, expectedType *semantics.Type) (expressions.Expression, error) {
+func (t *Translator) translateArithmeticComparison(context translatorContext, expectedType *semantics.Type) (expressions.Expression, error) {
+	source := context.expr
 	node := source.GetBinaryArithOpEvalRangeExpr()
 	assertions.True(node != nil, "expected an arithmetic comparison payload")
 	comparison, err := comparisonOperator(node.Op)
@@ -89,7 +91,7 @@ func (t *Translator) translateArithmeticComparison(source *planpb.Expr, expected
 	if err != nil {
 		return nil, err
 	}
-	reference, err := t.translateReference(node.ColumnInfo, nil, source)
+	reference, err := t.translateReference(node.ColumnInfo, nil, context)
 	if err != nil {
 		return nil, err
 	}
