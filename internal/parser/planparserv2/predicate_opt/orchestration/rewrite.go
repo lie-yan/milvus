@@ -35,6 +35,7 @@ func rewriteRules(context *functioncontext.FunctionContext) []rewriter.Expressio
 		cr.NewBooleanCleanupRewriter(context),
 		cr.NewArrayContainsNormalizationRewriter(),
 		cr.NewArrayContainmentGroupingRewriter(),
+		cr.NewTextMatchGroupingRewriter(),
 	}
 }
 

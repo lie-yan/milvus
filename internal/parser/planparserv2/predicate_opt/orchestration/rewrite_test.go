@@ -46,7 +46,7 @@ func (r trackingRule) RewriteLiteral(node *expressions.LiteralExpression, _ stru
 
 func TestRewriteSchedule(t *testing.T) {
 	rules := rewriteRules(runtime.SharedFunctionContext())
-	require.Len(t, rules, 8)
+	require.Len(t, rules, 9)
 	require.IsType(t, &cr.LogicalFlatteningRewriter{}, rules[0])
 	require.IsType(t, &scoped.ScopedContextualRewriter{}, rules[1])
 	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[2])
@@ -55,6 +55,7 @@ func TestRewriteSchedule(t *testing.T) {
 	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[5])
 	require.IsType(t, &cr.ArrayContainsNormalizationRewriter{}, rules[6])
 	require.IsType(t, &cr.ArrayContainmentGroupingRewriter{}, rules[7])
+	require.IsType(t, &cr.TextMatchGroupingRewriter{}, rules[8])
 
 	var order []int
 	tracked := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)
