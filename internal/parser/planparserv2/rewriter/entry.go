@@ -109,7 +109,6 @@ func (v *visitor) visitBinaryExpr(expr *planpb.BinaryExpr) interface{} {
 // mergeOrParts applies the remaining OR rules to visited operands.
 // Common factoring and scalar algebra belong to predicate_opt.
 func (v *visitor) mergeOrParts(parts []*planpb.Expr) *planpb.Expr {
-	parts = combineArrayContains(parts, planpb.JSONContainsExpr_ContainsAny)
 	parts = v.combineOrTextMatchToMerged(parts)
 	// An AlwaysTrue operand decides the OR.
 	_, alwaysTrue := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalOr)
@@ -152,7 +151,6 @@ func dropLogicalConstants(parts []*planpb.Expr, op planpb.BinaryExpr_BinaryOp) (
 // mergeAndParts applies the remaining AND rules to visited operands.
 // Common factoring and scalar algebra belong to predicate_opt.
 func (v *visitor) mergeAndParts(parts []*planpb.Expr) *planpb.Expr {
-	parts = combineArrayContains(parts, planpb.JSONContainsExpr_ContainsAll)
 	// An AlwaysFalse operand decides the AND.
 	_, alwaysFalse := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalAnd)
 	if alwaysFalse {

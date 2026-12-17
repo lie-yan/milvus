@@ -152,12 +152,25 @@ func TestRewriteArrayContainsColumnVariants(t *testing.T) {
 			`array_contains(struct_array[sub_int], 4) and array_contains(struct_array[sub_int], 5)`, nil)
 		require.NoError(t, err)
 
-		contains := expr.GetJsonContainsExpr()
-		require.NotNil(t, contains)
-		require.Equal(t, planpb.JSONContainsExpr_ContainsAll, contains.GetOp())
-		require.Equal(t, []int64{4, 5}, arrayContainsIntegrationIntValues(contains.GetElements()))
-		require.Equal(t, schemapb.DataType_Array, contains.GetColumnInfo().GetDataType())
-		require.Equal(t, int64(303), contains.GetColumnInfo().GetFieldId())
+		// Element-level containment is opaque to typed grouping and stays unmerged.
+		require.NotNil(t, expr.GetBinaryExpr())
+		var containsCount, containsAllCount int
+		walkExpr(expr, func(current *planpb.Expr) {
+			contains := current.GetJsonContainsExpr()
+			if contains == nil {
+				return
+			}
+			require.Equal(t, schemapb.DataType_Array, contains.GetColumnInfo().GetDataType())
+			require.Equal(t, int64(303), contains.GetColumnInfo().GetFieldId())
+			switch contains.GetOp() {
+			case planpb.JSONContainsExpr_Contains:
+				containsCount++
+			case planpb.JSONContainsExpr_ContainsAll:
+				containsAllCount++
+			}
+		})
+		require.Equal(t, 2, containsCount)
+		require.Zero(t, containsAllCount)
 	})
 }
 
