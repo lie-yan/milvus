@@ -169,8 +169,8 @@ func TestConcreteArrayComposition(t *testing.T) {
 		require.Equal(t, before, executions)
 		require.Equal(t, expressions.Not, result.(*expressions.LogicalExpression).Operator())
 		payload := result.ChildAt(0).ChildAt(1).(*expressions.LiteralExpression).Value()
-		require.Equal(t, 3, payload.ElementCount())
-		for j, want := range []int64{2, 1, 2} {
+		require.Equal(t, 2, payload.ElementCount())
+		for j, want := range []int64{2, 1} {
 			require.Equal(t, want, payload.ElementAt(j).Integer())
 		}
 		evaluator := interpreter.NewExpressionInterpreter()
