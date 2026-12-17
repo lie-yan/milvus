@@ -118,3 +118,8 @@ func (r *FoldingRewriter) RewriteElementFilter(node *expressions.ElementFilterEx
 func (r *FoldingRewriter) RewriteMatch(node *expressions.MatchExpression, context interpreter.Environment, tree *rewriter.ExpressionTreeRewriter[interpreter.Environment]) (utils.Optional[expressions.Expression], error) {
 	return r.RewriteExpression(node, context, tree)
 }
+
+// Retains full-text evaluation as unavailable to the scalar interpreter.
+func (r *FoldingRewriter) RewriteTextMatch(node *expressions.TextMatchExpression, context interpreter.Environment, tree *rewriter.ExpressionTreeRewriter[interpreter.Environment]) (utils.Optional[expressions.Expression], error) {
+	return r.RewriteExpression(node, context, tree)
+}

@@ -17,6 +17,9 @@ func (e *ReferenceExpression) EquivalentConservatively(other Expression) bool { 
 // Matches the same opaque occurrence only.
 func (e *OpaqueExpression) EquivalentConservatively(other Expression) bool { return e.Equal(other) }
 
+// Compares operator, column identity, literal and execution options.
+func (e *TextMatchExpression) EquivalentConservatively(other Expression) bool { return e.Equal(other) }
+
 // Compares operator, type and grouping; AND/OR children are unordered sets.
 func (e *LogicalExpression) EquivalentConservatively(other Expression) bool {
 	logical, ok := other.(*LogicalExpression)
