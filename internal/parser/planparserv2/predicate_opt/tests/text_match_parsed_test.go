@@ -90,3 +90,96 @@ func TestParsedTextMatchOpaqueOperators(t *testing.T) {
 		})
 	}
 }
+
+// Verifies the parsed TextMatch OR-merge produces the joined literal, with legacy disabled.
+func TestParsedTextMatchMerge(t *testing.T) {
+	paramtable.Init()
+	params := paramtable.Get()
+	for _, setting := range []*paramtable.ParamItem{&params.ProxyCfg.EnablePredicateOptimization, &params.CommonCfg.EnabledOptimizeExpr} {
+		old := setting.SwapTempValue("false")
+		t.Cleanup(func() { setting.SwapTempValue(old) })
+	}
+	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
+		{
+			FieldID: 100, Name: "doc", DataType: schemapb.DataType_VarChar, Nullable: true,
+			TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "32"}, {Key: "enable_match", Value: "True"}},
+		},
+		{
+			FieldID: 101, Name: "other", DataType: schemapb.DataType_VarChar, Nullable: true,
+			TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "32"}, {Key: "enable_match", Value: "True"}},
+		},
+	}})
+	require.NoError(t, err)
+	t.Run("same column", func(t *testing.T) {
+		source, err := planparserv2.ParseExpr(helper, `text_match(doc, "A C") or text_match(doc, "B D")`, nil)
+		require.NoError(t, err)
+		before := proto.Clone(source)
+		candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { return nil })
+		require.NoError(t, err)
+		require.Equal(t, "A C B D", parsedTextMatchLiteral(t, candidate))
+		require.True(t, proto.Equal(before, source))
+	})
+	t.Run("balanced tree", func(t *testing.T) {
+		source, err := planparserv2.ParseExpr(helper, `text_match(doc, "A") or (text_match(doc, "B C") or text_match(doc, "D"))`, nil)
+		require.NoError(t, err)
+		before := proto.Clone(source)
+		candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { return nil })
+		require.NoError(t, err)
+		require.Equal(t, "A B C D", parsedTextMatchLiteral(t, candidate))
+		require.True(t, proto.Equal(before, source))
+	})
+	t.Run("mixed columns", func(t *testing.T) {
+		source, err := planparserv2.ParseExpr(helper, `text_match(doc, "A") or text_match(other, "B") or text_match(doc, "C")`, nil)
+		require.NoError(t, err)
+		candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { return nil })
+		require.NoError(t, err)
+		literals := parsedTextMatchLiterals(t, candidate)
+		require.ElementsMatch(t, []string{"A C", "B"}, literals)
+	})
+	t.Run("option bearing", func(t *testing.T) {
+		source, err := planparserv2.ParseExpr(helper, `text_match(doc, "A") or text_match(doc, "B", minimum_should_match=1)`, nil)
+		require.NoError(t, err)
+		before := proto.Clone(source)
+		candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { return nil })
+		require.NoError(t, err)
+		require.True(t, proto.Equal(source, candidate))
+		require.True(t, proto.Equal(before, source))
+	})
+	t.Run("negation", func(t *testing.T) {
+		source, err := planparserv2.ParseExpr(helper, `not (text_match(doc, "A") or text_match(doc, "B"))`, nil)
+		require.NoError(t, err)
+		candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { return nil })
+		require.NoError(t, err)
+		require.Equal(t, planpb.UnaryExpr_Not, candidate.GetUnaryExpr().GetOp())
+		require.Equal(t, "A B", parsedTextMatchLiteral(t, candidate.GetUnaryExpr().GetChild()))
+	})
+}
+
+func parsedTextMatchLiteral(t *testing.T, expr *planpb.Expr) string {
+	t.Helper()
+	unary := expr.GetUnaryRangeExpr()
+	require.NotNil(t, unary)
+	require.Equal(t, planpb.OpType_TextMatch, unary.GetOp())
+	return unary.GetValue().GetStringVal()
+}
+
+func parsedTextMatchLiterals(t *testing.T, expr *planpb.Expr) []string {
+	t.Helper()
+	var result []string
+	var visit func(*planpb.Expr)
+	visit = func(node *planpb.Expr) {
+		if node == nil {
+			return
+		}
+		if unary := node.GetUnaryRangeExpr(); unary != nil && unary.GetOp() == planpb.OpType_TextMatch {
+			result = append(result, unary.GetValue().GetStringVal())
+			return
+		}
+		if binary := node.GetBinaryExpr(); binary != nil {
+			visit(binary.GetLeft())
+			visit(binary.GetRight())
+		}
+	}
+	visit(expr)
+	return result
+}
