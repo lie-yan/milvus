@@ -63,6 +63,58 @@ func TestTouchstoneBuiltinSemanticParity(t *testing.T) {
 	}
 }
 
+// Asserts the parsed touchstone's tag exclusions merge into one negated native ContainsAny.
+func TestTouchstoneStructuralReduction(t *testing.T) {
+	paramtable.Init()
+	params := paramtable.Get()
+	serving, native := &params.ProxyCfg.EnablePredicateOptimization, &params.CommonCfg.EnabledOptimizeExpr
+	for _, setting := range []*paramtable.ParamItem{serving, native} {
+		old := setting.GetValue()
+		t.Cleanup(func() { require.NoError(t, params.Save(setting.Key, old)) })
+	}
+	require.NoError(t, params.Save(native.Key, "false"))
+	require.NoError(t, params.Save(serving.Key, "false"))
+	schema := touchstone.Schema("touchstone", false)
+	helper, err := typeutil.CreateSchemaHelper(schema)
+	require.NoError(t, err)
+	source, err := planparserv2.ParseExpr(helper, touchstone.Query, nil)
+	require.NoError(t, err)
+	candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { return nil })
+	require.NoError(t, err)
+	require.False(t, proto.Equal(source, candidate), "the touchstone must actually be reduced")
+	tag := touchstoneTagContainment(t, candidate)
+	require.Equal(t, planpb.JSONContainsExpr_ContainsAny, tag.GetOp())
+	require.Equal(t, []int64{8791003, 8791004, 8791005, 8791006, 8791007, 8791008, 8791009}, int64Elements(tag.GetElements()))
+}
+
+// Returns the single negated tag_ids containment in the reduced plan.
+func touchstoneTagContainment(t *testing.T, expr *planpb.Expr) *planpb.JSONContainsExpr {
+	t.Helper()
+	var found *planpb.JSONContainsExpr
+	var visit func(*planpb.Expr, bool)
+	visit = func(node *planpb.Expr, negated bool) {
+		if node == nil {
+			return
+		}
+		if contains := node.GetJsonContainsExpr(); contains != nil && contains.GetColumnInfo().GetFieldId() == 104 {
+			require.True(t, negated, "tag containment must remain negated")
+			require.Nil(t, found, "expected one merged tag containment")
+			found = contains
+			return
+		}
+		switch n := node.Expr.(type) {
+		case *planpb.Expr_UnaryExpr:
+			visit(n.UnaryExpr.GetChild(), n.UnaryExpr.GetOp() == planpb.UnaryExpr_Not)
+		case *planpb.Expr_BinaryExpr:
+			visit(n.BinaryExpr.GetLeft(), negated)
+			visit(n.BinaryExpr.GetRight(), negated)
+		}
+	}
+	visit(expr, false)
+	require.NotNil(t, found, "expected a tag containment occurrence")
+	return found
+}
+
 // Evaluate only the native forms used by the fixture, independently of the optimizer.
 func touchstoneTruth(t *testing.T, expr *planpb.Expr, row touchstone.Row) int {
 	t.Helper()
