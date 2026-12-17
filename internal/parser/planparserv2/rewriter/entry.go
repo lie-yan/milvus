@@ -109,7 +109,6 @@ func (v *visitor) visitBinaryExpr(expr *planpb.BinaryExpr) interface{} {
 // mergeOrParts applies the remaining OR rules to visited operands.
 // Common factoring and scalar algebra belong to predicate_opt.
 func (v *visitor) mergeOrParts(parts []*planpb.Expr) *planpb.Expr {
-	parts = v.combineOrTextMatchToMerged(parts)
 	// An AlwaysTrue operand decides the OR.
 	_, alwaysTrue := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalOr)
 	if alwaysTrue {
