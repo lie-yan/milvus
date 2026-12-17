@@ -38,8 +38,6 @@ func (v *visitor) visitExpr(expr *planpb.Expr) interface{} {
 		return v.visitUnaryExpr(real.UnaryExpr)
 	case *planpb.Expr_TermExpr:
 		return v.visitTermExpr(real.TermExpr)
-	case *planpb.Expr_ValueExpr:
-		return v.visitValueExpr(real.ValueExpr, expr)
 	case *planpb.Expr_RandomSampleExpr:
 		real.RandomSampleExpr.Predicate = v.visitExpr(real.RandomSampleExpr.GetPredicate()).(*planpb.Expr)
 		return expr
@@ -107,54 +105,16 @@ func (v *visitor) visitBinaryExpr(expr *planpb.BinaryExpr) interface{} {
 }
 
 // mergeOrParts applies the remaining OR rules to visited operands.
-// Common factoring and scalar algebra belong to predicate_opt.
+// Common factoring and scalar algebra belong to predicate_opt; Boolean constant
+// absorption is owned by the built-in BooleanCleanupRewriter.
 func (v *visitor) mergeOrParts(parts []*planpb.Expr) *planpb.Expr {
-	// An AlwaysTrue operand decides the OR.
-	_, alwaysTrue := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalOr)
-	if alwaysTrue {
-		return newAlwaysTrueExpr()
-	}
 	return foldBinary(planpb.BinaryExpr_LogicalOr, parts)
 }
 
-// dropLogicalConstants removes the neutral constant of op (AlwaysFalse for OR,
-// AlwaysTrue for AND), copying only when one is present, and reports whether
-// the absorbing constant (AlwaysTrue for OR, AlwaysFalse for AND) decides the
-// chain.
-func dropLogicalConstants(parts []*planpb.Expr, op planpb.BinaryExpr_BinaryOp) ([]*planpb.Expr, bool) {
-	absorbing, neutral := IsAlwaysTrueExpr, IsAlwaysFalseExpr
-	if op == planpb.BinaryExpr_LogicalAnd {
-		absorbing, neutral = IsAlwaysFalseExpr, IsAlwaysTrueExpr
-	}
-	var out []*planpb.Expr
-	for i, p := range parts {
-		if absorbing(p) {
-			return nil, true
-		}
-		if neutral(p) {
-			if out == nil {
-				out = append(make([]*planpb.Expr, 0, len(parts)), parts[:i]...)
-			}
-			continue
-		}
-		if out != nil {
-			out = append(out, p)
-		}
-	}
-	if out == nil {
-		return parts, false
-	}
-	return out, false
-}
-
 // mergeAndParts applies the remaining AND rules to visited operands.
-// Common factoring and scalar algebra belong to predicate_opt.
+// Common factoring and scalar algebra belong to predicate_opt; Boolean constant
+// absorption is owned by the built-in BooleanCleanupRewriter.
 func (v *visitor) mergeAndParts(parts []*planpb.Expr) *planpb.Expr {
-	// An AlwaysFalse operand decides the AND.
-	_, alwaysFalse := dropLogicalConstants(parts, planpb.BinaryExpr_LogicalAnd)
-	if alwaysFalse {
-		return newAlwaysFalseExpr()
-	}
 	return foldBinary(planpb.BinaryExpr_LogicalAnd, parts)
 }
 
@@ -319,65 +279,8 @@ func allBoolVals(values []*planpb.GenericValue) bool {
 	return true
 }
 
-// visitValueExpr converts constant boolean ValueExpr to AlwaysTrueExpr/AlwaysFalseExpr.
-// This handles cases like "1==1" which the parser constant-folds into ValueExpr(bool=true),
-// normalizing them to the canonical AlwaysTrueExpr/AlwaysFalseExpr representation.
-func (v *visitor) visitValueExpr(expr *planpb.ValueExpr, original *planpb.Expr) interface{} {
-	if !v.optimizeEnabled {
-		return original
-	}
-	val := expr.GetValue()
-	if boolVal, ok := val.GetVal().(*planpb.GenericValue_BoolVal); ok {
-		if boolVal.BoolVal {
-			return newAlwaysTrueExpr()
-		}
-		return newAlwaysFalseExpr()
-	}
-	return original
-}
-
+// foldBinary rebuilds a balanced binary tree over the visited operands.
+// Boolean constant absorption is owned by the built-in BooleanCleanupRewriter.
 func foldBinary(op planpb.BinaryExpr_BinaryOp, exprs []*planpb.Expr) *planpb.Expr {
-	if len(exprs) == 0 {
-		return nil
-	}
-
-	// Handle AlwaysTrue and AlwaysFalse optimizations (single-pass)
-	switch op {
-	case planpb.BinaryExpr_LogicalAnd:
-		filtered := make([]*planpb.Expr, 0, len(exprs))
-		for _, e := range exprs {
-			if IsAlwaysFalseExpr(e) {
-				// AND: any AlwaysFalse → entire expression is AlwaysFalse
-				return newAlwaysFalseExpr()
-			}
-			if !IsAlwaysTrueExpr(e) {
-				// Filter out AlwaysTrue (since AlwaysTrue AND X = X)
-				filtered = append(filtered, e)
-			}
-		}
-		exprs = filtered
-		// If all were AlwaysTrue, return AlwaysTrue
-		if len(exprs) == 0 {
-			return newAlwaysTrueExpr()
-		}
-	case planpb.BinaryExpr_LogicalOr:
-		filtered := make([]*planpb.Expr, 0, len(exprs))
-		for _, e := range exprs {
-			if IsAlwaysTrueExpr(e) {
-				// OR: any AlwaysTrue → entire expression is AlwaysTrue
-				return newAlwaysTrueExpr()
-			}
-			if !IsAlwaysFalseExpr(e) {
-				// Filter out AlwaysFalse (since AlwaysFalse OR X = X)
-				filtered = append(filtered, e)
-			}
-		}
-		exprs = filtered
-		// If all were AlwaysFalse, return AlwaysFalse
-		if len(exprs) == 0 {
-			return newAlwaysFalseExpr()
-		}
-	}
-
 	return exprutil.BuildBalancedBinary(op, exprs)
 }

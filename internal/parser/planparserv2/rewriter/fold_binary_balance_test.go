@@ -64,18 +64,3 @@ func TestFoldBinaryBalancedDepthAndOrder(t *testing.T) {
 		}
 	}
 }
-
-func TestFoldBinaryBalancedConstants(t *testing.T) {
-	leaf := newUnaryRangeExpr(
-		&planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_Int64},
-		planpb.OpType_Equal,
-		&planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 1}},
-	)
-	require.Nil(t, foldBinary(planpb.BinaryExpr_LogicalOr, nil))
-	require.Same(t, leaf, foldBinary(planpb.BinaryExpr_LogicalOr, []*planpb.Expr{newAlwaysFalseExpr(), leaf, newAlwaysFalseExpr()}))
-	require.Same(t, leaf, foldBinary(planpb.BinaryExpr_LogicalAnd, []*planpb.Expr{newAlwaysTrueExpr(), leaf, newAlwaysTrueExpr()}))
-	require.True(t, IsAlwaysTrueExpr(foldBinary(planpb.BinaryExpr_LogicalOr, []*planpb.Expr{leaf, newAlwaysTrueExpr()})))
-	require.True(t, IsAlwaysFalseExpr(foldBinary(planpb.BinaryExpr_LogicalAnd, []*planpb.Expr{leaf, newAlwaysFalseExpr()})))
-	require.True(t, IsAlwaysTrueExpr(foldBinary(planpb.BinaryExpr_LogicalAnd, []*planpb.Expr{newAlwaysTrueExpr(), newAlwaysTrueExpr()})))
-	require.True(t, IsAlwaysFalseExpr(foldBinary(planpb.BinaryExpr_LogicalOr, []*planpb.Expr{newAlwaysFalseExpr(), newAlwaysFalseExpr()})))
-}

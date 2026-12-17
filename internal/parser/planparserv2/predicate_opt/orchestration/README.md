@@ -131,12 +131,15 @@ available to other legacy rules:
 
 | Legacy helper | Remaining responsibility |
 | --- | --- |
-| `dropLogicalConstants` (C16) | Resolves absorbing constants in remaining AND/OR merge schedules |
-| `foldBinary` (C17) | Rebuilds merge results, required JSON/whole-array normalization and specialized element comparisons |
+| `foldBinary` (C17) | Rebuilds balanced AND/OR merge results |
 | `flattenLogicalExpr` (C18) | Legacy traversal, element/MATCH processing, pre-binding balancing and `appendFlattened` |
 | `spliceLogicalParts` (C19) | Splices newly exposed chains during legacy binary traversal |
 | `appendFlattened` (C20) | Supports C19 independently of factoring |
 | `buildBalancedBinary` (C21) | Builds normalized fallback and pre-binding trees |
+
+`dropLogicalConstants` (C16) and Boolean constant folding in `foldBinary` are
+retired; the built-in `BooleanCleanupRewriter` owns neutral/absorbing constant
+handling.
 
 Parser callers of `BalanceLogicalExpr` and `CompareRangeValues` also remain.
 
