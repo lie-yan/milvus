@@ -86,14 +86,3 @@ func TestRewriteArrayFloat32KeepsWholeArrayNormalization(t *testing.T) {
 		}
 	}
 }
-
-func TestRewriteArrayFloat32ElementLevelStillUsesScalarOptimization(t *testing.T) {
-	input := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
-		ColumnInfo: &planpb.ColumnInfo{FieldId: 201, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, IsElementLevel: true},
-		Values:     []*planpb.GenericValue{{Val: &planpb.GenericValue_FloatVal{FloatVal: 16777217}}},
-	}}}
-	result := rewriter.RewriteExprWithConfig(input, true)
-	require.NotNil(t, result.GetUnaryRangeExpr())
-	require.Equal(t, planpb.OpType_Equal, result.GetUnaryRangeExpr().GetOp())
-	require.True(t, result.GetUnaryRangeExpr().GetColumnInfo().GetIsElementLevel())
-}

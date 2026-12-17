@@ -46,16 +46,17 @@ func (r trackingRule) RewriteLiteral(node *expressions.LiteralExpression, _ stru
 
 func TestRewriteSchedule(t *testing.T) {
 	rules := rewriteRules(runtime.SharedFunctionContext())
-	require.Len(t, rules, 9)
-	require.IsType(t, &cr.LogicalFlatteningRewriter{}, rules[0])
-	require.IsType(t, &scoped.ScopedContextualRewriter{}, rules[1])
-	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[2])
-	require.IsType(t, &factoring.CommonFactoringRewriter{}, rules[3])
-	require.IsType(t, &merge.DomainMergeRewriter{}, rules[4])
-	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[5])
-	require.IsType(t, &cr.ArrayContainsNormalizationRewriter{}, rules[6])
-	require.IsType(t, &cr.ArrayContainmentGroupingRewriter{}, rules[7])
-	require.IsType(t, &cr.TextMatchGroupingRewriter{}, rules[8])
+	require.Len(t, rules, 10)
+	require.IsType(t, &cr.TermNormalizationRewriter{}, rules[0])
+	require.IsType(t, &cr.LogicalFlatteningRewriter{}, rules[1])
+	require.IsType(t, &scoped.ScopedContextualRewriter{}, rules[2])
+	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[3])
+	require.IsType(t, &factoring.CommonFactoringRewriter{}, rules[4])
+	require.IsType(t, &merge.DomainMergeRewriter{}, rules[5])
+	require.IsType(t, &cr.BooleanCleanupRewriter{}, rules[6])
+	require.IsType(t, &cr.ArrayContainsNormalizationRewriter{}, rules[7])
+	require.IsType(t, &cr.ArrayContainmentGroupingRewriter{}, rules[8])
+	require.IsType(t, &cr.TextMatchGroupingRewriter{}, rules[9])
 
 	var order []int
 	tracked := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)

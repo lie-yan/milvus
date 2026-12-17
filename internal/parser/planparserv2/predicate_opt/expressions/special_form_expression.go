@@ -254,11 +254,14 @@ func exportUnionIn(column *planpb.ColumnInfo, candidates []Expression, values []
 // Sorts an owned homogeneous value slice, retaining duplicates and literal payloads.
 func exportInTerm(column *planpb.ColumnInfo, values []*planpb.GenericValue, templateVariableName string) *planpb.Expr {
 	slices.SortStableFunc(values, compareInPredicateValues)
-	return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
-		ColumnInfo:           column,
-		Values:               values,
-		TemplateVariableName: templateVariableName,
-	}}}
+	return &planpb.Expr{
+		Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
+			ColumnInfo:           column,
+			Values:               values,
+			TemplateVariableName: templateVariableName,
+		}},
+		IsTemplate: templateVariableName != "",
+	}
 }
 
 // Reports an encoding capability refusal independently of semantic validity.

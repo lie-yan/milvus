@@ -80,12 +80,12 @@ func TestBuiltinRewriteFromParser(t *testing.T) {
 
 				if !nativeEnabled && test.name == "redundant membership" {
 					require.NotNil(t, source.GetBinaryExpr())
-					term := candidate.GetTermExpr()
-					require.NotNil(t, term)
-					require.Equal(t, int64(101), term.GetColumnInfo().GetFieldId())
-					require.True(t, term.GetColumnInfo().GetNullable())
-					require.Len(t, term.GetValues(), 1)
-					require.Equal(t, int64(1), term.GetValues()[0].GetInt64Val())
+					equal := candidate.GetUnaryRangeExpr()
+					require.NotNil(t, equal)
+					require.Equal(t, planpb.OpType_Equal, equal.GetOp())
+					require.Equal(t, int64(101), equal.GetColumnInfo().GetFieldId())
+					require.True(t, equal.GetColumnInfo().GetNullable())
+					require.Equal(t, int64(1), equal.GetValue().GetInt64Val())
 				}
 				if test.name == "array membership" {
 					original := source.GetBinaryExpr().GetLeft().GetJsonContainsExpr()
@@ -470,9 +470,10 @@ func TestBuiltinServingActuallyRewrites(t *testing.T) {
 	require.NoError(t, params.Save(serving.Key, "true"))
 	served, err := ParseExpr(helper, query, nil)
 	require.NoError(t, err)
-	require.NotNil(t, served.GetTermExpr())
-	require.Len(t, served.GetTermExpr().GetValues(), 1)
-	require.Equal(t, int64(1), served.GetTermExpr().GetValues()[0].GetInt64Val())
+	equal := served.GetUnaryRangeExpr()
+	require.NotNil(t, equal)
+	require.Equal(t, planpb.OpType_Equal, equal.GetOp())
+	require.Equal(t, int64(1), equal.GetValue().GetInt64Val())
 }
 
 func TestBuiltinServingParserOutcomes(t *testing.T) {

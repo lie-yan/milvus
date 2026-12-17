@@ -36,8 +36,6 @@ func (v *visitor) visitExpr(expr *planpb.Expr) interface{} {
 		return v.visitBinaryExpr(real.BinaryExpr)
 	case *planpb.Expr_UnaryExpr:
 		return v.visitUnaryExpr(real.UnaryExpr)
-	case *planpb.Expr_TermExpr:
-		return v.visitTermExpr(real.TermExpr)
 	case *planpb.Expr_RandomSampleExpr:
 		real.RandomSampleExpr.Predicate = v.visitExpr(real.RandomSampleExpr.GetPredicate()).(*planpb.Expr)
 		return expr
@@ -155,20 +153,22 @@ func (v *visitor) visitUnaryExpr(expr *planpb.UnaryExpr) interface{} {
 	}
 
 	// Handle NOT(TermExpr) before visiting child.
-	// Skip bool types here — they are handled via visitTermExpr bool optimization + NOT simplification.
 	if expr.GetOp() == planpb.UnaryExpr_Not {
 		if te := expr.GetChild().GetTermExpr(); te != nil {
 			col := te.GetColumnInfo()
-			if v.optimizeEnabled && effectiveDataType(col) == schemapb.DataType_Bool {
-				if !canFoldPredicateToBoolConstant(col) && boolValuesCoverDomain(te.GetValues()) {
+			// A Boolean term covering the complete domain on a foldable column
+			// decides NOT IN; nullable or missing-path columns keep NOT(Term).
+			if v.optimizeEnabled && effectiveDataType(col) == schemapb.DataType_Bool && boolValuesCoverDomain(te.GetValues()) {
+				if !canFoldPredicateToBoolConstant(col) {
 					return notExpr(&planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: te}})
 				}
-				// Let other bool NOT IN flow through to visitTermExpr for bool-specific optimization.
-			} else if col != nil && len(te.GetValues()) == 1 {
+				return newAlwaysFalseExpr()
+			}
+			// Single-value NOT IN → != (avoids SIMD setup overhead for trivial case).
+			if col != nil && len(te.GetValues()) == 1 {
 				if !canRewriteNotEqual(col, te.GetValues()[0]) {
 					return notExpr(&planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: te}})
 				}
-				// Single-value NOT IN → != (avoids SIMD setup overhead for trivial case)
 				return newUnaryRangeExpr(col, planpb.OpType_NotEqual, te.GetValues()[0])
 			}
 		}
@@ -222,38 +222,6 @@ func (v *visitor) visitUnaryExpr(expr *planpb.UnaryExpr) interface{} {
 	}
 }
 
-func (v *visitor) visitTermExpr(expr *planpb.TermExpr) interface{} {
-	if !v.optimizeEnabled {
-		return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: expr}}
-	}
-
-	// Optimize bool IN expressions:
-	// - in [true, false] → AlwaysTrueExpr for non-nullable fields; nullable fields keep TermExpr
-	// - in [true] → == true (uses fast SIMD path instead of slow scalar loop)
-	// - in [false] → == false
-	if v.optimizeEnabled && effectiveDataType(expr.GetColumnInfo()) == schemapb.DataType_Bool {
-		values := expr.GetValues()
-		if allBoolVals(values) {
-			if boolValuesCoverDomain(values) {
-				if !canFoldPredicateToBoolConstant(expr.GetColumnInfo()) {
-					return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: expr}}
-				}
-				return newAlwaysTrueExpr()
-			}
-			if len(values) == 1 {
-				return newUnaryRangeExpr(expr.GetColumnInfo(), planpb.OpType_Equal, values[0])
-			}
-		}
-	}
-
-	// Single-value IN → == (avoids SIMD setup overhead for trivial case)
-	if len(expr.GetValues()) == 1 {
-		return newUnaryRangeExpr(expr.GetColumnInfo(), planpb.OpType_Equal, expr.GetValues()[0])
-	}
-
-	return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: expr}}
-}
-
 func boolValuesCoverDomain(values []*planpb.GenericValue) bool {
 	hasFalse, hasTrue := false, false
 	for _, val := range values {
@@ -264,19 +232,6 @@ func boolValuesCoverDomain(values []*planpb.GenericValue) bool {
 		}
 	}
 	return hasTrue && hasFalse
-}
-
-// allBoolVals returns true if all values in the slice are BoolVal type.
-func allBoolVals(values []*planpb.GenericValue) bool {
-	if len(values) == 0 {
-		return false
-	}
-	for _, v := range values {
-		if _, ok := v.GetVal().(*planpb.GenericValue_BoolVal); !ok {
-			return false
-		}
-	}
-	return true
 }
 
 // foldBinary rebuilds a balanced binary tree over the visited operands.
