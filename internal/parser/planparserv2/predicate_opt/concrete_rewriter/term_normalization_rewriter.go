@@ -39,7 +39,9 @@ func (r *TermNormalizationRewriter) RewriteSpecialForm(node *expressions.Special
 		return utils.Optional[expressions.Expression]{}, nil
 	}
 	reference, literals, ok := termOperands(node)
-	if !ok || templated(literals) {
+	if !ok || templated(literals) || isJSONTarget(reference) {
+		// JSON membership stays IN: a JSON path keeps its term shape whether the
+		// resolved domain is a union or a concrete scalar.
 		return utils.Optional[expressions.Expression]{}, nil
 	}
 	if len(literals) == 1 {
@@ -72,7 +74,7 @@ func (r *TermNormalizationRewriter) RewriteLogical(node *expressions.LogicalExpr
 		return utils.Optional[expressions.Expression]{}, nil
 	}
 	reference, literals, ok := termOperands(in)
-	if !ok || templated(literals) {
+	if !ok || templated(literals) || isJSONTarget(reference) {
 		return utils.Some[expressions.Expression](node), nil
 	}
 	if len(literals) == 1 {
@@ -132,6 +134,12 @@ func (r *TermNormalizationRewriter) comparison(operator functionutils.OperatorTy
 		return nil, false, err
 	}
 	return call, true, nil
+}
+
+// isJSONTarget reports whether membership is over a JSON path, whose term shape
+// must be preserved regardless of the resolved concrete domain.
+func isJSONTarget(reference *expressions.ReferenceExpression) bool {
+	return reference.GetExpr().GetColumnExpr().Info.DataType == schemapb.DataType_JSON
 }
 
 // foldableBoolReference reports whether a Boolean target cannot carry NULL or a missing path.
