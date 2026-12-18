@@ -103,10 +103,11 @@ func TestAbsorptionGroups(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(fmt.Sprintf("%s/collision=%s/%s", outer, collision, tc.name), func(t *testing.T) {
 					rule := NewCommonFactoringRewriter(runtime.SharedFunctionContext())
-					if collision == "fingerprint" {
+					switch collision {
+					case "fingerprint":
 						patch := mockey.Mock((*expression_fingerprint.ExpressionHasher).Hash).Return(expression_fingerprint.Fingerprint{}).Build()
 						defer patch.UnPatch()
-					} else if collision == "signature" {
+					case "signature":
 						patch := mockey.Mock(expression_fingerprint.Fingerprint.Signature).Return(uint64(1)).Build()
 						defer patch.UnPatch()
 					}
