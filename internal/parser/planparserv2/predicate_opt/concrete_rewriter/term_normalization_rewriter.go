@@ -21,6 +21,7 @@ import (
 //   - IN [true, false] → true on a foldable Boolean column
 //   - NOT IN [a] → != a where the negation is equivalently rewritable
 //   - NOT IN [true, false] → false on a foldable Boolean column
+//   - NOT (col == a) → col != a where the negation is equivalently rewritable
 type TermNormalizationRewriter struct {
 	rewriter.BaseExpressionRewriter[struct{}]
 	context *functioncontext.FunctionContext
@@ -39,9 +40,7 @@ func (r *TermNormalizationRewriter) RewriteSpecialForm(node *expressions.Special
 		return utils.Optional[expressions.Expression]{}, nil
 	}
 	reference, literals, ok := termOperands(node)
-	if !ok || templated(literals) || isJSONTarget(reference) {
-		// JSON membership stays IN: a JSON path keeps its term shape whether the
-		// resolved domain is a union or a concrete scalar.
+	if !ok || templated(literals) {
 		return utils.Optional[expressions.Expression]{}, nil
 	}
 	if len(literals) == 1 {
@@ -63,18 +62,29 @@ func (r *TermNormalizationRewriter) RewriteSpecialForm(node *expressions.Special
 	return utils.Optional[expressions.Expression]{}, nil
 }
 
-// RewriteLogical lowers a negated IN predicate before its IN child is independently rewritten,
-// so a non-rewritable negation keeps its native NOT(Term) shape.
+// RewriteLogical lowers negated IN and negated equality predicates before their
+// child is independently rewritten, so a non-rewritable negation keeps its
+// native NOT(...) shape.
 func (r *TermNormalizationRewriter) RewriteLogical(node *expressions.LogicalExpression, _ struct{}, _ *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
 	if node.Operator() != expressions.Not || node.ChildCount() != 1 {
 		return utils.Optional[expressions.Expression]{}, nil
 	}
-	in, ok := node.ChildAt(0).(*expressions.SpecialFormExpression)
-	if !ok || in.Form() != expressions.In {
+	switch child := node.ChildAt(0).(type) {
+	case *expressions.SpecialFormExpression:
+		return r.rewriteNegatedIn(node, child)
+	case *expressions.CallExpression:
+		return r.rewriteNegatedEqual(node, child)
+	}
+	return utils.Optional[expressions.Expression]{}, nil
+}
+
+// rewriteNegatedIn lowers NOT(IN) singleton and Boolean-domain memberships.
+func (r *TermNormalizationRewriter) rewriteNegatedIn(node *expressions.LogicalExpression, in *expressions.SpecialFormExpression) (utils.Optional[expressions.Expression], error) {
+	if in.Form() != expressions.In {
 		return utils.Optional[expressions.Expression]{}, nil
 	}
 	reference, literals, ok := termOperands(in)
-	if !ok || templated(literals) || isJSONTarget(reference) {
+	if !ok || templated(literals) {
 		return utils.Some[expressions.Expression](node), nil
 	}
 	if len(literals) == 1 {
@@ -94,6 +104,28 @@ func (r *TermNormalizationRewriter) RewriteLogical(node *expressions.LogicalExpr
 		if constant.Type().Equal(node.Type()) {
 			return utils.Some[expressions.Expression](constant), nil
 		}
+	}
+	return utils.Some[expressions.Expression](node), nil
+}
+
+// rewriteNegatedEqual lowers NOT(col == a) to col != a where the negation is
+// equivalently rewritable.
+func (r *TermNormalizationRewriter) rewriteNegatedEqual(node *expressions.LogicalExpression, call *expressions.CallExpression) (utils.Optional[expressions.Expression], error) {
+	operator, present := call.Operator()
+	if !present || operator != functionutils.Equal || call.ChildCount() != 2 {
+		return utils.Optional[expressions.Expression]{}, nil
+	}
+	reference, ok := call.ChildAt(0).(*expressions.ReferenceExpression)
+	literal, literalOK := call.ChildAt(1).(*expressions.LiteralExpression)
+	if !ok || !literalOK || literal.TemplateVariableName() != "" || !canRewriteNotEqual(reference) {
+		return utils.Some[expressions.Expression](node), nil
+	}
+	comparison, ok, err := r.comparison(functionutils.NotEqual, reference, literal)
+	if err != nil {
+		return utils.Optional[expressions.Expression]{}, err
+	}
+	if ok && comparison.Type().Equal(node.Type()) {
+		return utils.Some[expressions.Expression](comparison), nil
 	}
 	return utils.Some[expressions.Expression](node), nil
 }
@@ -134,12 +166,6 @@ func (r *TermNormalizationRewriter) comparison(operator functionutils.OperatorTy
 		return nil, false, err
 	}
 	return call, true, nil
-}
-
-// isJSONTarget reports whether membership is over a JSON path, whose term shape
-// must be preserved regardless of the resolved concrete domain.
-func isJSONTarget(reference *expressions.ReferenceExpression) bool {
-	return reference.GetExpr().GetColumnExpr().Info.DataType == schemapb.DataType_JSON
 }
 
 // foldableBoolReference reports whether a Boolean target cannot carry NULL or a missing path.

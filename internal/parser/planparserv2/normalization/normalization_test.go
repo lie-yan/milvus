@@ -89,3 +89,58 @@ func TestNormalizeBoundaries(t *testing.T) {
 		require.True(t, proto.Equal(snapshot, source))
 	}
 }
+
+func TestNormalizeNegatedEqualities(t *testing.T) {
+	notEqual := func(col *planpb.ColumnInfo, value *planpb.GenericValue) *planpb.Expr {
+		return &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{
+			Op:    planpb.UnaryExpr_Not,
+			Child: newUnaryRangeExpr(col, planpb.OpType_Equal, value),
+		}}}
+	}
+	jsonColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_JSON, NestedPath: []string{"arr"}, Nullable: true}
+	jsonArray := &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{SameType: true, Array: []*planpb.GenericValue{integer(1), integer(2)}}}}
+
+	t.Run("json array equality flips to not-equal", func(t *testing.T) {
+		result := Normalize(notEqual(jsonColumn, jsonArray))
+		unaryRange := result.GetUnaryRangeExpr()
+		require.NotNil(t, unaryRange)
+		require.Equal(t, planpb.OpType_NotEqual, unaryRange.GetOp())
+		require.Same(t, jsonColumn, unaryRange.GetColumnInfo())
+		require.True(t, proto.Equal(jsonArray, unaryRange.GetValue()))
+		snapshot := proto.Clone(result)
+		require.True(t, proto.Equal(snapshot, Normalize(result)))
+	})
+
+	t.Run("json scalar equality flips to not-equal", func(t *testing.T) {
+		scalarColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_JSON, NestedPath: []string{"age"}, Nullable: true}
+		result := Normalize(notEqual(scalarColumn, integer(1)))
+		unaryRange := result.GetUnaryRangeExpr()
+		require.NotNil(t, unaryRange)
+		require.Equal(t, planpb.OpType_NotEqual, unaryRange.GetOp())
+	})
+
+	t.Run("plain scalar equality flips to not-equal", func(t *testing.T) {
+		intColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_Int64, Nullable: true}
+		result := Normalize(notEqual(intColumn, integer(5)))
+		unaryRange := result.GetUnaryRangeExpr()
+		require.NotNil(t, unaryRange)
+		require.Equal(t, planpb.OpType_NotEqual, unaryRange.GetOp())
+	})
+
+	t.Run("indexed array element keeps negation", func(t *testing.T) {
+		elementColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, NestedPath: []string{"0"}}
+		result := Normalize(notEqual(elementColumn, integer(1)))
+		unary := result.GetUnaryExpr()
+		require.NotNil(t, unary)
+		require.Equal(t, planpb.UnaryExpr_Not, unary.GetOp())
+		require.NotNil(t, unary.GetChild().GetUnaryRangeExpr())
+	})
+
+	t.Run("nil value keeps negation", func(t *testing.T) {
+		intColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_Int64}
+		result := Normalize(notEqual(intColumn, &planpb.GenericValue{}))
+		unary := result.GetUnaryExpr()
+		require.NotNil(t, unary)
+		require.Equal(t, planpb.UnaryExpr_Not, unary.GetOp())
+	})
+}

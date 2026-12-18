@@ -1,7 +1,6 @@
 package rewriter
 
 import (
-	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/exprutil"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -139,54 +138,15 @@ func spliceLogicalParts(parts []*planpb.Expr, op planpb.BinaryExpr_BinaryOp) []*
 	return parts
 }
 
+// visitUnaryExpr preserves native NOT structure except for the null-negation
+// swap, which has no typed owner for element-level or nested-path columns
+// (LogicalExpression.ToExpr only rewrites plain NOT(IS NULL)). Negation
+// simplification over IN and equality is owned by normalization and the
+// built-in TermNormalizationRewriter.
 func (v *visitor) visitUnaryExpr(expr *planpb.UnaryExpr) interface{} {
-	if !v.optimizeEnabled {
-		child := v.visitExpr(expr.GetChild()).(*planpb.Expr)
-		return &planpb.Expr{
-			Expr: &planpb.Expr_UnaryExpr{
-				UnaryExpr: &planpb.UnaryExpr{
-					Op:    expr.GetOp(),
-					Child: child,
-				},
-			},
-		}
-	}
-
-	// Handle NOT(TermExpr) before visiting child.
-	if expr.GetOp() == planpb.UnaryExpr_Not {
-		if te := expr.GetChild().GetTermExpr(); te != nil {
-			col := te.GetColumnInfo()
-			// A Boolean term covering the complete domain on a foldable column
-			// decides NOT IN; nullable or missing-path columns keep NOT(Term).
-			if v.optimizeEnabled && effectiveDataType(col) == schemapb.DataType_Bool && boolValuesCoverDomain(te.GetValues()) {
-				if !canFoldPredicateToBoolConstant(col) {
-					return notExpr(&planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: te}})
-				}
-				return newAlwaysFalseExpr()
-			}
-			// Single-value NOT IN → != (avoids SIMD setup overhead for trivial case).
-			if col != nil && len(te.GetValues()) == 1 {
-				if !canRewriteNotEqual(col, te.GetValues()[0]) {
-					return notExpr(&planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: te}})
-				}
-				return newUnaryRangeExpr(col, planpb.OpType_NotEqual, te.GetValues()[0])
-			}
-		}
-	}
-
 	child := v.visitExpr(expr.GetChild()).(*planpb.Expr)
-
-	if expr.GetOp() == planpb.UnaryExpr_Not {
-		// NOT (NOT AlwaysTrue) → AlwaysTrue
-		if IsAlwaysFalseExpr(child) {
-			return newAlwaysTrueExpr()
-		}
-		// NOT AlwaysTrueExpr → AlwaysFalseExpr
-		// Handles: non-nullable bool NOT IN [true, false] → AlwaysFalse
-		if IsAlwaysTrueExpr(child) {
-			return newAlwaysFalseExpr()
-		}
-		// NOT (IS NOT NULL) → IS NULL
+	if v.optimizeEnabled && expr.GetOp() == planpb.UnaryExpr_Not {
+		// NOT (IS NOT NULL) → IS NULL, NOT (IS NULL) → IS NOT NULL.
 		if ne := child.GetNullExpr(); ne != nil {
 			if ne.GetOp() == planpb.NullExpr_IsNotNull {
 				return newNullExpr(ne.GetColumnInfo(), planpb.NullExpr_IsNull)
@@ -195,23 +155,7 @@ func (v *visitor) visitUnaryExpr(expr *planpb.UnaryExpr) interface{} {
 				return newNullExpr(ne.GetColumnInfo(), planpb.NullExpr_IsNotNull)
 			}
 		}
-		// NOT (col == val) → col != val
-		// Handles: bool NOT IN [true] → != true, bool NOT IN [false] → != false
-		if ure := child.GetUnaryRangeExpr(); ure != nil && ure.GetOp() == planpb.OpType_Equal {
-			if !canRewriteNotEqual(ure.GetColumnInfo(), ure.GetValue()) {
-				return &planpb.Expr{
-					Expr: &planpb.Expr_UnaryExpr{
-						UnaryExpr: &planpb.UnaryExpr{
-							Op:    expr.GetOp(),
-							Child: child,
-						},
-					},
-				}
-			}
-			return newUnaryRangeExpr(ure.GetColumnInfo(), planpb.OpType_NotEqual, ure.GetValue())
-		}
 	}
-
 	return &planpb.Expr{
 		Expr: &planpb.Expr_UnaryExpr{
 			UnaryExpr: &planpb.UnaryExpr{
@@ -220,18 +164,6 @@ func (v *visitor) visitUnaryExpr(expr *planpb.UnaryExpr) interface{} {
 			},
 		},
 	}
-}
-
-func boolValuesCoverDomain(values []*planpb.GenericValue) bool {
-	hasFalse, hasTrue := false, false
-	for _, val := range values {
-		if val.GetBoolVal() {
-			hasTrue = true
-		} else {
-			hasFalse = true
-		}
-	}
-	return hasTrue && hasFalse
 }
 
 // foldBinary rebuilds a balanced binary tree over the visited operands.

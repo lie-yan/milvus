@@ -166,7 +166,17 @@ func TestJSONRangesAndMembership(t *testing.T) {
 		}
 		optimized, err := orchestration.Optimize(source, schema, func(*planpb.Expr) error { return nil })
 		require.NoError(t, err)
-		require.True(t, proto.Equal(native, optimized))
+		if len(values) == 1 {
+			// Singleton membership lowers to equality, matching the legacy term
+			// visitor; the multi-value union IN stays an OR of homogeneous terms.
+			comparison := optimized.GetUnaryRangeExpr()
+			require.NotNil(t, comparison, "singleton JSON IN should lower to ==")
+			require.Equal(t, planpb.OpType_Equal, comparison.GetOp())
+			require.True(t, proto.Equal(source.GetTermExpr().ColumnInfo, comparison.ColumnInfo))
+			require.True(t, proto.Equal(values[0], comparison.Value))
+		} else {
+			require.True(t, proto.Equal(native, optimized))
+		}
 		imported, err := translator.FromExpr(native, semantics.BoolType)
 		require.NoError(t, err)
 		again, err := imported.ToExpr()
