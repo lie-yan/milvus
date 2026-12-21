@@ -60,7 +60,9 @@ func newReferenceExpression(column *planpb.ColumnInfo, typ *semantics.Type, disp
 		legacyString := column.DataType == schemapb.DataType_String && typ.Kind() == schemapb.DataType_VarChar && !bounded
 		assertions.True((column.DataType == typ.Kind() || legacyString) && column.Nullable == typ.Nullable(), "column and result Type must agree")
 		if element, ok := typ.Element(); ok {
-			assertions.True(column.ElementType == element.Kind(), "column element Type must agree")
+			_, bounded := element.MaxBytes()
+			legacyElement := column.ElementType == schemapb.DataType_String && element.Kind() == schemapb.DataType_VarChar && !bounded
+			assertions.True(column.ElementType == element.Kind() || legacyElement, "column element Type must agree")
 		}
 	}
 	carrier := &planpb.Expr{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: proto.Clone(column).(*planpb.ColumnInfo)}}}

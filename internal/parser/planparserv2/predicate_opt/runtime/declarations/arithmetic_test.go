@@ -1,17 +1,18 @@
-package runtime
+package declarations_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 )
 
 // The shared catalog resolves promoted arithmetic across numeric domain pairs.
 func TestScalarArithmeticDeclarations(t *testing.T) {
-	context := SharedFunctionContext()
+	context := runtime.SharedFunctionContext()
 	for _, test := range []struct {
 		operator functionutils.OperatorType
 		left     *semantics.Type
@@ -34,7 +35,7 @@ func TestScalarArithmeticDeclarations(t *testing.T) {
 
 // Modulus remains integer-only; unknown families still fail as unsupported lookups.
 func TestScalarArithmeticDeclarationsBoundaries(t *testing.T) {
-	context := SharedFunctionContext()
+	context := runtime.SharedFunctionContext()
 	for _, test := range []struct {
 		operator functionutils.OperatorType
 		left     *semantics.Type

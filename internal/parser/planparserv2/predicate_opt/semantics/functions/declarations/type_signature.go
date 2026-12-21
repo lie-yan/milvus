@@ -7,15 +7,16 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 )
 
-// Identifies a fixed domain or a parameterized constructor; zero is invalid.
+// Identifies a fixed domain, constructor or whole-type variable; zero is invalid.
 type SignatureKind uint8
 
 const (
 	ConcreteSignatureKind SignatureKind = iota + 1
 	ParameterizedSignatureKind
+	TypeVariableSignatureKind
 )
 
-// Describes an immutable fixed domain or a type constructor with ordered parameters.
+// Describes an immutable fixed domain, type constructor or whole-type variable.
 // Instances require construction; the zero value is invalid.
 type TypeSignature struct {
 	// Selects the active representation.
@@ -26,7 +27,9 @@ type TypeSignature struct {
 	base *semantics.Type
 	// Ordered parameters in privately owned storage.
 	parameters []TypeSignatureParameter
-	// Declared outer nullability of a parameterized domain.
+	// Declaration-local name for a whole-type variable.
+	variable string
+	// Declared outer nullability of a constructor or variable occurrence.
 	nullable bool
 }
 
@@ -69,9 +72,23 @@ func NewParameterizedTypeSignature(base *semantics.Type, parameters []TypeSignat
 	}
 }
 
+// Creates a whole-type variable with declaration-owned occurrence nullability.
+func NewTypeVariableSignature(name string, nullable bool) *TypeSignature {
+	assertions.True(name != "", "expected a nonempty type variable name")
+	return &TypeSignature{kind: TypeVariableSignatureKind, variable: name, nullable: nullable}
+}
+
 // Returns the active signature representation.
 func (s *TypeSignature) Kind() SignatureKind {
 	return s.kind
+}
+
+// Returns declared outer nullability.
+func (s *TypeSignature) Nullability() bool {
+	if s.Kind() == ConcreteSignatureKind {
+		return s.typ.Nullable()
+	}
+	return s.nullable
 }
 
 // Returns the shared fixed domain; requires a concrete signature.
@@ -92,22 +109,35 @@ func (s *TypeSignature) Parameters() []TypeSignatureParameter {
 	return append([]TypeSignatureParameter(nil), s.parameters...)
 }
 
-// Returns declared outer nullability for either representation.
-func (s *TypeSignature) Nullability() bool {
-	if s.Kind() == ConcreteSignatureKind {
-		return s.typ.Nullable()
-	}
-	return s.nullable
+// Reads the declaration-local name; requires a whole-type variable.
+func (s *TypeSignature) Variable() string {
+	assertions.True(s.kind == TypeVariableSignatureKind, "expected a type variable signature")
+	return s.variable
+}
+
+// Separates whole-type and literal variable namespaces within a declaration.
+type signatureVariable struct {
+	// Case-sensitive name local to the declaration.
+	name string
+	// True for whole-type variables; false for literal variables.
+	isType bool
 }
 
 // Visits variables through nested and named signatures, trusting constructed parameter invariants.
-func (signature *TypeSignature) visitVariables(visit func(string)) {
-	for _, parameter := range signature.parameters {
-		switch parameter.kind {
-		case VariableParameterKind:
-			visit(parameter.variable)
-		case TypeParameterKind, NamedTypeParameterKind:
-			parameter.typ.visitVariables(visit)
+func (signature *TypeSignature) visitVariables(visit func(signatureVariable)) {
+	switch signature.kind {
+	case ConcreteSignatureKind:
+		return
+	case TypeVariableSignatureKind:
+		visit(signatureVariable{name: signature.variable, isType: true})
+	case ParameterizedSignatureKind:
+		for _, parameter := range signature.parameters {
+			switch parameter.kind {
+			case VariableParameterKind:
+				visit(signatureVariable{name: parameter.variable})
+			case TypeParameterKind, NamedTypeParameterKind:
+				parameter.typ.visitVariables(visit)
+			}
 		}
 	}
 }

@@ -36,7 +36,7 @@ var missingCompositionInput = compositionEnvironment(func(*expressions.Reference
 func composeConcrete(t *testing.T, node expressions.Expression, ctx *fc.FunctionContext, groupingFirst bool) expressions.Expression {
 	t.Helper()
 	normalization := cr.NewArrayContainsNormalizationRewriter()
-	grouping := cr.NewArrayExclusionGroupingRewriter()
+	grouping := cr.NewArrayContainmentGroupingRewriter()
 	rules := []rewriter.ExpressionRewriter[struct{}]{cr.NewLogicalFlatteningRewriter(), normalization, grouping}
 	if groupingFirst {
 		rules[1], rules[2] = grouping, normalization
@@ -169,8 +169,8 @@ func TestConcreteArrayComposition(t *testing.T) {
 		require.Equal(t, before, executions)
 		require.Equal(t, expressions.Not, result.(*expressions.LogicalExpression).Operator())
 		payload := result.ChildAt(0).ChildAt(1).(*expressions.LiteralExpression).Value()
-		require.Equal(t, 3, payload.ElementCount())
-		for j, want := range []int64{2, 1, 2} {
+		require.Equal(t, 2, payload.ElementCount())
+		for j, want := range []int64{2, 1} {
 			require.Equal(t, want, payload.ElementAt(j).Integer())
 		}
 		evaluator := interpreter.NewExpressionInterpreter()
@@ -205,7 +205,7 @@ func TestConcreteArrayComposition(t *testing.T) {
 		imported, err := translator.FromExpr(native, result.Type())
 		require.NoError(t, err)
 		require.True(t, imported.Type().Equal(result.Type()))
-		require.Equal(t, expressions.OpaqueKind, imported.ChildAt(0).Kind())
+		require.Equal(t, expressions.CallKind, imported.ChildAt(0).Kind())
 		again, err := imported.ToExpr()
 		require.NoError(t, err)
 		require.True(t, proto.Equal(native, again))

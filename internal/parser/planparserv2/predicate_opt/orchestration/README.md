@@ -153,8 +153,10 @@ by the optimizer's acceptance tests.
 
 `expressions.CheckSanity` checks arity and operand compatibility before any pass.
 It assumes an immutable, acyclic tree of non-nil, constructor-created nodes with
-valid types, literal payloads and bindings. Constructors derive result types and
-bind calls, so sanity does not repeat that work. Translation still establishes schema bindings
+valid types, literal payloads and reference bindings. Checked constructors bind calls
+eagerly and never publish a call whose imported operands mismatch the resolved
+handle; translation refuses such candidates with an import error, and sanity
+does not re-bind call operands. Translation still establishes schema bindings
 and literal representability before constructing typed values. Float32 comparison
 and IN literals that would change under Float32 conversion refuse import; the
 attempt retains its original fallback rather than narrowing before analysis.

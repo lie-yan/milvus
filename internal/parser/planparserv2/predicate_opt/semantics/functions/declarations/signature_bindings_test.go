@@ -149,3 +149,99 @@ func TestConcreteDeclarationBindingAllocations(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, semantics.Int64Type, resolved)
 }
+
+func arraySignature(element *TypeSignature) *TypeSignature {
+	return NewParameterizedTypeSignature(semantics.NewArrayType(semantics.BoolType, false), []TypeSignatureParameter{TypeParameter(element)}, false)
+}
+
+func TestBindTypeVariables(t *testing.T) {
+	variable := NewTypeVariableSignature("T", false)
+	limit := uint64(32)
+	text := semantics.NewVarCharType(&limit, false)
+	for _, domain := range []*semantics.Type{
+		semantics.BoolType, semantics.Int8Type, semantics.Int64Type, semantics.Float32Type,
+		text, semantics.NewVarCharType(nil, false),
+		semantics.NewArrayType(semantics.Int64TypeNullable, false),
+		semantics.NewStructType([]semantics.StructField{{Name: "value", Type: text.WithNullability(true)}}, false),
+	} {
+		bindings, ok := BindTypeSignatures([]*TypeSignature{variable, variable}, []*semantics.Type{domain, domain.WithNullability(true)})
+		require.True(t, ok)
+		for _, nullable := range []bool{false, true} {
+			resolved, err := bindings.Resolve(NewTypeVariableSignature("T", nullable))
+			require.NoError(t, err)
+			require.True(t, resolved.Equal(domain.WithNullability(nullable)))
+		}
+		resolved, err := bindings.Resolve(arraySignature(variable))
+		require.NoError(t, err)
+		require.True(t, resolved.Equal(semantics.NewArrayType(domain, false)))
+	}
+	otherLimit := uint64(64)
+	for _, pair := range [][2]*semantics.Type{
+		{semantics.Int8Type, semantics.Int64Type},
+		{semantics.Int64Type, semantics.Float64Type},
+		{text, semantics.NewVarCharType(&otherLimit, false)},
+		{text, semantics.NewVarCharType(nil, false)},
+		{semantics.NewArrayType(semantics.Int64Type, false), semantics.NewArrayType(semantics.Int64TypeNullable, false)},
+		{semantics.NewStructType([]semantics.StructField{{Name: "a", Type: text}}, false), semantics.NewStructType([]semantics.StructField{{Name: "b", Type: text}}, false)},
+	} {
+		bindings, ok := BindTypeSignatures([]*TypeSignature{variable, variable}, pair[:])
+		require.False(t, ok)
+		require.Nil(t, bindings)
+	}
+}
+
+func TestTypeVariableOccurrenceNullability(t *testing.T) {
+	for _, declaredNullable := range []bool{false, true} {
+		variable := NewTypeVariableSignature("T", declaredNullable)
+		for _, elementNullable := range []bool{false, true} {
+			for _, candidateNullable := range []bool{false, true} {
+				array := semantics.NewArrayType(semantics.Int64Type.WithNullability(elementNullable), true)
+				candidate := semantics.Int64Type.WithNullability(candidateNullable)
+				for _, reverse := range []bool{false, true} {
+					signatures := []*TypeSignature{arraySignature(variable), variable}
+					actual := []*semantics.Type{array, candidate}
+					if reverse {
+						signatures[0], signatures[1] = signatures[1], signatures[0]
+						actual[0], actual[1] = actual[1], actual[0]
+					}
+					bindings, ok := BindTypeSignatures(signatures, actual)
+					require.Equal(t, declaredNullable == elementNullable, ok)
+					if !ok {
+						require.Nil(t, bindings)
+						continue
+					}
+					resolved, err := bindings.Resolve(arraySignature(variable))
+					require.NoError(t, err)
+					require.True(t, resolved.Equal(array.WithNullability(false)))
+				}
+			}
+		}
+	}
+}
+
+func TestTypeAndLiteralBindingsAreIndependent(t *testing.T) {
+	variable, text := NewTypeVariableSignature("T", false), textSignature("T")
+	limit := uint64(12)
+	actualText := semantics.NewVarCharType(&limit, false)
+	bindings, ok := BindTypeSignatures([]*TypeSignature{variable, text}, []*semantics.Type{semantics.Int64Type, actualText})
+	require.True(t, ok)
+	result := NewParameterizedTypeSignature(semantics.NewStructType(nil, false), []TypeSignatureParameter{NamedTypeParameter("item", variable), NamedTypeParameter("label", text)}, false)
+	resolved, err := bindings.Resolve(result)
+	require.NoError(t, err)
+	require.True(t, resolved.Equal(semantics.NewStructType([]semantics.StructField{{Name: "item", Type: semantics.Int64Type}, {Name: "label", Type: actualText}}, false)))
+	independent, ok := BindTypeSignatures([]*TypeSignature{variable}, []*semantics.Type{semantics.BoolType})
+	require.True(t, ok)
+	got, err := independent.Resolve(variable)
+	require.NoError(t, err)
+	require.True(t, got.Equal(semantics.BoolType))
+	got, err = bindings.Resolve(variable)
+	require.NoError(t, err)
+	require.True(t, got.Equal(semantics.Int64Type))
+
+	empty, _ := BindTypeSignatures(nil, nil)
+	got, err = empty.Resolve(arraySignature(variable))
+	require.Nil(t, got)
+	require.ErrorIs(t, err, merr.ErrServiceInternal)
+	require.ErrorContains(t, err, "array element")
+	require.ErrorContains(t, err, "unbound type variable")
+}

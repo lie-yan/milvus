@@ -74,7 +74,7 @@ func (t *Translator) fromExpr(source *planpb.Expr, expectedType *semantics.Type,
 		return preserveOpaquePredicate(source, expectedType, "exists"), nil
 	case *planpb.Expr_JsonContainsExpr:
 		assertions.True(node != nil && node.JsonContainsExpr != nil && node.JsonContainsExpr.ColumnInfo != nil, "expected a containment predicate payload")
-		return preserveOpaquePredicate(source, expectedType, "contains"), nil
+		return t.translateArrayContainment(context.withExpr(source), expectedType)
 	case *planpb.Expr_GisfunctionFilterExpr:
 		assertions.True(node != nil && node.GisfunctionFilterExpr != nil && node.GisfunctionFilterExpr.ColumnInfo != nil, "expected a spatial predicate payload")
 		return preserveOpaquePredicate(source, expectedType, "spatial predicate"), nil

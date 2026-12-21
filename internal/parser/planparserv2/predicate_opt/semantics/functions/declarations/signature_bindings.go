@@ -2,14 +2,17 @@ package declarations
 
 import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/internal/assertions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
-// Holds immutable literal substitutions for one successful argument match.
+// Holds immutable literal and whole-type substitutions for one successful argument match.
 type SignatureBindings struct {
 	// Private bounds scoped to the matched declaration.
 	literals map[string]literalBinding
+	// Complete domains without outer nullability, which belongs to each occurrence.
+	types map[string]*semantics.Type
 }
 
 // Distinguishes every finite bound from explicit unboundedness.
@@ -34,15 +37,39 @@ func BindTypeSignatures(signatures []*TypeSignature, actual []*semantics.Type) (
 	return bindings, true
 }
 
-// Records literal substitutions while matching a signature; failure may leave partial bindings.
+// Records substitutions while matching a signature; failure may leave partial bindings.
 // Nested domains require exact nullability.
 func (b *SignatureBindings) bindSignature(signature *TypeSignature, actual *semantics.Type, outer bool) bool {
 	if !outer && signature.Nullability() != actual.Nullable() {
 		return false
 	}
-	if signature.kind == ConcreteSignatureKind {
+	switch signature.kind {
+	case ConcreteSignatureKind:
 		return signature.typ.EqualIgnoringOuterNullability(actual)
+	case TypeVariableSignatureKind:
+		return b.bindTypeVariable(signature.variable, actual)
+	case ParameterizedSignatureKind:
+		return b.bindParameterized(signature, actual)
+	default:
+		assertions.True(false, "unexpected type signature kind")
+		return false
 	}
+}
+
+// Matches or records a domain, leaving outer nullability to each occurrence.
+func (b *SignatureBindings) bindTypeVariable(name string, actual *semantics.Type) bool {
+	if previous, exists := b.types[name]; exists {
+		return previous.EqualIgnoringOuterNullability(actual)
+	}
+	if b.types == nil {
+		b.types = make(map[string]*semantics.Type)
+	}
+	b.types[name] = actual.WithNullability(false)
+	return true
+}
+
+// Matches a constructor and recursively binds its parameters.
+func (b *SignatureBindings) bindParameterized(signature *TypeSignature, actual *semantics.Type) bool {
 	if signature.base.Kind() != actual.Kind() {
 		return false
 	}
@@ -86,9 +113,30 @@ func (b *SignatureBindings) bindSignature(signature *TypeSignature, actual *sema
 // Substitutes variables and reconstructs a Type using declaration-owned nullability.
 // Missing substitutions return errors without publishing partial results.
 func (b *SignatureBindings) Resolve(signature *TypeSignature) (*semantics.Type, error) {
-	if signature.kind == ConcreteSignatureKind {
+	switch signature.kind {
+	case ConcreteSignatureKind:
 		return signature.typ, nil
+	case TypeVariableSignatureKind:
+		return b.resolveTypeVariable(signature)
+	case ParameterizedSignatureKind:
+		return b.resolveParameterized(signature)
+	default:
+		assertions.True(false, "unexpected type signature kind")
+		return nil, merr.WrapErrServiceInternalMsg("predicate_opt: unexpected type signature kind")
 	}
+}
+
+// Retrieves a bound domain and applies occurrence nullability.
+func (b *SignatureBindings) resolveTypeVariable(signature *TypeSignature) (*semantics.Type, error) {
+	typ, exists := b.types[signature.variable]
+	if !exists {
+		return nil, merr.WrapErrServiceInternalMsg("predicate_opt: unbound type variable %q", signature.variable)
+	}
+	return typ.WithNullability(signature.nullable), nil
+}
+
+// Reconstructs a constructor from resolved parameters, preserving nested error context.
+func (b *SignatureBindings) resolveParameterized(signature *TypeSignature) (*semantics.Type, error) {
 	switch signature.base.Kind() {
 	case schemapb.DataType_VarChar:
 		parameter := signature.parameters[0]

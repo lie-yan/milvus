@@ -10,6 +10,8 @@ type FunctionHandle struct {
 	index int
 	// Concrete implementation semantics after substitution.
 	metadata *functions.FunctionMetadata
+	// Resolved operator handles in declaration order.
+	dependencies []*FunctionHandle
 }
 
 // Returns the declaration's exact namespace.
@@ -18,8 +20,18 @@ func (h *FunctionHandle) Namespace() string { return h.catalog.entries[h.index].
 // Returns the declaration's exact name.
 func (h *FunctionHandle) Name() string { return h.catalog.entries[h.index].Name.Name }
 
+// Returns declaration identity independently of resolved type parameters.
+func (h *FunctionHandle) DeclarationID() DeclarationID {
+	return DeclarationID{catalog: h.catalog, index: h.index}
+}
+
 // Returns the concrete implementation signature, before call-site nullability adaptation.
 func (h *FunctionHandle) Signature() *functions.FunctionSignature { return h.metadata.Signature() }
+
+// Shares the dependency slice in declaration order; callers must not modify it.
+func (h *FunctionHandle) Dependencies() []*FunctionHandle {
+	return h.dependencies
+}
 
 // Compares catalog identity, canonical entry and complete concrete signature.
 func (h *FunctionHandle) Equal(other *FunctionHandle) bool {
@@ -39,9 +51,4 @@ func (h *FunctionHandle) Equal(other *FunctionHandle) bool {
 		}
 	}
 	return true
-}
-
-// Returns declaration identity independently of resolved type parameters.
-func (h *FunctionHandle) DeclarationID() DeclarationID {
-	return DeclarationID{catalog: h.catalog, index: h.index}
 }

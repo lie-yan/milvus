@@ -1,4 +1,4 @@
-package runtime
+package declarations_test
 
 import (
 	"testing"
@@ -11,6 +11,7 @@ import (
 	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/scoped_contextual_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
+	runtimedeclarations "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime/declarations"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions"
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
@@ -21,7 +22,7 @@ import (
 )
 
 func TestScalarComparisonContracts(t *testing.T) {
-	catalog := fc.NewFunctionCatalog(ScalarComparisonDeclarations())
+	catalog := fc.NewFunctionCatalog(runtimedeclarations.ScalarComparisonDeclarations())
 	bound := uint64(64)
 	domains := []struct {
 		typ     *semantics.Type
@@ -81,7 +82,7 @@ func requireCatalogError(t *testing.T, err error, category fc.CatalogErrorCatego
 }
 
 func TestScalarComparisonLookupBoundaries(t *testing.T) {
-	definitions := ScalarComparisonDeclarations()
+	definitions := runtimedeclarations.ScalarComparisonDeclarations()
 	catalog := fc.NewFunctionCatalog(definitions)
 	short, long := uint64(8), uint64(16)
 	shortText, longText := semantics.NewVarCharType(&short, false), semantics.NewVarCharType(&long, false)
@@ -118,13 +119,13 @@ func TestScalarComparisonLookupBoundaries(t *testing.T) {
 	definitions[overlap].NullPolicies[0] = fu.NullPolicyUnspecified
 	_, err = catalog.ComparisonFunction(fu.Equal, []*semantics.Type{semantics.Int64TypeNullable, semantics.Int64Type})
 	require.NoError(t, err)
-	fresh := fc.NewFunctionCatalog(ScalarComparisonDeclarations())
+	fresh := fc.NewFunctionCatalog(runtimedeclarations.ScalarComparisonDeclarations())
 	_, err = fresh.ComparisonFunction(fu.Equal, []*semantics.Type{semantics.Int64TypeNullable, semantics.Int64Type})
 	require.NoError(t, err)
 }
 
 func TestScalarComparisonsHaveNoEvaluator(t *testing.T) {
-	ctx := fc.NewFunctionContext(fc.NewFunctionCatalog(ScalarComparisonDeclarations()), nil)
+	ctx := fc.NewFunctionContext(fc.NewFunctionCatalog(runtimedeclarations.ScalarComparisonDeclarations()), nil)
 	handle, err := ctx.ComparisonFunction(fu.Equal, semantics.Int64Type, semantics.Int64Type)
 	require.NoError(t, err)
 	result, err := ctx.Evaluate(handle, []*semantics.Value{semantics.NewInteger(semantics.Int64Type, 1), semantics.NewInteger(semantics.Int64Type, 1)})
@@ -153,7 +154,7 @@ func TestScalarComparisonNativeRoundTrip(t *testing.T) {
 		t.Run(test.field.Name, func(t *testing.T) {
 			helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{test.field}})
 			require.NoError(t, err)
-			ctx := fc.NewFunctionContext(fc.NewFunctionCatalog(ScalarComparisonDeclarations()), nil)
+			ctx := fc.NewFunctionContext(fc.NewFunctionCatalog(runtimedeclarations.ScalarComparisonDeclarations()), nil)
 			translator := translation.NewTranslator(helper, ctx)
 			for i, op := range []planpb.OpType{
 				planpb.OpType_Equal, planpb.OpType_NotEqual, planpb.OpType_LessThan,
@@ -178,7 +179,7 @@ func TestScalarComparisonNativeRoundTrip(t *testing.T) {
 }
 
 func TestScalarComparisonsRewriteWithoutEvaluation(t *testing.T) {
-	definitions := ScalarComparisonDeclarations()
+	definitions := runtimedeclarations.ScalarComparisonDeclarations()
 	evaluations := 0
 	registrations := make([]fc.ImplementationRegistration, 0, len(definitions))
 	for _, definition := range definitions {
@@ -209,7 +210,7 @@ func TestScalarComparisonsRewriteWithoutEvaluation(t *testing.T) {
 	require.NoError(t, err)
 	for _, rule := range []rewriter.ExpressionRewriter[struct{}]{
 		scoped.NewScopedContextualRewriter(ctx), cr.NewBooleanCleanupRewriter(ctx), cr.NewLogicalFlatteningRewriter(),
-		cr.NewArrayContainsNormalizationRewriter(), cr.NewArrayExclusionGroupingRewriter(),
+		cr.NewArrayContainsNormalizationRewriter(), cr.NewArrayContainmentGroupingRewriter(),
 	} {
 		result, err = rewriter.NewExpressionTreeRewriter[struct{}](rule).Rewrite(result, struct{}{})
 		require.NoError(t, err)

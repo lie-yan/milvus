@@ -71,6 +71,11 @@ func ProbeDeclarationBinding(declaration *declarations.DeclarationSignature, arg
 	if !matched {
 		return nil, BindingCheck{code: DeclarationArgumentsMismatch}
 	}
+	return ResolveDeclarationSignature(declaration, bindings)
+}
+
+// Reconstructs a concrete signature from successful bindings shared with dependency resolution.
+func ResolveDeclarationSignature(declaration *declarations.DeclarationSignature, bindings *declarations.SignatureBindings) (*FunctionSignature, BindingCheck) {
 	parameters := make([]*semantics.Type, declaration.ArgumentCount())
 	for i := range parameters {
 		typ, err := bindings.Resolve(declaration.ArgumentAt(i))

@@ -12,7 +12,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/expression_fingerprint"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
+	runtimedeclarations "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime/declarations"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	functioncontext "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	functionutils "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
@@ -151,10 +151,10 @@ func TestExpressionMatcherReferencesAndLiterals(t *testing.T) {
 }
 
 func TestExpressionMatcherCallsAndSpecialForms(t *testing.T) {
-	catalog := functioncontext.NewFunctionCatalog(runtime.ScalarComparisonDeclarations())
+	catalog := functioncontext.NewFunctionCatalog(runtimedeclarations.ScalarComparisonDeclarations())
 	ctx := functioncontext.NewFunctionContext(catalog, nil)
 	otherCtx := functioncontext.NewFunctionContext(catalog, nil)
-	foreign := functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog(runtime.ScalarComparisonDeclarations()), nil)
+	foreign := functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog(runtimedeclarations.ScalarComparisonDeclarations()), nil)
 	call := func(ctx *functioncontext.FunctionContext, op functionutils.OperatorType, left, right expressions.Expression) expressions.Expression {
 		handle, err := ctx.ComparisonFunction(op, left.Type(), right.Type())
 		require.NoError(t, err)
