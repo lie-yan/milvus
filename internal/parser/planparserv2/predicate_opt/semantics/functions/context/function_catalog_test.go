@@ -373,7 +373,6 @@ func TestCatalogOperatorDependencies(t *testing.T) {
 			require.True(t, handle.Dependencies()[i].Signature().ArgumentTypeAt(0).Equal(typ))
 		}
 		require.True(t, handle.Dependencies()[1].Dependencies()[0].Equal(handle.Dependencies()[0]))
-
 	}
 }
 

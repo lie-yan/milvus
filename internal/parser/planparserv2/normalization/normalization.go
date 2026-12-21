@@ -3,11 +3,13 @@ package normalization
 
 import "github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 
-// Lowers membership and empty-array comparisons, then orders term values in place.
-// Call after template binding; callers must retain the returned root.
+// Lowers membership and empty-array comparisons, rewrites negated equalities,
+// then orders term values in place. Call after template binding; callers must
+// retain the returned root.
 func Normalize(expr *planpb.Expr) *planpb.Expr {
 	expr = normalizeTermExprs(expr)
 	expr = normalizeEmptyArrayComparisons(expr)
+	expr = normalizeNegatedEqualities(expr)
 	orderTerms(expr)
 	return expr
 }

@@ -13,8 +13,8 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/json"
 	planparserv2 "github.com/milvus-io/milvus/internal/parser/planparserv2/generated"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
 	builtinorchestration "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/internal/util/function/rerank"
 	"github.com/milvus-io/milvus/pkg/v3/common"
 	"github.com/milvus-io/milvus/pkg/v3/mlog"
@@ -258,7 +258,7 @@ func parseExprInner(schema *typeutil.SchemaHelper, exprStr string, exprTemplateV
 		visitorArgs.OnParsedExpr(expr)
 	}
 
-	expr = rewriter.RewriteExpr(expr)
+	expr = normalization.Normalize(expr)
 	if err := validateElementFilterPlacement(expr); err != nil {
 		return nil, err
 	}

@@ -5,7 +5,6 @@ import (
 	"math/bits"
 	"testing"
 
-	"github.com/bytedance/mockey"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
@@ -28,31 +27,10 @@ func OmitLegacyRulesForTest(t testing.TB, ids ...string) map[string]int {
 		}
 		requested[id] = true
 		switch id {
-		case "C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09", "C10", "C11", "C12", "C13":
+		case "C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09", "C10", "C11", "C12", "C13", "C14", "C16", "C17":
 			continue
 		}
-		calls[id] = 0
-		var patch *mockey.Mocker
-		switch id {
-		case "C14":
-			patch = mockey.Mock((*visitor).visitValueExpr).To(func(_ *visitor, _ *planpb.ValueExpr, original *planpb.Expr) interface{} {
-				calls[id]++
-				return original
-			}).Build()
-		case "C16":
-			patch = mockey.Mock(dropLogicalConstants).To(func(parts []*planpb.Expr, _ planpb.BinaryExpr_BinaryOp) ([]*planpb.Expr, bool) {
-				calls[id]++
-				return parts, false
-			}).Build()
-		case "C17":
-			patch = mockey.Mock(foldBinary).To(func(op planpb.BinaryExpr_BinaryOp, parts []*planpb.Expr) *planpb.Expr {
-				calls[id]++
-				return exprutil.BuildBalancedBinary(op, parts)
-			}).Build()
-		default:
-			t.Fatalf("no isolated omission hook for %s", id)
-		}
-		t.Cleanup(func() { patch.UnPatch() })
+		t.Fatalf("no isolated omission hook for %s", id)
 	}
 	return calls
 }

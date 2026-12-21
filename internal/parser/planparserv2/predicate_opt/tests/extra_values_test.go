@@ -91,8 +91,15 @@ func TestBuiltinExtraValuesOpaqueOptimization(t *testing.T) {
 								require.True(t, validated)
 								retained := extraValueLeaves(candidate, tc.op)
 								require.Len(t, retained, 1)
-								require.Same(t, leaves[0], retained[0])
-								require.True(t, proto.Equal(leaves[0], retained[0]))
+								// Typed text_match rebuilds its native leaf on export, so
+								// bit-exact preservation is its contract; phrase/fuzzy
+								// predicates stay opaque and share the source payload.
+								if tc.op == planpb.OpType_TextMatch {
+									require.True(t, proto.Equal(leaves[0], retained[0]))
+								} else {
+									require.Same(t, leaves[0], retained[0])
+									require.True(t, proto.Equal(leaves[0], retained[0]))
+								}
 								if shape.reducedBound != 0 {
 									scalar := append(extraValueLeaves(candidate, planpb.OpType_GreaterThan), extraValueLeaves(candidate, planpb.OpType_GreaterEqual)...)
 									require.Len(t, scalar, 1)

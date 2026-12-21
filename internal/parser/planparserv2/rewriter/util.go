@@ -21,48 +21,6 @@ func columnKey(c *planpb.ColumnInfo) string {
 	return b.String()
 }
 
-// effectiveDataType returns the real scalar type to be used for comparisons.
-// For JSON/Array columns with a concrete element_type, use element_type;
-// otherwise fall back to the column data_type.
-func effectiveDataType(c *planpb.ColumnInfo) schemapb.DataType {
-	if c == nil {
-		return schemapb.DataType_None
-	}
-	dt := c.GetDataType()
-	if dt == schemapb.DataType_JSON || dt == schemapb.DataType_Array {
-		et := c.GetElementType()
-		// Treat 0 (None/Invalid) as not specified; otherwise use element type.
-		if et != schemapb.DataType_None {
-			return et
-		}
-	}
-	return dt
-}
-
-func valueCase(v *planpb.GenericValue) string {
-	switch v.GetVal().(type) {
-	case *planpb.GenericValue_BoolVal:
-		return "bool"
-	case *planpb.GenericValue_Int64Val:
-		return "int64"
-	case *planpb.GenericValue_FloatVal:
-		return "float"
-	case *planpb.GenericValue_StringVal:
-		return "string"
-	case *planpb.GenericValue_ArrayVal:
-		return "array"
-	default:
-		return "other"
-	}
-}
-
-func valueCaseWithNil(v *planpb.GenericValue) string {
-	if v == nil || v.GetVal() == nil {
-		return "nil"
-	}
-	return valueCase(v)
-}
-
 func isNumericCase(k string) bool {
 	return k == "int64" || k == "float"
 }
@@ -138,38 +96,6 @@ func newAlwaysTrueExpr() *planpb.Expr {
 			AlwaysTrueExpr: &planpb.AlwaysTrueExpr{},
 		},
 	}
-}
-
-func hasNullableFieldSemantics(col *planpb.ColumnInfo) bool {
-	return col != nil && col.GetNullable()
-}
-
-func hasMissingPathSemantics(col *planpb.ColumnInfo) bool {
-	return col != nil && len(col.GetNestedPath()) > 0
-}
-
-// only non-nullable fields that don't need the true/false/null semantics can be folded to a bool constant.
-func canFoldPredicateToBoolConstant(col *planpb.ColumnInfo) bool {
-	return col != nil && col.GetDataType() != schemapb.DataType_JSON &&
-		!hasNullableFieldSemantics(col) && !hasMissingPathSemantics(col)
-}
-
-// canRewriteNotEqual reports whether NOT(col == value) can be rewritten as
-// col != value without changing UNKNOWN results. JSON scalar and array
-// comparisons preserve missing paths, nulls, and type mismatches as UNKNOWN.
-// Keep the existing conservative behavior for non-JSON nested access.
-func canRewriteNotEqual(col *planpb.ColumnInfo, value *planpb.GenericValue) bool {
-	if col == nil {
-		return false
-	}
-	switch valueCaseWithNil(value) {
-	case "nil", "other":
-		return false
-	}
-	if col.GetDataType() == schemapb.DataType_JSON {
-		return true
-	}
-	return !hasMissingPathSemantics(col)
 }
 
 func newAlwaysFalseExpr() *planpb.Expr {

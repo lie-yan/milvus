@@ -26,6 +26,7 @@ func rewrite(root expressions.Expression, context *functioncontext.FunctionConte
 // rewriteRules constructs the ordered pass sequence for an attempt.
 func rewriteRules(context *functioncontext.FunctionContext) []rewriter.ExpressionRewriter[struct{}] {
 	return []rewriter.ExpressionRewriter[struct{}]{
+		cr.NewTermNormalizationRewriter(context),
 		cr.NewLogicalFlatteningRewriter(),
 		scoped.NewScopedContextualRewriter(context),
 		cr.NewBooleanCleanupRewriter(context),

@@ -8,7 +8,6 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/paramtable"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
@@ -85,15 +84,4 @@ func TestRewriteArrayFloat32KeepsWholeArrayNormalization(t *testing.T) {
 			require.Empty(t, comparison.GetColumnInfo().GetNestedPath())
 		}
 	}
-}
-
-func TestRewriteArrayFloat32ElementLevelStillUsesScalarOptimization(t *testing.T) {
-	input := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
-		ColumnInfo: &planpb.ColumnInfo{FieldId: 201, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, IsElementLevel: true},
-		Values:     []*planpb.GenericValue{{Val: &planpb.GenericValue_FloatVal{FloatVal: 16777217}}},
-	}}}
-	result := rewriter.RewriteExprWithConfig(input, true)
-	require.NotNil(t, result.GetUnaryRangeExpr())
-	require.Equal(t, planpb.OpType_Equal, result.GetUnaryRangeExpr().GetOp())
-	require.True(t, result.GetUnaryRangeExpr().GetColumnInfo().GetIsElementLevel())
 }

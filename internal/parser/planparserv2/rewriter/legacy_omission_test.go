@@ -111,21 +111,20 @@ func TestLegacyOmissionJSONNormalization(t *testing.T) {
 	}
 }
 
-func TestLegacyOmissionSyntheticCleanupBoundary(t *testing.T) {
-	// The parser folds these literal combinations before the legacy visitor.
-	// Use explicitly synthetic bound trees to isolate the cleanup responsibilities;
-	// this does not establish parser reachability or native execution coverage.
+func TestLegacyOmissionTailConstantChildCutover(t *testing.T) {
+	// The parser folds literal combinations before the legacy visitor. Use
+	// synthetic bound trees to isolate the built-in constant cleanup for every
+	// constant shape the parser can emit; this does not establish parser
+	// reachability or native execution coverage.
 	for _, tc := range []struct {
-		name     string
-		ids      []string
-		value    bool
-		literal  bool
-		shadowed bool
+		name    string
+		value   bool
+		literal bool
 	}{
-		{"C14", []string{"C14"}, true, true, false},
-		{"C16_shadowed_by_C17", []string{"C16"}, false, false, true},
-		{"C16_C17_dependency_group", []string{"C16", "C17"}, false, false, false},
-		{"C17", []string{"C17"}, true, false, false},
+		{"value_expr_true", true, true},
+		{"value_expr_false", false, true},
+		{"always_true", true, false},
+		{"always_false", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			configure := omissionConfig(t)
@@ -140,13 +139,8 @@ func TestLegacyOmissionSyntheticCleanupBoundary(t *testing.T) {
 				constant = &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: constant}}}
 			}
 			source := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: constant, Right: comparison}}}
-			baseline := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
-			counts := rewriter.OmitLegacyRulesForTest(t, tc.ids...)
 			omitted := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
-			for _, id := range tc.ids {
-				require.Positive(t, counts[id])
-			}
-			require.Equal(t, tc.shadowed, proto.Equal(baseline, omitted))
+			require.True(t, proto.Equal(source, omitted), "legacy visitor must retain the Boolean constant")
 			observation := observeOmissionAttempt(t)
 			served := builtin.Apply(omitted, helper, func(*planpb.Expr) error { return nil })
 			require.NoError(t, observation.err)
@@ -154,15 +148,12 @@ func TestLegacyOmissionSyntheticCleanupBoundary(t *testing.T) {
 			require.Equal(t, 1, observation.validations)
 			require.Same(t, observation.candidate, served)
 			require.True(t, proto.Equal(observation.snapshot, omitted))
-			if !tc.shadowed {
-				require.False(t, proto.Equal(omitted, served))
-			}
+			require.False(t, proto.Equal(omitted, served), "built-in cleanup must fold the Boolean constant")
 			for x := int64(4); x <= 6; x++ {
-				for _, expr := range []*planpb.Expr{baseline, omitted, served} {
+				for _, expr := range []*planpb.Expr{omitted, served} {
 					require.Equal(t, boolTri(tc.value && x > 5), evalOracle(t, expr, oracleRow{101: x}, nil))
 				}
 			}
-			t.Logf("synthetic omitted=%v shadowed=%t accepted=true", tc.ids, tc.shadowed)
 		})
 	}
 }
@@ -211,8 +202,8 @@ func TestLegacyOmissionTailNullableCleanup(t *testing.T) {
 					baseline := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
 					calls := rewriter.OmitLegacyRulesForTest(t, "C16", "C17")
 					omitted := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
-					require.Positive(t, calls["C16"])
-					require.Positive(t, calls["C17"])
+					require.NotContains(t, calls, "C16")
+					require.NotContains(t, calls, "C17")
 					observation := observeOmissionAttempt(t)
 					served := builtin.Apply(omitted, schema, func(*planpb.Expr) error { return nil })
 					require.NoError(t, observation.err)
@@ -251,8 +242,6 @@ func TestLegacyOmissionTailExistsCleanup(t *testing.T) {
 					value = !value
 				}
 				source := tailLogical(op, tailConstant(value), opaque)
-				baseline := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
-				rewriter.OmitLegacyRulesForTest(t, "C16", "C17")
 				omitted := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
 				observation := observeOmissionAttempt(t)
 				served := builtin.Apply(omitted, schema, func(*planpb.Expr) error { return nil })
@@ -262,7 +251,11 @@ func TestLegacyOmissionTailExistsCleanup(t *testing.T) {
 				require.True(t, proto.Equal(observation.snapshot, omitted))
 				if decisive {
 					require.Nil(t, served.GetBinaryExpr(), "EXISTS may be omitted")
-					require.Equal(t, tailTruth(t, baseline, 0), tailTruth(t, served, 0))
+					expected := 0
+					if op == planpb.BinaryExpr_LogicalOr {
+						expected = 1
+					}
+					require.Equal(t, expected, tailTruth(t, served, 0))
 				} else {
 					require.True(t, proto.Equal(opaque, served))
 				}
@@ -271,7 +264,8 @@ func TestLegacyOmissionTailExistsCleanup(t *testing.T) {
 	}
 }
 
-// Built-in cleanup exposes the factor hidden by a neutral constant when C16 is omitted.
+// Built-in cleanup exposes the factor hidden by a neutral constant that the
+// legacy visitor no longer removes.
 func TestLegacyOmissionTailFactoringCutover(t *testing.T) {
 	omissionConfig(t)(true, false)
 	schema := omissionSchema(t)
@@ -288,7 +282,7 @@ func TestLegacyOmissionTailFactoringCutover(t *testing.T) {
 	baseline := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
 	calls := rewriter.OmitLegacyRulesForTest(t, "C16")
 	omitted := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
-	require.Positive(t, calls["C16"])
+	require.NotContains(t, calls, "C16")
 	observation := observeOmissionAttempt(t)
 	served := builtin.Apply(omitted, schema, func(*planpb.Expr) error { return nil })
 	require.NoError(t, observation.err)
@@ -331,7 +325,7 @@ func TestLegacyOmissionTailScalarFactoringCutover(t *testing.T) {
 	baseline := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
 	calls := rewriter.OmitLegacyRulesForTest(t, "C16")
 	omitted := rewriter.RewriteExpr(proto.Clone(source).(*planpb.Expr))
-	require.Positive(t, calls["C16"])
+	require.NotContains(t, calls, "C16")
 	observation := observeOmissionAttempt(t)
 	served := builtin.Apply(omitted, schema, func(*planpb.Expr) error { return nil })
 	require.NoError(t, observation.err)

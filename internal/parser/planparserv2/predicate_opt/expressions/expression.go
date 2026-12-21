@@ -26,6 +26,8 @@ const (
 	ElementFilterKind
 	// A quantified Boolean body over a struct-array binding.
 	MatchKind
+	// A native full-text predicate over a scalar text column.
+	TextMatchKind
 )
 
 // Describes an immutable scalar computation with complete effective typing.

@@ -105,7 +105,9 @@ func (t *Translator) fromExpr(source *planpb.Expr, expectedType *semantics.Type,
 	case *planpb.Expr_UnaryRangeExpr:
 		assertions.True(node != nil && node.UnaryRangeExpr != nil, "expected a unary range variant")
 		switch node.UnaryRangeExpr.Op {
-		case planpb.OpType_TextMatch, planpb.OpType_PhraseMatch, planpb.OpType_TextMatchFuzzy:
+		case planpb.OpType_TextMatch:
+			return t.translateTextMatch(context.withExpr(source), expectedType)
+		case planpb.OpType_PhraseMatch, planpb.OpType_TextMatchFuzzy:
 			// Native text operators carry execution options in ExtraValues. Keep
 			// the complete occurrence sealed while surrounding scalar regions rewrite.
 			assertions.True(node.UnaryRangeExpr.ColumnInfo != nil && node.UnaryRangeExpr.Value != nil, "expected a bound text predicate")

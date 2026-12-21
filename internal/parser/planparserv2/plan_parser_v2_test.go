@@ -5046,12 +5046,18 @@ func TestExpr_ElementLevelNullExprCombinations(t *testing.T) {
 			assert.Equal(t, planpb.UnaryExpr_Not, not.GetOp(), expr)
 			assertEnColumn(t, expr, requireNullExpr(t, expr, not.GetChild(), planpb.NullExpr_IsNull).GetColumnInfo())
 		}
-		// Inside element_filter, NOT IS NULL is rewritten to IS NOT NULL.
+		// Null-negation is an accepted omission: element_filter keeps NOT(NullExpr).
 		expr := `element_filter(struct_array, not ($[en_vec] IS NULL))`
-		assertElementColumn(t, expr, requireNullExpr(t, expr, elementExpr(t, expr), planpb.NullExpr_IsNotNull).GetColumnInfo(),
+		not := elementExpr(t, expr).GetUnaryExpr()
+		require.NotNil(t, not, expr)
+		assert.Equal(t, planpb.UnaryExpr_Not, not.GetOp(), expr)
+		assertElementColumn(t, expr, requireNullExpr(t, expr, not.GetChild(), planpb.NullExpr_IsNull).GetColumnInfo(),
 			elemNullEnVecFieldID, schemapb.DataType_FloatVector, true)
 		expr = `element_filter(struct_array, !($[en] IS NOT NULL))`
-		assertEnColumn(t, expr, requireNullExpr(t, expr, elementExpr(t, expr), planpb.NullExpr_IsNull).GetColumnInfo())
+		not = elementExpr(t, expr).GetUnaryExpr()
+		require.NotNil(t, not, expr)
+		assert.Equal(t, planpb.UnaryExpr_Not, not.GetOp(), expr)
+		assertEnColumn(t, expr, requireNullExpr(t, expr, not.GetChild(), planpb.NullExpr_IsNotNull).GetColumnInfo())
 	})
 
 	t.Run("nested array sub-field", func(t *testing.T) {
