@@ -17,7 +17,7 @@ func Normalize(typ *semantics.Type, element *semantics.Value) (*semantics.Value,
 	if element.IsNull() {
 		return nil, analysis.NewError(analysis.InvalidInput, "value set: NULL is not a non-null member", nil)
 	}
-	if !typ.EqualIgnoringOuterNullability(element.Type()) && !(typ.IsJSONNumeric() && typ.AcceptsAlternative(element.Type())) {
+	if !typ.EqualIgnoringOuterNullability(element.Type()) && (!typ.IsJSONNumeric() || !typ.AcceptsAlternative(element.Type())) {
 		return nil, analysis.NewError(analysis.IncompatibleTypes, "value set: incompatible element domain", nil)
 	}
 	normalized := element.WithNullability(false)
@@ -35,7 +35,7 @@ func Check(typ *semantics.Type, element *semantics.Value) error {
 	if element.IsNull() {
 		return analysis.NewError(analysis.InvalidInput, "value set: NULL is not a non-null member", nil)
 	}
-	if !typ.EqualIgnoringOuterNullability(element.Type()) && !(typ.IsJSONNumeric() && typ.AcceptsAlternative(element.Type())) {
+	if !typ.EqualIgnoringOuterNullability(element.Type()) && (!typ.IsJSONNumeric() || !typ.AcceptsAlternative(element.Type())) {
 		return analysis.NewError(analysis.IncompatibleTypes, "value set: incompatible element domain", nil)
 	}
 	return nil

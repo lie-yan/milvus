@@ -2,6 +2,8 @@ package rewriter
 
 import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/exprutil"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/paramtable"
 )
@@ -15,8 +17,7 @@ func RewriteExprWithConfig(e *planpb.Expr, optimizeEnabled bool) *planpb.Expr {
 	if e == nil {
 		return nil
 	}
-	e = normalizeTermExprs(e)
-	e = normalizeEmptyArrayComparisons(e)
+	e = normalization.Normalize(e)
 	v := &visitor{optimizeEnabled: optimizeEnabled}
 	res := v.visitExpr(e)
 	if out, ok := res.(*planpb.Expr); ok && out != nil {
@@ -74,7 +75,7 @@ func (v *visitor) visitBinaryExpr(expr *planpb.BinaryExpr) interface{} {
 		// each of which would re-flatten its whole subtree -> O(N^2) total.
 		// Flatten the whole same-op chain once, then optimize each operand
 		// independently (same-op descendants have already been collected).
-		parts := flattenLogicalExpr(expr)
+		parts := exprutil.FlattenLogicalExpr(expr)
 		for i, p := range parts {
 			if res, ok := v.visitExpr(p).(*planpb.Expr); ok {
 				parts[i] = res
@@ -82,16 +83,13 @@ func (v *visitor) visitBinaryExpr(expr *planpb.BinaryExpr) interface{} {
 		}
 		return v.mergeOrParts(spliceLogicalParts(parts, planpb.BinaryExpr_LogicalOr))
 	case planpb.BinaryExpr_LogicalAnd:
-		parts := flattenLogicalExpr(expr)
+		parts := exprutil.FlattenLogicalExpr(expr)
 		for i, p := range parts {
 			if res, ok := v.visitExpr(p).(*planpb.Expr); ok {
 				parts[i] = res
 			}
 		}
-		// A visited operand can itself become an AND (an OR whose common
-		// factors were extracted); splice it so the AND rules see its operands.
-		// The OR branch above does the same for an AND whose common factors
-		// were extracted into an OR.
+		// Splice same-operator chains exposed by visiting operands.
 		return v.mergeAndParts(spliceLogicalParts(parts, planpb.BinaryExpr_LogicalAnd))
 	default:
 		left := v.visitExpr(expr.GetLeft()).(*planpb.Expr)
@@ -163,34 +161,25 @@ func (v *visitor) mergeAndParts(parts []*planpb.Expr) *planpb.Expr {
 	return foldBinary(planpb.BinaryExpr_LogicalAnd, parts)
 }
 
-// BalanceLogicalExpr balances the same-op AND/OR chain rooted at expr, leaving
-// its operands unchanged. It preserves source order and template flags without
-// folding constants, so it is safe to use before deferred template validation.
-func BalanceLogicalExpr(expr *planpb.Expr) *planpb.Expr {
-	binary := expr.GetBinaryExpr()
-	if binary == nil || (binary.GetOp() != planpb.BinaryExpr_LogicalAnd && binary.GetOp() != planpb.BinaryExpr_LogicalOr) {
-		return expr
+// Appends an expression, splicing same-operator operands in source order.
+func appendFlattened(parts []*planpb.Expr, e *planpb.Expr, op planpb.BinaryExpr_BinaryOp) []*planpb.Expr {
+	if be := e.GetBinaryExpr(); be != nil && be.GetOp() == op {
+		return append(parts, exprutil.FlattenLogicalExpr(be)...)
 	}
-	return buildBalancedBinary(binary.GetOp(), flattenLogicalExpr(binary))
+	return append(parts, e)
 }
 
-// flattenLogicalExpr collects a same-op chain once, in source order, without
-// recursing through a potentially left-deep parser tree.
-func flattenLogicalExpr(expr *planpb.BinaryExpr) []*planpb.Expr {
-	parts := make([]*planpb.Expr, 0, 4)
-	stack := []*planpb.Expr{expr.GetRight(), expr.GetLeft()}
-	for len(stack) > 0 {
-		cur := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if cur == nil {
-			continue
+// Splices same-operator chains exposed by visiting operands; otherwise returns the original slice.
+func spliceLogicalParts(parts []*planpb.Expr, op planpb.BinaryExpr_BinaryOp) []*planpb.Expr {
+	for i, p := range parts {
+		if be := p.GetBinaryExpr(); be != nil && be.GetOp() == op {
+			out := make([]*planpb.Expr, 0, len(parts)+1)
+			out = append(out, parts[:i]...)
+			for _, q := range parts[i:] {
+				out = appendFlattened(out, q, op)
+			}
+			return out
 		}
-		be := cur.GetBinaryExpr()
-		if be != nil && be.GetOp() == expr.GetOp() {
-			stack = append(stack, be.GetRight(), be.GetLeft())
-			continue
-		}
-		parts = append(parts, cur)
 	}
 	return parts
 }
@@ -212,7 +201,6 @@ func (v *visitor) visitUnaryExpr(expr *planpb.UnaryExpr) interface{} {
 	// Skip bool types here — they are handled via visitTermExpr bool optimization + NOT simplification.
 	if expr.GetOp() == planpb.UnaryExpr_Not {
 		if te := expr.GetChild().GetTermExpr(); te != nil {
-			sortTermValues(te)
 			col := te.GetColumnInfo()
 			if v.optimizeEnabled && effectiveDataType(col) == schemapb.DataType_Bool {
 				if !canFoldPredicateToBoolConstant(col) && boolValuesCoverDomain(te.GetValues()) {
@@ -278,7 +266,6 @@ func (v *visitor) visitUnaryExpr(expr *planpb.UnaryExpr) interface{} {
 }
 
 func (v *visitor) visitTermExpr(expr *planpb.TermExpr) interface{} {
-	sortTermValues(expr)
 	if !v.optimizeEnabled {
 		return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: expr}}
 	}
@@ -395,34 +382,5 @@ func foldBinary(op planpb.BinaryExpr_BinaryOp, exprs []*planpb.Expr) *planpb.Exp
 		}
 	}
 
-	return buildBalancedBinary(op, exprs)
-}
-
-// buildBalancedBinary preserves every operand and its template flag while
-// keeping the tree height O(log N) for protobuf and recursive consumers.
-func buildBalancedBinary(op planpb.BinaryExpr_BinaryOp, exprs []*planpb.Expr) *planpb.Expr {
-	if len(exprs) == 0 {
-		return nil
-	}
-	for len(exprs) > 1 {
-		next := make([]*planpb.Expr, 0, (len(exprs)+1)/2)
-		for i := 0; i < len(exprs); i += 2 {
-			if i+1 < len(exprs) {
-				next = append(next, &planpb.Expr{
-					Expr: &planpb.Expr_BinaryExpr{
-						BinaryExpr: &planpb.BinaryExpr{
-							Left:  exprs[i],
-							Right: exprs[i+1],
-							Op:    op,
-						},
-					},
-					IsTemplate: exprs[i].GetIsTemplate() || exprs[i+1].GetIsTemplate(),
-				})
-			} else {
-				next = append(next, exprs[i])
-			}
-		}
-		exprs = next
-	}
-	return exprs[0]
+	return exprutil.BuildBalancedBinary(op, exprs)
 }

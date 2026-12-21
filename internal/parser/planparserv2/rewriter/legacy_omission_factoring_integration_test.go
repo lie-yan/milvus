@@ -57,8 +57,7 @@ func TestLegacyOmissionParserIntegration(t *testing.T) {
 					schema := buildSchemaHelperForCommonFactor(t)
 					factor := parseRaw(t, schema, `tenant == 7`)
 					query := direction.query
-					ids := append([]string{"factor_or", "factor_and"}, scalarOmissionGroups()["all"]...)
-					omitted := rewriter.OmitLegacyRulesForTest(t, ids...)
+					omitted := rewriter.OmitLegacyRulesForTest(t, scalarOmissionGroups()["all"]...)
 					// Capture the actual fallback pointer even when Apply is bypassed.
 					var prefix, snapshot *planpb.Expr
 					var legacy func(*planpb.Expr) *planpb.Expr
@@ -112,7 +111,6 @@ func TestLegacyOmissionParserIntegration(t *testing.T) {
 					// Deleted scalar rules have no omission hooks.
 					require.NotContains(t, omitted, "C01")
 					require.NotContains(t, omitted, "C10")
-					require.Zero(t, omitted["factor_or"]+omitted["factor_and"], "production must never call legacy factoring")
 					if stage == "disabled" {
 						require.Zero(t, observation.attempts)
 					} else {
@@ -512,7 +510,6 @@ func TestLegacyOmissionCommonFactoringTemplates(t *testing.T) {
 	configure := omissionConfig(t)
 	configure(true, false)
 	schema := buildSchemaHelperForCommonFactor(t)
-	calls := rewriter.OmitLegacyRulesForTest(t, "factor_or", "factor_and")
 	for _, value := range []int64{7, 8} {
 		t.Run(fmt.Sprint(value), func(t *testing.T) {
 			values := map[string]*schemapb.TemplateValue{}
@@ -541,7 +538,6 @@ func TestLegacyOmissionCommonFactoringTemplates(t *testing.T) {
 			require.Equal(t, wantFactors, countEqualIgnoringTemplates(omitted, factor))
 		})
 	}
-	require.Zero(t, calls["factor_or"])
 }
 
 // Parser activation/provenance is distinct from the synthetic typed-layer matrix.

@@ -45,7 +45,7 @@ var (
 	Int64Type         = NewScalarType(schemapb.DataType_Int64, false)
 	Float32Type       = NewScalarType(schemapb.DataType_Float, false)
 	Float64Type       = NewScalarType(schemapb.DataType_Double, false)
-	JsonNumericDomain = NewUnionType([]*Type{Int64Type, Float64Type}, false)
+	JSONNumericDomain = NewUnionType([]*Type{Int64Type, Float64Type}, false)
 
 	BoolTypeNullable        = NewScalarType(schemapb.DataType_Bool, true)
 	Int8TypeNullable        = NewScalarType(schemapb.DataType_Int8, true)

@@ -1,4 +1,4 @@
-package rewriter
+package exprutil
 
 import (
 	"math"
@@ -31,7 +31,7 @@ func resolveJSONEffectiveType(v *planpb.GenericValue) (schemapb.DataType, bool) 
 	}
 }
 
-// compareInt64ToFloat64 compares an int64 and float64 without lossy integer
+// Compares an int64 and float64 without lossy integer
 // promotion. Callers must reject NaN before relying on the result.
 func compareInt64ToFloat64(lhs int64, rhs float64) int {
 	if math.IsNaN(rhs) {
@@ -66,7 +66,7 @@ func compareInt64ToFloat64(lhs int64, rhs float64) int {
 	return 0
 }
 
-// CompareRangeValues compares two supported range literals exactly.
+// Compares two supported range literals exactly.
 func CompareRangeValues(a, b *planpb.GenericValue) (int, bool) {
 	aType, aOK := resolveJSONEffectiveType(a)
 	bType, bOK := resolveJSONEffectiveType(b)

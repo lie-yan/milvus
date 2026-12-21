@@ -281,7 +281,7 @@ func TestOperationPreconditions(t *testing.T) {
 }
 
 func TestMixedNumericRangeAlgebra(t *testing.T) {
-	typ := semantics.JsonNumericDomain
+	typ := semantics.JSONNumericDomain
 	integer := func(v int64) *semantics.Value { return semantics.NewInteger(semantics.Int64Type, v) }
 	floating := func(v float64) *semantics.Value { return semantics.NewFloat(semantics.Float64Type, v) }
 	values := []*semantics.Value{integer(math.MinInt64), floating(-0x1p63), floating(math.Nextafter(-0x1p63, math.Inf(-1))), integer(-9007199254740993), floating(-9007199254740992), integer(-1), floating(-0.5), integer(0), floating(math.Copysign(0, -1)), floating(math.SmallestNonzeroFloat64), integer(1), floating(1.5), integer(2), integer(9007199254740992), integer(9007199254740993), floating(9007199254740994), integer(math.MaxInt64), floating(0x1p63), floating(math.Inf(-1)), floating(math.Inf(1))}
@@ -340,7 +340,7 @@ func TestMixedNumericRangeAlgebra(t *testing.T) {
 }
 
 func TestValueSetFactories(t *testing.T) {
-	numeric := semantics.JsonNumericDomain.WithNullability(true)
+	numeric := semantics.JSONNumericDomain.WithNullability(true)
 	integer := semantics.NewInteger(semantics.Int64Type, 9007199254740993)
 	nan := semantics.NewFloat(semantics.Float64Type, math.NaN())
 	for _, typ := range []*semantics.Type{semantics.Int64Type, numeric} {

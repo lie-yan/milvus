@@ -127,7 +127,7 @@ func (s *SortedRangeSet) IsUniversal() bool {
 		return false
 	}
 	_, floating := s.typ.FloatWidth()
-	return !(floating || s.typ.IsJSONNumeric()) || s.includesNaN
+	return (!floating && !s.typ.IsJSONNumeric()) || s.includesNaN
 }
 
 // Renders normalized intervals and NaN without the Type; text is not identity or serialization.

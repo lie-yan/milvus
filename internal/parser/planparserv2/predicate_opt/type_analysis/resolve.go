@@ -108,7 +108,7 @@ func (t *TypeInference) resolveContext(column *planpb.ColumnInfo, context *planp
 				return nil
 			}
 			if typ.Kind() == schemapb.DataType_Int64 || typ.Kind() == schemapb.DataType_Double {
-				typ = semantics.JsonNumericDomain
+				typ = semantics.JSONNumericDomain
 			}
 			alternatives = append(alternatives, typ)
 		}
@@ -178,10 +178,10 @@ func comparisonDomain(typ *semantics.Type, ordered bool) *semantics.Type {
 		return nil
 	}
 	if _, integer := typ.IntegerWidth(); integer {
-		return semantics.JsonNumericDomain
+		return semantics.JSONNumericDomain
 	}
 	if _, floating := typ.FloatWidth(); floating {
-		return semantics.JsonNumericDomain
+		return semantics.JSONNumericDomain
 	}
 	switch typ.Kind() {
 	case schemapb.DataType_VarChar:

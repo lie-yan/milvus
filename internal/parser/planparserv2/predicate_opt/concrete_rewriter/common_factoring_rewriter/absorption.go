@@ -2,10 +2,15 @@ package common_factoring_rewriter
 
 import "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 
+// Small regions avoid fingerprinting solely for containment filtering.
+const absorptionSignatureThreshold = 16
+
 // Keeps the original group separate from its eligible factor set.
 type absorptionGroup struct {
 	// First-occurrence representatives of admitted factors.
 	factors []expressions.Expression
+	// Rejects impossible subsets; all groups retain zero when filtering is disabled.
+	signature uint64
 	// Every operand must be admitted before this group can absorb another.
 	allOperandsAdmitted bool
 }
@@ -54,6 +59,11 @@ func (r *CommonFactoringRewriter) absorptionGroups(node *expressions.LogicalExpr
 		if err != nil {
 			return nil, err
 		}
+		if len(groups) > absorptionSignatureThreshold {
+			for _, factor := range group.factors {
+				group.signature |= r.analyzer.matcher.Fingerprint(factor).Signature()
+			}
+		}
 		groups[i] = group
 	}
 	return groups, nil
@@ -81,6 +91,12 @@ func (r *CommonFactoringRewriter) absorptionGroup(child expressions.Expression, 
 	return result, nil
 }
 
+// Rejects impossible absorption without treating a signature match as proof.
+func (g absorptionGroup) mayAbsorb(other absorptionGroup) bool {
+	return g.allOperandsAdmitted && len(g.factors) <= len(other.factors) &&
+		g.signature&other.signature == g.signature
+}
+
 // Marks groups safely absorbed by a subset, preferring the earlier group for equal factor sets.
 func (r *CommonFactoringRewriter) findAbsorbedGroups(node *expressions.LogicalExpression, groups []absorptionGroup) ([]bool, error) {
 	removed := make([]bool, len(groups))
@@ -92,7 +108,9 @@ func (r *CommonFactoringRewriter) findAbsorbedGroups(node *expressions.LogicalEx
 			if removed[j] {
 				continue
 			}
-			if !groups[i].allOperandsAdmitted && !groups[j].allOperandsAdmitted {
+			iMayAbsorbJ := groups[i].mayAbsorb(groups[j])
+			jMayAbsorbI := groups[j].mayAbsorb(groups[i])
+			if !iMayAbsorbJ && !jMayAbsorbI {
 				continue
 			}
 			common := r.analyzer.matcher.IntersectionSize(groups[i].factors, groups[j].factors)
@@ -102,9 +120,9 @@ func (r *CommonFactoringRewriter) findAbsorbedGroups(node *expressions.LogicalEx
 			// Distinct factor sets satisfy A ⊆ B exactly when |A ∩ B| = |A|.
 			keep, drop := i, j
 			switch {
-			case groups[i].allOperandsAdmitted && common == len(groups[i].factors):
+			case iMayAbsorbJ && common == len(groups[i].factors):
 				// Prefer the earlier group when both sets are equal.
-			case groups[j].allOperandsAdmitted && common == len(groups[j].factors):
+			case jMayAbsorbI && common == len(groups[j].factors):
 				keep, drop = j, i
 			default:
 				continue

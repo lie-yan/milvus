@@ -15,6 +15,51 @@ import (
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 )
 
+func TestSelectMostFrequentFactor(t *testing.T) {
+	a, b := absorptionPredicate(t, 1, false), absorptionPredicate(t, 2, false)
+	for _, size := range []int{factorIndexThreshold, factorIndexThreshold + 1, 128} {
+		for _, collision := range []bool{false, true} {
+			t.Run(fmt.Sprintf("groups=%d/collision=%t", size, collision), func(t *testing.T) {
+				if collision {
+					patch := mockey.Mock((*expression_fingerprint.ExpressionHasher).Hash).Return(expression_fingerprint.Fingerprint{}).Build()
+					defer patch.UnPatch()
+				}
+				groups := make([]factoringGroup, size)
+				for i := range groups {
+					groups[i].factors = []expressions.Expression{absorptionPredicate(t, int64(i+10), false)}
+				}
+				// Distinct objects with equal structure match; duplicates count only once per branch.
+				groups[0].factors = []expressions.Expression{absorptionPredicate(t, 1, false), a, b}
+				groups[2].factors = []expressions.Expression{b}
+				groups[size-1].factors = []expressions.Expression{a}
+				rule := NewCommonFactoringRewriter(runtime.SharedFunctionContext())
+				for _, tc := range []struct {
+					name    string
+					factors []expressions.Expression
+					want    []int
+					picked  int
+				}{
+					{"first candidate wins tie", []expressions.Expression{a, b}, []int{0, size - 1}, 0},
+					{"reversed candidates", []expressions.Expression{b, a}, []int{0, 2}, 0},
+					{"refused candidate excluded", []expressions.Expression{b}, []int{0, 2}, 0},
+					{"no match", []expressions.Expression{absorptionPredicate(t, 1000, false)}, nil, -1},
+					{"empty candidates", nil, nil, -1},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						selected, picked := rule.selectMostFrequentFactor(groups, tc.factors)
+						require.Equal(t, tc.want, selected)
+						require.Equal(t, tc.picked, picked)
+					})
+				}
+				groups[3].factors = []expressions.Expression{b}
+				selected, picked := rule.selectMostFrequentFactor(groups, []expressions.Expression{a, b})
+				require.Equal(t, []int{0, 2, 3}, selected)
+				require.Equal(t, 1, picked)
+			})
+		}
+	}
+}
+
 func TestCommonFactorExtraction(t *testing.T) {
 	a, b, c := absorptionPredicate(t, 1, false), absorptionPredicate(t, 2, false), absorptionPredicate(t, 3, false)
 	d, e := absorptionPredicate(t, 4, false), absorptionPredicate(t, 5, false)
@@ -60,6 +105,16 @@ func TestCommonFactorExtraction(t *testing.T) {
 			source, want expressions.Expression
 		}{"miss", source, source})
 	}
+	var branches, residuals []expressions.Expression
+	for index := 0; index <= factorIndexThreshold; index++ {
+		residual := absorptionPredicate(t, int64(index+100), false)
+		branches = append(branches, and(absorptionPredicate(t, 1, false), residual))
+		residuals = append(residuals, residual)
+	}
+	cases = append(cases, struct {
+		name         string
+		source, want expressions.Expression
+	}{"indexed shared factor", or(branches...), and(a, or(residuals...))})
 	// Every factoring case must also hold with AND and OR exchanged.
 	var dual func(expressions.Expression) expressions.Expression
 	dual = func(node expressions.Expression) expressions.Expression {

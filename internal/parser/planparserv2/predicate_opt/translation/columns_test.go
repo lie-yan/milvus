@@ -156,8 +156,10 @@ func TestReferenceScope(t *testing.T) {
 
 func elementTranslator(t *testing.T, kind schemapb.DataType) *Translator {
 	t.Helper()
-	field := &schemapb.FieldSchema{FieldID: 101, Name: "items[value]", DataType: schemapb.DataType_Array, ElementType: kind,
-		TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "16"}}}
+	field := &schemapb.FieldSchema{
+		FieldID: 101, Name: "items[value]", DataType: schemapb.DataType_Array, ElementType: kind,
+		TypeParams: []*commonpb.KeyValuePair{{Key: "max_length", Value: "16"}},
+	}
 	schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{StructArrayFields: []*schemapb.StructArrayFieldSchema{{Name: "items", Fields: []*schemapb.FieldSchema{field}}}})
 	require.NoError(t, err)
 	tr := NewTranslator(schema, runtime.SharedFunctionContext())

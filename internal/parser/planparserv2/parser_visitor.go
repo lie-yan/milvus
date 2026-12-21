@@ -10,8 +10,8 @@ import (
 	"github.com/antlr4-go/antlr/v4"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/exprutil"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2/generated"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/timestamptz"
@@ -2119,11 +2119,11 @@ func balanceLogicalResult(result interface{}) interface{} {
 	}
 	switch e := expr.expr.GetExpr().(type) {
 	case *planpb.Expr_RandomSampleExpr:
-		e.RandomSampleExpr.Predicate = rewriter.BalanceLogicalExpr(e.RandomSampleExpr.GetPredicate())
+		e.RandomSampleExpr.Predicate = exprutil.BalanceLogicalExpr(e.RandomSampleExpr.GetPredicate())
 	case *planpb.Expr_ElementFilterExpr:
-		e.ElementFilterExpr.Predicate = rewriter.BalanceLogicalExpr(e.ElementFilterExpr.GetPredicate())
+		e.ElementFilterExpr.Predicate = exprutil.BalanceLogicalExpr(e.ElementFilterExpr.GetPredicate())
 	default:
-		expr.expr = rewriter.BalanceLogicalExpr(expr.expr)
+		expr.expr = exprutil.BalanceLogicalExpr(expr.expr)
 	}
 	return result
 }

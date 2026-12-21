@@ -1,15 +1,11 @@
-package rewriter
+package normalization
 
 import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
-// normalizeEmptyArrayComparisons lowers whole ARRAY == [] and ARRAY != [] to
-// array_length(ARRAY) == 0 and array_length(ARRAY) != 0. This is semantic
-// normalization rather than an optional optimization: an empty array carries
-// no element type, while ARRAY length has the same nullable semantics and an
-// executable plan representation.
+// Lowers whole-array empty comparisons to executable length comparisons with the same nullability.
 func normalizeEmptyArrayComparisons(expr *planpb.Expr) *planpb.Expr {
 	if expr == nil {
 		return nil

@@ -42,13 +42,15 @@ func newScopedArrayFixture(t *testing.T) scopedArrayFixture {
 	t.Helper()
 	paramtable.Init()
 	params := paramtable.Get()
-	root := t.TempDir()
+	root := nativeStorageRoot
 	for _, setting := range []struct {
 		item  *paramtable.ParamItem
 		value string
 	}{
-		{&params.CommonCfg.StorageType, "local"}, {&params.LocalStorageCfg.Path, root},
-		{&params.ProxyCfg.EnablePredicateOptimization, "false"}, {&params.CommonCfg.EnabledOptimizeExpr, "false"},
+		{&params.CommonCfg.StorageType, "local"},
+		{&params.LocalStorageCfg.Path, root},
+		{&params.ProxyCfg.EnablePredicateOptimization, "false"},
+		{&params.CommonCfg.EnabledOptimizeExpr, "false"},
 	} {
 		old := setting.item.SwapTempValue(setting.value)
 		t.Cleanup(func() { setting.item.SwapTempValue(old) })
@@ -102,8 +104,10 @@ func newScopedArrayFixture(t *testing.T) scopedArrayFixture {
 	config := &indexpb.StorageConfig{StorageType: "local", RootPath: root}
 	base := filepath.Join(root, "insert_log/805/1/806")
 	arrowSchema := arrow.NewSchema([]arrow.Field{
-		{Name: "0", Type: arrow.PrimitiveTypes.Int64}, {Name: "1", Type: arrow.PrimitiveTypes.Int64},
-		{Name: "100", Type: arrow.PrimitiveTypes.Int64}, {Name: "101", Type: arrow.ListOf(arrow.PrimitiveTypes.Int64), Nullable: true},
+		{Name: "0", Type: arrow.PrimitiveTypes.Int64},
+		{Name: "1", Type: arrow.PrimitiveTypes.Int64},
+		{Name: "100", Type: arrow.PrimitiveTypes.Int64},
+		{Name: "101", Type: arrow.ListOf(arrow.PrimitiveTypes.Int64), Nullable: true},
 	}, nil)
 	writer, err := packed.NewFFIPackedWriter(base, arrowSchema, []storagecommon.ColumnGroup{{Columns: []int{0, 1, 2, 3}, GroupID: storagecommon.DefaultShortColumnGroupID}}, config, nil)
 	require.NoError(t, err)
@@ -164,9 +168,10 @@ func TestPredicateNativeMatch(t *testing.T) {
 	} {
 		for _, mode := range []string{"any", "all", "least", "most", "exact"} {
 			thresholds := []int{0}
-			if mode == "least" {
+			switch mode {
+			case "least":
 				thresholds = []int{1, 2, 5}
-			} else if mode == "most" || mode == "exact" {
+			case "most", "exact":
 				thresholds = []int{0, 1, 2, 5}
 			}
 			for _, threshold := range thresholds {

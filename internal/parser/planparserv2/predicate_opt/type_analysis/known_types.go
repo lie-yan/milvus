@@ -143,7 +143,7 @@ func (t *TypeInference) arithmeticType(node *planpb.BinaryArithExpr) *semantics.
 	_, rightInteger := right.IntegerWidth()
 	_, leftFloat := left.FloatWidth()
 	_, rightFloat := right.FloatWidth()
-	if !(leftInteger || leftFloat) || !(rightInteger || rightFloat) {
+	if (!leftInteger && !leftFloat) || (!rightInteger && !rightFloat) {
 		return nil
 	}
 	switch node.GetOp() {

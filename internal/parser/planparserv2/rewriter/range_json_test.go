@@ -247,9 +247,13 @@ func TestRewriteJSONRanges(t *testing.T) {
 
 // Include fractional values, precision boundaries and non-scalar JSON kinds.
 func jsonRangeRows() []oracleRow {
-	values := []any{nil, true, false, "", "alice", "bob", "electronics", "sports", "zebra", []any{}, map[string]any{},
+	values := []any{
+		nil, true, false, "", "alice", "bob", "electronics", "sports", "zebra",
+		[]any{},
+		map[string]any{},
 		int64(math.MinInt64), int64(math.MaxInt64), int64(9007199254740992), int64(9007199254740993), int64(9007199254740994), int64(9007199254740995), int64(9007199254740996),
-		math.Inf(-1), math.Inf(1), math.NaN(), math.Copysign(0, -1)}
+		math.Inf(-1), math.Inf(1), math.NaN(), math.Copysign(0, -1),
+	}
 	for i := int64(-1); i <= 101; i++ {
 		values = append(values, i, float64(i)+0.5)
 	}
