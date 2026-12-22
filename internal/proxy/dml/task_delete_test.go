@@ -1173,22 +1173,54 @@ func TestPredicateOptimizationDeleteRoutingAndSafety(t *testing.T) {
 	bloom := builder.Marshal()
 	roaring, err := roaringfilter.Build([]int64{1, 2, 3})
 	require.NoError(t, err)
+	// Delete binding normally rejects Bloom before Init sees a plan. Inject a
+	// materialized retrieve plan to exercise the runner's independent guard.
+	for _, tc := range []struct{ name, expr string }{
+		{"direct", "membership_match(pk, {filter}, type=bloom)"},
+		{"nested", "pk == 1 and membership_match(pk, {filter}, type=bloom)"},
+	} {
+		t.Run("materialized Bloom/"+tc.name, func(t *testing.T) {
+			bindings := map[string]*schemapb.TemplateValue{"filter": {Val: &schemapb.TemplateValue_BytesVal{BytesVal: bloom}}}
+			plan, err := planparserv2.CreateRetrievePlan(schema.SchemaHelper, tc.expr, bindings)
+			require.NoError(t, err)
+			predicate := plan.GetQuery().GetPredicates()
+			if tc.name == "nested" {
+				require.Equal(t, planpb.BinaryExpr_LogicalAnd, predicate.GetBinaryExpr().GetOp())
+				predicate = predicate.GetBinaryExpr().GetRight()
+			}
+			require.Equal(t, bloom, predicate.GetBloomFilterExpr().GetFilterBlob())
+
+			parse := mockey.Mock(planparserv2.CreateRetrievePlanArgs).Return(plan, nil).Build()
+			defer parse.UnPatch()
+			cache := NewMockCache(t)
+			cache.EXPECT().GetDatabaseInfo(mock.Anything, mock.Anything).Return(&databaseInfo{DBID: 0}, nil)
+			cache.EXPECT().GetCollectionID(mock.Anything, mock.Anything, mock.Anything).Return(int64(111), nil)
+			cache.EXPECT().GetCollectionInfo(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(deleteCollectionInfo(schema), nil)
+			dr := &DeleteRunner{metaCache: cache, req: &milvuspb.DeleteRequest{CollectionName: schema.Name, Expr: tc.expr, ExprTemplateValues: bindings}}
+			err = dr.Init(context.Background())
+			require.Same(t, plan, dr.plan, "rejection must occur after plan creation")
+			require.ErrorIs(t, err, merr.ErrParameterInvalid)
+			require.ErrorContains(t, err, "approximate bloom filter blob")
+			require.Nil(t, dr.result, "rejection must precede execution setup")
+		})
+	}
 	for _, tc := range []struct {
-		name, expr  string
-		blob        []byte
-		ids         []int64
-		reject      string
-		becomesTrue bool
+		name, expr       string
+		blob             []byte
+		ids              []int64
+		reject           string
+		becomesTrue      bool
+		skipOptimization bool
 	}{
 		{name: "pk equality", expr: "pk == 1", ids: []int64{1}},
 		{name: "pk set", expr: "pk in [1, 2, 3]", ids: []int64{1, 2, 3}},
 		{name: "general predicate", expr: "non_pk > 7"},
 		{name: "opaque arithmetic", expr: "pk + 1 < 20"},
-		{name: "empty", expr: " ", reject: "empty or always true"},
+		{name: "empty", expr: " ", reject: "empty or always true", skipOptimization: true},
 		{name: "literal true", expr: "true", reject: "empty or always true"},
 		{name: "tautology", expr: "not (pk == 1 and pk == 2)", becomesTrue: true},
-		{name: "approximate membership", expr: "membership_match(pk, {filter}, type=bloom)", blob: bloom, reject: "approximate bloom filter blob"},
-		{name: "nested approximate membership", expr: "pk == 1 and membership_match(pk, {filter}, type=bloom)", blob: bloom, reject: "approximate bloom filter blob"},
+		{name: "approximate membership", expr: "membership_match(pk, {filter}, type=bloom)", blob: bloom, reject: "approximate bloom filter blob", skipOptimization: true},
+		{name: "nested approximate membership", expr: "pk == 1 and membership_match(pk, {filter}, type=bloom)", blob: bloom, reject: "approximate bloom filter blob", skipOptimization: true},
 		{name: "exact membership", expr: "membership_match(pk, {filter}, type=roaring)", blob: roaring},
 	} {
 		var original *planpb.Expr
@@ -1218,7 +1250,8 @@ func TestPredicateOptimizationDeleteRoutingAndSafety(t *testing.T) {
 				}).Build()
 				defer observer.UnPatch()
 				err := dr.Init(context.Background())
-				if enabled == "true" && tc.name != "empty" {
+				// Empty filters bypass optimization; unsafe Bloom filters fail during binding.
+				if enabled == "true" && !tc.skipOptimization {
 					require.Equal(t, 1, calls)
 				} else {
 					require.Zero(t, calls)

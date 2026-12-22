@@ -13,6 +13,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/reconstruction"
 	factoring "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/common_factoring_rewriter"
 	merge "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/domain_merge_rewriter"
@@ -28,20 +29,20 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// Exercise the actual parser boundary, including its placement validator. The
-// remaining legacy rules never factor or merge discrete-only generic regions;
-// only an accepted built-in attempt performs those reductions.
+// Exercise the actual parser boundary, including its placement validator. These
+// inputs are already normalized; only an accepted optimizer attempt should
+// factor common terms or merge tenant predicates.
 func TestLegacyOmissionParserIntegration(t *testing.T) {
 	for _, direction := range []struct {
-		name, query string
-		scalar      bool
+		name, query  string
+		mergedTenant string
 	}{
-		{"or", `(tenant == 7 and price > 100) or (tenant == 7 and rating > 4)`, false},
-		{"and", `(tenant == 7 or price > 100) and (tenant == 7 or rating > 4)`, false},
-		{"discrete_or", `(tenant in [7,8] or tenant in [8,9]) and price > 100`, true},
-		{"range_and", `tenant in [7,8,9] and tenant > 7 and price > 100`, true},
-		{"range_or", `(7 < tenant < 10 or 8 < tenant < 12) and price > 100`, true},
-		{"discrete_and", `tenant not in [7,8] and tenant not in [8,9] and price > 100`, true},
+		{"or", `(tenant == 7 and price > 100) or (tenant == 7 and rating > 4)`, ""},
+		{"and", `(tenant == 7 or price > 100) and (tenant == 7 or rating > 4)`, ""},
+		{"discrete_or", `(tenant in [7,8] or tenant in [8,9]) and price > 100`, `tenant in [7,8,9]`},
+		{"range_and", `tenant in [7,8,9] and tenant > 7 and price > 100`, `tenant in [8,9]`},
+		{"range_or", `(7 < tenant < 10 or 8 < tenant < 12) and price > 100`, `tenant in [8,9,10,11]`},
+		{"discrete_and", `tenant not in [7,8] and tenant not in [8,9] and price > 100`, `tenant not in [7,8,9]`},
 	} {
 		for _, mode := range []struct {
 			name   string
@@ -57,14 +58,19 @@ func TestLegacyOmissionParserIntegration(t *testing.T) {
 					schema := buildSchemaHelperForCommonFactor(t)
 					factor := parseRaw(t, schema, `tenant == 7`)
 					query := direction.query
-					omitted := rewriter.OmitLegacyRulesForTest(t, scalarOmissionGroups()["all"]...)
+					wantSource := parseRaw(t, schema, query)
+					var wantMerged, price *planpb.Expr
+					if direction.mergedTenant != "" {
+						price = parseRaw(t, schema, "price > 100")
+						wantMerged = parseRaw(t, schema, "("+direction.mergedTenant+") and price > 100")
+					}
 					// Capture the actual fallback pointer even when Apply is bypassed.
 					var prefix, snapshot *planpb.Expr
-					var legacy func(*planpb.Expr) *planpb.Expr
+					var normalize func(*planpb.Expr) *planpb.Expr
 					prefixCalls := 0
-					patch := mockey.Mock(rewriter.RewriteExpr).Origin(&legacy).To(func(source *planpb.Expr) *planpb.Expr {
+					patch := mockey.Mock(normalization.Normalize).Origin(&normalize).To(func(source *planpb.Expr) *planpb.Expr {
 						prefixCalls++
-						prefix = legacy(source)
+						prefix = normalize(source)
 						snapshot = proto.Clone(prefix).(*planpb.Expr)
 						return prefix
 					}).Build()
@@ -77,7 +83,7 @@ func TestLegacyOmissionParserIntegration(t *testing.T) {
 					case "sanity":
 						fault = mockey.Mock(expressions.CheckSanity).Return(injected).Build()
 					case "rewrite":
-						if direction.scalar {
+						if direction.mergedTenant != "" {
 							fault = mockey.Mock((*merge.DomainMergeRewriter).RewriteLogical).Return(utils.Optional[expressions.Expression]{}, injected).Build()
 						} else {
 							fault = mockey.Mock((*factoring.CommonFactoringRewriter).RewriteLogical).Return(utils.Optional[expressions.Expression]{}, injected).Build()
@@ -102,15 +108,13 @@ func TestLegacyOmissionParserIntegration(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, 1, prefixCalls)
 					require.True(t, proto.Equal(snapshot, prefix), "attempt must not mutate its fallback")
+					require.True(t, proto.Equal(wantSource, prefix), "unexpected reduction before optimization: %v", prefix)
 					wantPrefix := 2
-					if direction.scalar {
+					if direction.mergedTenant != "" {
 						require.GreaterOrEqual(t, omissionAtomCount(prefix), 3)
 					} else {
 						require.Equal(t, wantPrefix, countEqual(prefix, factor))
 					}
-					// Deleted scalar rules have no omission hooks.
-					require.NotContains(t, omitted, "C01")
-					require.NotContains(t, omitted, "C10")
 					if stage == "disabled" {
 						require.Zero(t, observation.attempts)
 					} else {
@@ -122,7 +126,14 @@ func TestLegacyOmissionParserIntegration(t *testing.T) {
 						require.Equal(t, 1, observation.validations)
 						require.Same(t, observation.candidate, served)
 						require.NotSame(t, prefix, served)
-						if direction.scalar {
+						if direction.mergedTenant != "" {
+							require.Equal(t, 1, countEqual(served, price), "retain the independent price predicate")
+							// Accept equivalent interval and membership representations.
+							rows := enumerateRows([]int64{cfTenant, cfPrice}, map[int64][]any{
+								cfTenant: {nil, int64(6), int64(7), int64(8), int64(9), int64(10), int64(11), int64(12)},
+								cfPrice:  {nil, 100.0, 101.0},
+							})
+							requireSameThreeValued(t, wantMerged, served, rows, query)
 							translator := translation.NewTranslator(schema, runtime.SharedFunctionContext())
 							before, err := translator.FromExpr(prefix, semantics.BoolType)
 							require.NoError(t, err)
@@ -138,7 +149,7 @@ func TestLegacyOmissionParserIntegration(t *testing.T) {
 					}
 					require.Same(t, prefix, served)
 					require.True(t, proto.Equal(snapshot, served))
-					if !direction.scalar {
+					if direction.mergedTenant == "" {
 						require.Equal(t, wantPrefix, countEqual(served, factor))
 					}
 					require.Nil(t, observation.candidate)
@@ -540,10 +551,67 @@ func TestLegacyOmissionCommonFactoringTemplates(t *testing.T) {
 	}
 }
 
-// Parser activation/provenance is distinct from the synthetic typed-layer matrix.
+// The parser must reject bound NaN values before optimization.
+// A finite binding of the same query must still reach the enabled optimizer.
+func testNaNTemplateRejection(t *testing.T, schema *typeutil.SchemaHelper) {
+	scalar := func(v float64) *schemapb.TemplateValue {
+		return &schemapb.TemplateValue{Val: &schemapb.TemplateValue_FloatVal{FloatVal: v}}
+	}
+	list := func(v float64) *schemapb.TemplateValue {
+		return &schemapb.TemplateValue{Val: &schemapb.TemplateValue_ArrayVal{
+			ArrayVal: &schemapb.TemplateArrayValue{Data: &schemapb.TemplateArrayValue_DoubleData{
+				DoubleData: &schemapb.DoubleArray{Data: []float64{1, v}},
+			}},
+		}}
+	}
+	for _, tc := range []struct {
+		name, query string
+		bind        func(float64) *schemapb.TemplateValue
+	}{
+		{"equal", "f == {v}", scalar},
+		{"not_equal", "f != {v}", scalar},
+		{"membership", "f in {v}", list},
+		{"mixed_or", "f == 1.0 or f == 2.0 or f == {v}", scalar},
+	} {
+		for _, enabled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/enabled=%t", tc.name, enabled), func(t *testing.T) {
+				omissionConfig(t)(false, enabled)
+				observation := observeOmissionAttempt(t)
+				parse := func(v float64) (*planpb.Expr, error) {
+					return parser.ParseExpr(schema, tc.query, map[string]*schemapb.TemplateValue{"v": tc.bind(v)})
+				}
+				rejected, err := parse(math.NaN())
+				require.ErrorIs(t, err, merr.ErrQueryPlan)
+				require.ErrorContains(t, err, "cannot use NaN in filter expression")
+				require.Nil(t, rejected)
+				require.Zero(t, observation.attempts)
+				require.Zero(t, observation.validations)
+
+				finite, err := parse(3)
+				require.NoError(t, err)
+				require.NotNil(t, finite)
+				if enabled {
+					require.Equal(t, 1, observation.attempts)
+					require.NoError(t, observation.err)
+					require.Equal(t, 1, observation.validations)
+					require.Same(t, observation.candidate, finite)
+				} else {
+					require.Zero(t, observation.attempts)
+					require.Zero(t, observation.validations)
+				}
+			})
+		}
+	}
+}
+
 // Disable optional legacy rewrites so they cannot mask built-in behavior.
 func TestLegacyOmissionFloatingParserContract(t *testing.T) {
 	for _, kind := range []schemapb.DataType{schemapb.DataType_Float, schemapb.DataType_Double} {
+		schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 101, Name: "f", DataType: kind, Nullable: true}}})
+		require.NoError(t, err)
+		t.Run(fmt.Sprintf("%s/nan_template", kind), func(t *testing.T) {
+			testNaNTemplateRejection(t, schema)
+		})
 		for _, tc := range []struct {
 			name, query string
 			values      map[string]*schemapb.TemplateValue
@@ -554,13 +622,10 @@ func TestLegacyOmissionFloatingParserContract(t *testing.T) {
 			{"template_union", "f == {a} or f == {b}", map[string]*schemapb.TemplateValue{
 				"a": {Val: &schemapb.TemplateValue_FloatVal{FloatVal: 1}}, "b": {Val: &schemapb.TemplateValue_FloatVal{FloatVal: 2}},
 			}, func(f float64) bool { return f == 1 || f == 2 }},
-			{"nan_template", "f != {v}", map[string]*schemapb.TemplateValue{"v": {Val: &schemapb.TemplateValue_FloatVal{FloatVal: math.NaN()}}}, func(float64) bool { return true }},
 		} {
 			t.Run(fmt.Sprintf("%s/%s", kind, tc.name), func(t *testing.T) {
 				configure := omissionConfig(t)
 				configure(false, false)
-				schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{{FieldID: 101, Name: "f", DataType: kind, Nullable: true}}})
-				require.NoError(t, err)
 				source, err := parser.ParseExpr(schema, tc.query, tc.values)
 				require.NoError(t, err)
 				snapshot := proto.Clone(source)
@@ -568,10 +633,28 @@ func TestLegacyOmissionFloatingParserContract(t *testing.T) {
 				configure(false, true)
 				candidate, err := parser.ParseExpr(schema, tc.query, tc.values)
 				require.NoError(t, err)
+				require.Equal(t, 1, observation.attempts)
 				require.NoError(t, observation.err)
 				require.Equal(t, 1, observation.validations)
 				require.Same(t, observation.candidate, candidate)
+				require.True(t, proto.Equal(snapshot, observation.snapshot), "enabled and disabled parses must supply the same input")
 				require.True(t, proto.Equal(observation.snapshot, observation.source))
+				if tc.name == "generated_in" || tc.name == "template_union" {
+					// Neither binding nor normalization should have grouped the equalities.
+					or := source.GetBinaryExpr()
+					require.NotNil(t, or)
+					require.Equal(t, planpb.BinaryExpr_LogicalOr, or.GetOp())
+					want := parseRaw(t, schema, "f in [1.0, 2.0]")
+					for i, child := range []*planpb.Expr{or.GetLeft(), or.GetRight()} {
+						eq := child.GetUnaryRangeExpr()
+						require.NotNil(t, eq)
+						require.Equal(t, planpb.OpType_Equal, eq.GetOp())
+						require.True(t, proto.Equal(want.GetTermExpr().GetColumnInfo(), eq.GetColumnInfo()))
+						require.Equal(t, float64(i+1), eq.GetValue().GetFloatVal())
+					}
+					require.True(t, proto.Equal(want, candidate), "expected %v, got %v", want, candidate)
+					require.Empty(t, candidate.GetTermExpr().GetTemplateVariableName())
+				}
 				for _, value := range []any{nil, math.Inf(-1), float64(-1), math.Copysign(0, -1), float64(0), float64(1), float64(2), math.Inf(1), math.NaN()} {
 					want := triUnknown
 					if value != nil {
@@ -579,20 +662,9 @@ func TestLegacyOmissionFloatingParserContract(t *testing.T) {
 					}
 					row := oracleRow{101: value}
 					require.Equal(t, want, evalOracle(t, source, row, nil))
+					require.Equal(t, triNot(want), evalOracle(t, notExpr(source), row, nil))
 					require.Equal(t, want, evalOracle(t, candidate, row, nil))
 					require.Equal(t, triNot(want), evalOracle(t, notExpr(candidate), row, nil))
-				}
-				switch tc.name {
-				case "template_union":
-					term := candidate.GetTermExpr()
-					require.NotNil(t, term)
-					require.Empty(t, term.GetTemplateVariableName())
-					require.Len(t, term.GetValues(), 2)
-					require.Equal(t, float64(1), term.GetValues()[0].GetFloatVal())
-					require.Equal(t, float64(2), term.GetValues()[1].GetFloatVal())
-				case "nan_template":
-					require.Equal(t, "v", candidate.GetUnaryRangeExpr().GetTemplateVariableName())
-					require.True(t, math.IsNaN(candidate.GetUnaryRangeExpr().GetValue().GetFloatVal()))
 				}
 				validations := 0
 				fallback := builtin.Apply(source, schema, func(*planpb.Expr) error { validations++; return merr.ErrServiceInternal })

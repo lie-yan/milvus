@@ -9,6 +9,7 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/exprutil"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
@@ -157,26 +158,24 @@ func TestRewrite_NaNNotGroupedIntoTermExpr(t *testing.T) {
 		require.NotNil(t, be.GetRight().GetUnaryRangeExpr())
 	})
 
-	t.Run("OR equal with finite values and NaN merges only finite values", func(t *testing.T) {
+	t.Run("OR preserves finite comparisons and NaN without legacy grouping", func(t *testing.T) {
 		expr := rewriter.RewriteExprWithConfig(makeOr(makeOr(makeEq(1.0), makeEq(2.0)), makeEq(math.NaN())), true)
 		be := expr.GetBinaryExpr()
 		require.NotNil(t, be)
 		require.Equal(t, planpb.BinaryExpr_LogicalOr, be.GetOp())
 
-		var term *planpb.TermExpr
-		var nanEq *planpb.UnaryRangeExpr
-		for _, child := range []*planpb.Expr{be.GetLeft(), be.GetRight()} {
-			if te := child.GetTermExpr(); te != nil {
-				term = te
-			}
-			if ue := child.GetUnaryRangeExpr(); ue != nil {
-				nanEq = ue
+		parts := exprutil.FlattenLogicalExpr(be)
+		require.Len(t, parts, 3)
+		for i, part := range parts {
+			eq := part.GetUnaryRangeExpr()
+			require.NotNil(t, eq)
+			require.Equal(t, planpb.OpType_Equal, eq.GetOp())
+			if i == 2 {
+				require.True(t, math.IsNaN(eq.GetValue().GetFloatVal()))
+			} else {
+				require.Equal(t, float64(i+1), eq.GetValue().GetFloatVal())
 			}
 		}
-		require.NotNil(t, term)
-		require.Len(t, term.GetValues(), 2)
-		require.NotNil(t, nanEq)
-		require.True(t, math.IsNaN(nanEq.GetValue().GetFloatVal()))
 	})
 
 	t.Run("AND not-equal with NaN is not merged into NOT TermExpr", func(t *testing.T) {

@@ -11,8 +11,8 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/translation"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
@@ -36,10 +36,12 @@ func TestLegacyOmissionScopedParserBoundary(t *testing.T) {
 						wrap := func(body string) string { return scope + "(items, " + body + ")" }
 						expected, err := parser.ParseExpr(helper, wrap(body.expected), nil)
 						require.NoError(t, err)
-						calls := rewriter.OmitLegacyRulesForTest(t, "C01", "C10")
+						wantSource := parseRaw(t, helper, wrap(body.input))
+						prefixCalls := 0
 						var prefix, snapshot *planpb.Expr
 						var original func(*planpb.Expr) *planpb.Expr
-						capture := mockey.Mock(rewriter.RewriteExpr).Origin(&original).To(func(source *planpb.Expr) *planpb.Expr {
+						capture := mockey.Mock(normalization.Normalize).Origin(&original).To(func(source *planpb.Expr) *planpb.Expr {
+							prefixCalls++
 							prefix = original(source)
 							snapshot = proto.CloneOf(prefix)
 							return prefix
@@ -57,10 +59,10 @@ func TestLegacyOmissionScopedParserBoundary(t *testing.T) {
 						configure(legacyEnabled, stage != "disabled")
 						served, err := parser.ParseExpr(helper, wrap(body.input), nil)
 						require.NoError(t, err)
+						require.Equal(t, 1, prefixCalls)
 						require.NotNil(t, prefix)
+						require.True(t, proto.Equal(wantSource, prefix), "scoped body merged before optimization: %v", prefix)
 						require.True(t, proto.Equal(snapshot, prefix))
-						require.NotContains(t, calls, "C01")
-						require.NotContains(t, calls, "C10")
 						if stage == "disabled" {
 							require.Zero(t, observation.attempts)
 						} else {
@@ -70,8 +72,11 @@ func TestLegacyOmissionScopedParserBoundary(t *testing.T) {
 						if stage == "accepted" {
 							require.NoError(t, observation.err)
 							require.Equal(t, 1, observation.validations)
+							require.Same(t, observation.candidate, served)
+							require.NotSame(t, prefix, served)
 							require.True(t, proto.Equal(expected, served), "expected %s; got %s", expected, served)
 						} else {
+							require.Nil(t, observation.candidate)
 							require.Same(t, prefix, served)
 							require.False(t, proto.Equal(expected, served), "fallback must retain unmerged source")
 							require.Zero(t, observation.validations)

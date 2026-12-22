@@ -15,26 +15,6 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// Patches retained visitor rules without bypassing normalization; tests must not run in parallel.
-// Deleted C01–C13 IDs remain dataset labels and create neither patches nor counters.
-func OmitLegacyRulesForTest(t testing.TB, ids ...string) map[string]int {
-	t.Helper()
-	calls := make(map[string]int, len(ids))
-	requested := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if requested[id] {
-			t.Fatalf("duplicate omission %s", id)
-		}
-		requested[id] = true
-		switch id {
-		case "C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09", "C10", "C11", "C12", "C13", "C14", "C16", "C17":
-			continue
-		}
-		t.Fatalf("no isolated omission hook for %s", id)
-	}
-	return calls
-}
-
 // Uses opaque leaves to prevent scalar merging from masking flatten/export behavior.
 // Direct Optimize intentionally supplies an unbalanced input without legacy C18-C21.
 func TestLegacyOmissionTailStructure(t *testing.T) {
@@ -108,12 +88,9 @@ func TestLegacyOmissionScopedCallers(t *testing.T) {
 				if scope == "element_filter" {
 					source = &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{ElementExpr: body}}}
 				}
-				calls := OmitLegacyRulesForTest(t, "C01", "C10")
 				for _, enabled := range []bool{false, true} {
 					result := RewriteExprWithConfig(proto.CloneOf(source), enabled)
 					require.True(t, proto.Equal(source, result))
-					require.NotContains(t, calls, "C01")
-					require.NotContains(t, calls, "C10")
 				}
 			})
 		}

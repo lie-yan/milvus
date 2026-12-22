@@ -55,6 +55,7 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			FieldID: 107, Name: "floats", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, Nullable: true,
 			TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}},
 		},
+		{FieldID: 108, Name: "small_nan", DataType: schemapb.DataType_Float, Nullable: true},
 	}}
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	require.NoError(t, err)
@@ -100,6 +101,8 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		}}},
 	}
 	ctx := context.Background()
+	smallNaN := floatArray(-1, 0, 1, 1, 2, 3, float32(math.NaN()), 0)
+	smallNaN.ValidData = []bool{true, true, true, true, true, true, true, false}
 	_, err = segment.Insert(ctx, &segcore.InsertRequest{
 		RowIDs: []int64{0, 1, 2, 3, 4, 5, 6, 7}, Timestamps: []uint64{1, 1, 1, 1, 1, 1, 1, 1},
 		Record: &segcorepb.InsertRecord{NumRows: 8, FieldsData: []*schemapb.FieldData{
@@ -109,6 +112,7 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			{FieldId: 103, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: items}},
 			{FieldId: 106, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: reals}},
 			{FieldId: 107, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: floats}},
+			{FieldId: 108, Type: schemapb.DataType_Float, Field: &schemapb.FieldData_Scalars{Scalars: smallNaN}},
 			{FieldId: 104, Type: schemapb.DataType_Float, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{
 				ValidData: []bool{true, true, true, true, true, true, true, false},
 				Data:      &schemapb.ScalarField_FloatData{FloatData: &schemapb.FloatArray{Data: []float32{-1, 0, 1, 1, 2, 3, 4, 0}}},
@@ -206,9 +210,49 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			})
 		}
 	}
-	// Isolate narrowing and retained EXISTS residuals from legacy rewriting.
+	// Isolate typed rewrites from legacy rewriting.
 	require.NoError(t, params.Save(native.Key, "false"))
 	require.NoError(t, params.Save(serving.Key, "false"))
+	// Row 6 is NaN for small_nan and f, but 4 for small. Row 7 is NULL.
+	for _, tc := range []struct {
+		field               string
+		trueRows, falseRows []int64
+	}{
+		{"small", []int64{2, 3, 4}, []int64{0, 1, 5, 6}},
+		{"small_nan", []int64{2, 3, 4}, []int64{0, 1, 5, 6}},
+		{"f", []int64{4}, []int64{0, 1, 2, 3, 5, 6}},
+	} {
+		t.Run("finite grouping/"+tc.field, func(t *testing.T) {
+			source, err := planparserv2.ParseExpr(helper, tc.field+" == 1.0 OR "+tc.field+" == 2.0", nil)
+			require.NoError(t, err)
+			require.Equal(t, planpb.BinaryExpr_LogicalOr, source.GetBinaryExpr().GetOp())
+			want, err := planparserv2.ParseExpr(helper, tc.field+" in [1.0, 2.0]", nil)
+			require.NoError(t, err)
+			require.NotNil(t, want.GetTermExpr())
+
+			// NaN literals are invalid parser inputs. Construct the extra equality
+			// directly so native execution also checks the synthetic mixed OR.
+			nan := proto.Clone(source.GetBinaryExpr().GetLeft()).(*planpb.Expr)
+			nan.GetUnaryRangeExpr().Value = &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: math.NaN()}}
+			mixed := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{
+				Op: planpb.BinaryExpr_LogicalOr, Left: source, Right: nan,
+			}}}
+			for name, input := range map[string]*planpb.Expr{"finite": source, "mixed": mixed} {
+				t.Run(name, func(t *testing.T) {
+					before := proto.Clone(input)
+					candidate, err := builtin.Optimize(input, helper, validate)
+					require.NoError(t, err)
+					require.True(t, proto.Equal(before, input))
+					require.True(t, proto.Equal(want, candidate), "want finite IN, got %v", candidate)
+					for _, plan := range []*planpb.Expr{input, candidate} {
+						require.Equal(t, tc.trueRows, retrieveNative(t, collection, segment, plan))
+						negated := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: plan}}}
+						require.Equal(t, tc.falseRows, retrieveNative(t, collection, segment, negated))
+					}
+				})
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name, query         string
 		trueRows, falseRows []int64

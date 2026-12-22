@@ -16,34 +16,33 @@ func integer(v int64) *planpb.GenericValue {
 
 func TestNormalizeTraversal(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		sorted bool
-		wrap   func(*planpb.Expr) *planpb.Expr
-		body   func(*planpb.Expr) *planpb.Expr
+		name string
+		wrap func(*planpb.Expr) *planpb.Expr
+		body func(*planpb.Expr) *planpb.Expr
 	}{
-		{"root", true, func(e *planpb.Expr) *planpb.Expr { return e }, func(e *planpb.Expr) *planpb.Expr { return e }},
-		{"binary", true, func(e *planpb.Expr) *planpb.Expr {
+		{"root", func(e *planpb.Expr) *planpb.Expr { return e }, func(e *planpb.Expr) *planpb.Expr { return e }},
+		{"binary", func(e *planpb.Expr) *planpb.Expr {
 			return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: e, Right: &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}}}}
 		}, func(e *planpb.Expr) *planpb.Expr { return e.GetBinaryExpr().Left }},
-		{"not", true, func(e *planpb.Expr) *planpb.Expr {
+		{"not", func(e *planpb.Expr) *planpb.Expr {
 			return &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: e}}}
 		}, func(e *planpb.Expr) *planpb.Expr { return e.GetUnaryExpr().Child }},
-		{"sampling", true, func(e *planpb.Expr) *planpb.Expr {
+		{"sampling", func(e *planpb.Expr) *planpb.Expr {
 			return &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{Predicate: e}}}
 		}, func(e *planpb.Expr) *planpb.Expr { return e.GetRandomSampleExpr().Predicate }},
-		{"element body", true, func(e *planpb.Expr) *planpb.Expr {
+		{"element body", func(e *planpb.Expr) *planpb.Expr {
 			return &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{ElementExpr: e}}}
 		}, func(e *planpb.Expr) *planpb.Expr { return e.GetElementFilterExpr().ElementExpr }},
-		{"element predicate", true, func(e *planpb.Expr) *planpb.Expr {
+		{"element predicate", func(e *planpb.Expr) *planpb.Expr {
 			return &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{Predicate: e}}}
 		}, func(e *planpb.Expr) *planpb.Expr { return e.GetElementFilterExpr().Predicate }},
-		{"match", false, func(e *planpb.Expr) *planpb.Expr {
+		{"match", func(e *planpb.Expr) *planpb.Expr {
 			return &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{Predicate: e}}}
 		}, func(e *planpb.Expr) *planpb.Expr { return e.GetMatchExpr().Predicate }},
-		{"call", false, func(e *planpb.Expr) *planpb.Expr {
+		{"call", func(e *planpb.Expr) *planpb.Expr {
 			return &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionParameters: []*planpb.Expr{e}}}}
 		}, func(e *planpb.Expr) *planpb.Expr { return e.GetCallExpr().FunctionParameters[0] }},
-		{"arithmetic", false, func(e *planpb.Expr) *planpb.Expr {
+		{"arithmetic", func(e *planpb.Expr) *planpb.Expr {
 			return &planpb.Expr{Expr: &planpb.Expr_BinaryArithExpr{BinaryArithExpr: &planpb.BinaryArithExpr{Left: e}}}
 		}, func(e *planpb.Expr) *planpb.Expr { return e.GetBinaryArithExpr().Left }},
 	} {
@@ -56,10 +55,7 @@ func TestNormalizeTraversal(t *testing.T) {
 			require.Equal(t, planpb.BinaryExpr_LogicalOr, split.Op)
 			term := split.Left.GetTermExpr()
 			require.NotNil(t, term)
-			expected := []*planpb.GenericValue{integer(3), integer(1), integer(3)}
-			if tc.sorted {
-				expected = []*planpb.GenericValue{integer(1), integer(3)}
-			}
+			expected := []*planpb.GenericValue{integer(1), integer(3)}
 			require.True(t, proto.Equal(&planpb.TermExpr{ColumnInfo: column, Values: expected}, term))
 			require.Equal(t, "a", split.Right.GetUnaryRangeExpr().Value.GetStringVal())
 			require.Same(t, column, split.Right.GetUnaryRangeExpr().ColumnInfo)
@@ -143,4 +139,22 @@ func TestNormalizeNegatedEqualities(t *testing.T) {
 		require.NotNil(t, unary)
 		require.Equal(t, planpb.UnaryExpr_Not, unary.GetOp())
 	})
+}
+
+func TestNormalizePreservesInFieldValues(t *testing.T) {
+	term := newTermExpr(&planpb.ColumnInfo{DataType: schemapb.DataType_Array}, []*planpb.GenericValue{integer(3), integer(1), integer(3)})
+	term.GetTermExpr().IsInField = true
+	before := proto.Clone(term)
+	require.True(t, proto.Equal(before, Normalize(term)))
+
+	// Whole-array lowering also skips scalar values. Use a JSON path to isolate
+	// the IsInField guard from that independent early return.
+	column := &planpb.ColumnInfo{DataType: schemapb.DataType_JSON, NestedPath: []string{"items"}}
+	ordinary := newTermExpr(column, []*planpb.GenericValue{integer(3), integer(1), integer(3)})
+	inField := proto.Clone(ordinary).(*planpb.Expr)
+	inField.GetTermExpr().IsInField = true
+	snapshot := proto.Clone(inField)
+	want := newTermExpr(column, []*planpb.GenericValue{integer(1), integer(3)})
+	require.True(t, proto.Equal(want, Normalize(ordinary)), "ordinary membership must sort and deduplicate")
+	require.True(t, proto.Equal(snapshot, Normalize(inField)), "IsInField must preserve order and duplicates")
 }

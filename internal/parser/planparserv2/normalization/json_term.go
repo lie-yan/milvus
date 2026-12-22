@@ -69,6 +69,7 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 	}
 
 	if columnInfo.GetDataType() != schemapb.DataType_JSON {
+		term.Values = sortValues(term.Values)
 		return original
 	}
 
@@ -83,6 +84,7 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 	// executor.
 	if len(buckets) == 1 {
 		if _, hasArrays := buckets["array"]; !hasArrays {
+			term.Values = sortValues(term.Values)
 			return original
 		}
 	}
@@ -104,7 +106,7 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 			parts = append(parts, newUnaryRangeExpr(
 				term.GetColumnInfo(), planpb.OpType_Equal, values[0]))
 		} else {
-			parts = append(parts, newTermExpr(term.GetColumnInfo(), values))
+			parts = append(parts, newTermExpr(term.GetColumnInfo(), sortValues(values)))
 		}
 	}
 
@@ -120,7 +122,7 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 			}
 		}
 		if !known && len(values) > 0 {
-			parts = append(parts, newTermExpr(term.GetColumnInfo(), values))
+			parts = append(parts, newTermExpr(term.GetColumnInfo(), sortValues(values)))
 		}
 	}
 

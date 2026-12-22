@@ -61,12 +61,6 @@ func omissionDomainMerge(t *testing.T, source *planpb.Expr, schema *typeutil.Sch
 	return result, changed
 }
 
-func scalarOmissionGroups() map[string][]string {
-	discrete := []string{"C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08"}
-	ranges := []string{"C09", "C10", "C11", "C12", "C13"}
-	return map[string][]string{"discrete": discrete, "range": ranges, "all": append(append([]string{}, discrete...), ranges...)}
-}
-
 // ---------------------------------------------------------------------------
 // Three-valued oracle
 //
@@ -1095,6 +1089,9 @@ func countScopePredicate(root, needle *planpb.Expr) int {
 func checkFloatingLogicalStages(t *testing.T, source *planpb.Expr, schema *typeutil.SchemaHelper, rows []oracleRow, want []tri, singleColumn bool) map[string]*planpb.Expr {
 	t.Helper()
 	snapshot := proto.Clone(source)
+	wire := proto.MarshalOptions{Deterministic: true}
+	before, err := wire.Marshal(snapshot)
+	require.NoError(t, err)
 	context := runtime.SharedFunctionContext()
 	root, err := translation.NewTranslator(schema, context).FromExpr(source, nil)
 	require.NoError(t, err)
@@ -1171,6 +1168,10 @@ func checkFloatingLogicalStages(t *testing.T, source *planpb.Expr, schema *typeu
 		}
 	}
 	require.True(t, proto.Equal(snapshot, source), "attempt mutated source")
+	// proto.Equal treats all NaN payloads as equal.
+	after, err := wire.Marshal(source)
+	require.NoError(t, err)
+	require.Equal(t, before, after, "attempt changed the source encoding")
 	return outputs
 }
 
