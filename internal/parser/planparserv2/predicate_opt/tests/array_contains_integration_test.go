@@ -1,4 +1,4 @@
-package rewriter_test
+package tests
 
 import (
 	"testing"
@@ -7,7 +7,7 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
+	pt "github.com/milvus-io/milvus/internal/parser/planparserv2/internal/predicatetest"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
@@ -110,10 +110,14 @@ func TestRewriteArrayContainsKeepsColumnsAndOtherPredicatesSeparate(t *testing.T
 			`array_contains(ArrayFloat, 2.5)`, nil)
 	require.NoError(t, err)
 
+	residual, err := parser.ParseExpr(helper, "ArrayInt[0] > 10", nil)
+	require.NoError(t, err)
+	require.NotNil(t, residual.GetUnaryRangeExpr())
+	require.Equal(t, 1, pt.CountEqual(expr, residual), "the indexed range must survive grouping unchanged")
 	containsByField := make(map[int64]*planpb.JSONContainsExpr)
 	var containsCount int
 	var rangeCount int
-	walkExpr(expr, func(current *planpb.Expr) {
+	pt.WalkLogical(expr, func(current *planpb.Expr) {
 		if contains := current.GetJsonContainsExpr(); contains != nil {
 			containsCount++
 			containsByField[contains.GetColumnInfo().GetFieldId()] = contains
@@ -155,7 +159,7 @@ func TestRewriteArrayContainsColumnVariants(t *testing.T) {
 		// Element-level containment is opaque to typed grouping and stays unmerged.
 		require.NotNil(t, expr.GetBinaryExpr())
 		var containsCount, containsAllCount int
-		walkExpr(expr, func(current *planpb.Expr) {
+		pt.WalkLogical(expr, func(current *planpb.Expr) {
 			contains := current.GetJsonContainsExpr()
 			if contains == nil {
 				return
@@ -201,7 +205,7 @@ func TestRewriteArrayContainsDoesNotMergeJSONColumns(t *testing.T) {
 
 	var containsCount int
 	var containsAnyCount int
-	walkExpr(expr, func(current *planpb.Expr) {
+	pt.WalkLogical(expr, func(current *planpb.Expr) {
 		contains := current.GetJsonContainsExpr()
 		if contains == nil {
 			return
@@ -216,55 +220,6 @@ func TestRewriteArrayContainsDoesNotMergeJSONColumns(t *testing.T) {
 	})
 	require.Equal(t, 2, containsCount)
 	require.Zero(t, containsAnyCount)
-}
-
-func TestRewriteArrayContainsDisabledKeepsOriginalTree(t *testing.T) {
-	column := &planpb.ColumnInfo{
-		FieldId:     201,
-		DataType:    schemapb.DataType_Array,
-		ElementType: schemapb.DataType_Int64,
-	}
-	input := &planpb.Expr{
-		Expr: &planpb.Expr_BinaryExpr{
-			BinaryExpr: &planpb.BinaryExpr{
-				Left:  arrayContainsIntegrationExpr(column, 1),
-				Right: arrayContainsIntegrationExpr(column, 2),
-				Op:    planpb.BinaryExpr_LogicalOr,
-			},
-		},
-	}
-
-	result := rewriter.RewriteExprWithConfig(input, false)
-	require.NotNil(t, result.GetBinaryExpr())
-	var containsCount int
-	var containsAnyCount int
-	walkExpr(result, func(current *planpb.Expr) {
-		contains := current.GetJsonContainsExpr()
-		if contains == nil {
-			return
-		}
-		if contains.GetOp() == planpb.JSONContainsExpr_Contains {
-			containsCount++
-		}
-		if contains.GetOp() == planpb.JSONContainsExpr_ContainsAny {
-			containsAnyCount++
-		}
-	})
-	require.Equal(t, 2, containsCount)
-	require.Zero(t, containsAnyCount)
-}
-
-func arrayContainsIntegrationExpr(column *planpb.ColumnInfo, value int64) *planpb.Expr {
-	return &planpb.Expr{
-		Expr: &planpb.Expr_JsonContainsExpr{
-			JsonContainsExpr: &planpb.JSONContainsExpr{
-				ColumnInfo:       column,
-				Elements:         []*planpb.GenericValue{{Val: &planpb.GenericValue_Int64Val{Int64Val: value}}},
-				Op:               planpb.JSONContainsExpr_Contains,
-				ElementsSameType: true,
-			},
-		},
-	}
 }
 
 func arrayContainsIntegrationIntValues(values []*planpb.GenericValue) []int64 {

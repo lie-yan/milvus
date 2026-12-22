@@ -1,4 +1,4 @@
-package rewriter_test
+package tests
 
 import (
 	"math"
@@ -8,8 +8,10 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/exprutil"
+	pt "github.com/milvus-io/milvus/internal/parser/planparserv2/internal/predicatetest"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
 	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
@@ -89,30 +91,12 @@ func edgeTestLogical(op planpb.BinaryExpr_BinaryOp, left, right *planpb.Expr) *p
 	}
 }
 
-func edgeTestCountBinaryRanges(expr *planpb.Expr) int {
-	if expr == nil {
-		return 0
-	}
-	if expr.GetBinaryRangeExpr() != nil {
-		return 1
-	}
-	if binary := expr.GetBinaryExpr(); binary != nil {
-		return edgeTestCountBinaryRanges(binary.GetLeft()) + edgeTestCountBinaryRanges(binary.GetRight())
-	}
-	return 0
-}
-
-func edgeTestCountUnaryRanges(expr *planpb.Expr) int {
-	if expr == nil {
-		return 0
-	}
-	if expr.GetUnaryRangeExpr() != nil {
-		return 1
-	}
-	if binary := expr.GetBinaryExpr(); binary != nil {
-		return edgeTestCountUnaryRanges(binary.GetLeft()) + edgeTestCountUnaryRanges(binary.GetRight())
-	}
-	return 0
+// Normalization does not merge native comparisons. Check this separately from
+// typed admission: a refusal and a successful opaque round trip are different.
+func requireUnmerged(t *testing.T, source *planpb.Expr) {
+	t.Helper()
+	got := normalization.Normalize(proto.CloneOf(source))
+	require.True(t, proto.Equal(source, got), "want %v, got %v", source, got)
 }
 
 func TestRewrite_JSONBinaryRangeMixedBoundTypesSkipMerge(t *testing.T) {
@@ -147,12 +131,9 @@ func TestRewrite_JSONBinaryRangeMixedBoundTypesSkipMerge(t *testing.T) {
 						left, right = mixed, numeric
 					}
 
-					result := rewriter.RewriteExprWithConfig(edgeTestLogical(logicalOp.op, left, right), true)
-
-					binary := result.GetBinaryExpr()
-					require.NotNil(t, binary)
-					require.Equal(t, logicalOp.op, binary.GetOp())
-					require.Equal(t, 2, edgeTestCountBinaryRanges(result))
+					source := edgeTestLogical(logicalOp.op, left, right)
+					requireUnmerged(t, source)
+					requireRefusal(t, source, rangeUnionSchema(t, column), "import")
 				})
 			}
 		}
@@ -167,7 +148,7 @@ func TestRewrite_JSONBinaryRangeMixedNumericBounds(t *testing.T) {
 
 		source := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, left, right)
 		snapshot := proto.CloneOf(source)
-		result := rewriter.RewriteExprWithConfig(source, true)
+		result := normalization.Normalize(proto.CloneOf(source))
 		require.True(t, proto.Equal(snapshot, result), "operator, bounds and column descriptors must survive")
 		got, err := builtin.Optimize(result, rangeUnionSchema(t, column), func(*planpb.Expr) error { return nil })
 		require.NoError(t, err)
@@ -175,12 +156,12 @@ func TestRewrite_JSONBinaryRangeMixedNumericBounds(t *testing.T) {
 			edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestFloatValue(2.5)),
 			edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(4)))
 		require.True(t, proto.Equal(want, got), "want %s, got %s", want, got)
-		rows := []oracleRow{{}, {101: map[string]any{}}}
+		rows := []pt.Row{{}, {101: map[string]any{}}}
 		for _, value := range []any{nil, "a", true, int64(1), 1.5, 2.5, int64(3), 3.5, int64(4), int64(5), 5.5, int64(6), math.NaN()} {
-			rows = append(rows, oracleRow{101: map[string]any{"value": value}})
+			rows = append(rows, pt.Row{101: map[string]any{"value": value}})
 		}
-		requireSameThreeValued(t, source, got, rows, "mixed numeric range")
-		requireSameThreeValued(t, notExpr(source), notExpr(got), rows, "NOT mixed numeric range")
+		pt.RequireSameThreeValued(t, source, got, rows, "mixed numeric range")
+		pt.RequireSameThreeValued(t, pt.Negate(source), pt.Negate(got), rows, "NOT mixed numeric range")
 	})
 
 	t.Run("or", func(t *testing.T) {
@@ -190,7 +171,7 @@ func TestRewrite_JSONBinaryRangeMixedNumericBounds(t *testing.T) {
 
 		source := edgeTestLogical(planpb.BinaryExpr_LogicalOr, left, right)
 		snapshot := proto.CloneOf(source)
-		result := rewriter.RewriteExprWithConfig(source, true)
+		result := normalization.Normalize(proto.CloneOf(source))
 		require.True(t, proto.Equal(snapshot, result), "operator, bounds and column descriptors must survive")
 		got, err := builtin.Optimize(result, rangeUnionSchema(t, column), func(*planpb.Expr) error { return nil })
 		require.NoError(t, err)
@@ -198,12 +179,12 @@ func TestRewrite_JSONBinaryRangeMixedNumericBounds(t *testing.T) {
 			edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestIntValue(1)),
 			edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestIntValue(5)))
 		require.True(t, proto.Equal(want, got), "want %s, got %s", want, got)
-		rows := []oracleRow{{}, {101: map[string]any{}}}
+		rows := []pt.Row{{}, {101: map[string]any{}}}
 		for _, value := range []any{nil, "a", true, int64(1), 1.5, 2.5, int64(3), 3.5, int64(4), int64(5), 5.5, int64(6), math.NaN()} {
-			rows = append(rows, oracleRow{101: map[string]any{"value": value}})
+			rows = append(rows, pt.Row{101: map[string]any{"value": value}})
 		}
-		requireSameThreeValued(t, source, got, rows, "mixed numeric range")
-		requireSameThreeValued(t, notExpr(source), notExpr(got), rows, "NOT mixed numeric range")
+		pt.RequireSameThreeValued(t, source, got, rows, "mixed numeric range")
+		pt.RequireSameThreeValued(t, pt.Negate(source), pt.Negate(got), rows, "NOT mixed numeric range")
 	})
 }
 
@@ -239,12 +220,19 @@ func TestRewrite_NaNUnaryRangeSkipsMerge(t *testing.T) {
 						left, right = nanRange, finiteRange
 					}
 
-					result := rewriter.RewriteExprWithConfig(edgeTestLogical(logicalOp.op, left, right), true)
-
-					binary := result.GetBinaryExpr()
-					require.NotNil(t, binary)
-					require.Equal(t, logicalOp.op, binary.GetOp())
-					require.Equal(t, 2, edgeTestCountUnaryRanges(result))
+					source := edgeTestLogical(logicalOp.op, left, right)
+					requireUnmerged(t, source)
+					schema := rangeUnionSchema(t, column)
+					if column.DataType == schemapb.DataType_JSON {
+						requireRefusal(t, source, schema, "import")
+						return
+					}
+					result := optimizeChecked(t, source, schema)
+					if logicalOp.op == planpb.BinaryExpr_LogicalAnd {
+						require.True(t, isPlanFalse(result), "got %v", result)
+					} else {
+						require.True(t, proto.Equal(finiteRange, result), "got %v", result)
+					}
 				})
 			}
 		}
@@ -283,12 +271,33 @@ func TestRewrite_NaNBinaryRangeSkipsMerge(t *testing.T) {
 						left, right = nanRange, finiteRange
 					}
 
-					result := rewriter.RewriteExprWithConfig(edgeTestLogical(logicalOp.op, left, right), true)
-
-					binary := result.GetBinaryExpr()
-					require.NotNil(t, binary)
-					require.Equal(t, logicalOp.op, binary.GetOp())
-					require.Equal(t, 2, edgeTestCountBinaryRanges(result))
+					source := edgeTestLogical(logicalOp.op, left, right)
+					requireUnmerged(t, source)
+					schema := rangeUnionSchema(t, column)
+					if column.DataType == schemapb.DataType_JSON {
+						requireRefusal(t, source, schema, "import")
+						return
+					}
+					result := optimizeChecked(t, source, schema)
+					// A native-only NaN interval stays opaque. The finite interval expands.
+					lower := edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, edgeTestFloatValue(2))
+					upper := edgeTestUnaryRange(column, planpb.OpType_LessEqual, edgeTestFloatValue(4))
+					expected := []*planpb.Expr{edgeTestLogical(planpb.BinaryExpr_LogicalAnd, lower, upper)}
+					if logicalOp.op == planpb.BinaryExpr_LogicalAnd {
+						expected = []*planpb.Expr{lower, upper}
+					}
+					if nanFirst {
+						expected = append([]*planpb.Expr{nanRange}, expected...)
+					} else {
+						expected = append(expected, nanRange)
+					}
+					require.NotNil(t, result.GetBinaryExpr())
+					require.Equal(t, logicalOp.op, result.GetBinaryExpr().Op)
+					parts := exprutil.FlattenLogicalExpr(result.GetBinaryExpr())
+					require.Len(t, parts, len(expected))
+					for i, want := range expected {
+						require.True(t, proto.Equal(want, parts[i]), "operand %d: want %v got %v", i, want, parts[i])
+					}
 				})
 			}
 		}
@@ -319,13 +328,78 @@ func TestRewrite_NaNInWithRangeSkipsOptimization(t *testing.T) {
 			term := edgeTestTerm(column, termValues...)
 			rangeExpr := edgeTestUnaryRange(column, planpb.OpType_GreaterEqual, rangeValue)
 
-			result := rewriter.RewriteExprWithConfig(edgeTestLogical(planpb.BinaryExpr_LogicalAnd, term, rangeExpr), true)
+			source := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, term, rangeExpr)
+			want := source
+			if testcase.nanInTerm {
+				// Mandatory preparation sorts NaN last but cannot remove it.
+				want = edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestTerm(column, edgeTestFloatValue(2), edgeTestFloatValue(math.NaN())), rangeExpr)
+			}
+			prepared := normalization.Normalize(proto.CloneOf(source))
+			require.True(t, proto.Equal(want, prepared), "want %v, got %v", want, prepared)
+			schema := rangeUnionSchema(t, column)
+			switch {
+			case testcase.nanInTerm:
+				requireRefusal(t, prepared, schema, "export")
+			case testcase.dataType == schemapb.DataType_JSON:
+				requireRefusal(t, source, schema, "import")
+			default:
+				require.True(t, isPlanFalse(optimizeChecked(t, source, schema)))
+			}
+		})
+	}
+}
 
-			binary := result.GetBinaryExpr()
-			require.NotNil(t, binary)
-			require.Equal(t, planpb.BinaryExpr_LogicalAnd, binary.GetOp())
-			require.NotNil(t, findTermExpr(result))
-			require.NotNil(t, findUnaryRangeExpr(result, planpb.OpType_GreaterEqual))
+func TestFloat32MembershipAndElementDomain(t *testing.T) {
+	t.Run("indexed ARRAY<FLOAT> IN with NotEqual is not dropped via float64 mismatch", func(t *testing.T) {
+		col := &planpb.ColumnInfo{FieldId: 201, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, NestedPath: []string{"0"}}
+		term := edgeTestTerm(col, edgeTestFloatValue(1), edgeTestFloatValue(1.00000001))
+		ne := edgeTestUnaryRange(col, planpb.OpType_NotEqual, edgeTestFloatValue(1))
+		source := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, term, ne)
+		requireUnmerged(t, source)
+		got := optimizeChecked(t, source, rangeUnionSchema(t, col))
+		// Narrowing collapses the term to equality but a missing index prevents
+		// replacing the entire conjunction with a valid FALSE.
+		want := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestUnaryRange(col, planpb.OpType_Equal, edgeTestFloatValue(1)), ne)
+		require.True(t, proto.Equal(want, got), "want %v, got %v", want, got)
+	})
+	t.Run("element cover excludes stored NaN", func(t *testing.T) {
+		col := &planpb.ColumnInfo{FieldId: 401, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, IsElementLevel: true}
+		cmp := func(op planpb.OpType) *planpb.Expr { return edgeTestUnaryRange(col, op, edgeTestFloatValue(0)) }
+		cover := edgeTestLogical(planpb.BinaryExpr_LogicalOr, cmp(planpb.OpType_LessThan),
+			edgeTestLogical(planpb.BinaryExpr_LogicalOr, cmp(planpb.OpType_Equal), cmp(planpb.OpType_GreaterThan)))
+		match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchAny, Predicate: cover}}}
+		got := optimizeChecked(t, match, rangeUnionSchema(t, col)).GetMatchExpr()
+		require.NotNil(t, got)
+		require.Equal(t, "items", got.StructName)
+		require.Equal(t, planpb.MatchType_MatchAny, got.MatchType)
+		require.NotNil(t, got.Predicate)
+		require.Nil(t, got.Predicate.GetAlwaysTrueExpr())
+	})
+}
+
+func TestRewrite_NaNNotGroupedIntoTermExpr(t *testing.T) {
+	col := edgeTestRangeColumn(schemapb.DataType_Float)
+	col.FieldId = 104
+	schema := rangeUnionSchema(t, col)
+	eq := func(v float64) *planpb.Expr {
+		return edgeTestUnaryRange(col, planpb.OpType_Equal, edgeTestFloatValue(v))
+	}
+	ne := func(v float64) *planpb.Expr {
+		return edgeTestUnaryRange(col, planpb.OpType_NotEqual, edgeTestFloatValue(v))
+	}
+	or := planpb.BinaryExpr_LogicalOr
+	for _, tc := range []struct {
+		name        string
+		input, want *planpb.Expr
+	}{
+		{"OR equal with NaN is not merged into TermExpr", edgeTestLogical(or, eq(1), eq(math.NaN())), eq(1)},
+		{"OR groups only finite comparisons", edgeTestLogical(or, edgeTestLogical(or, eq(1), eq(2)), eq(math.NaN())), edgeTestTerm(col, edgeTestFloatValue(1), edgeTestFloatValue(2))},
+		{"AND not-equal with NaN is not merged into NOT TermExpr", edgeTestLogical(planpb.BinaryExpr_LogicalAnd, ne(1), ne(math.NaN())), ne(1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireUnmerged(t, tc.input)
+			got := optimizeChecked(t, tc.input, schema)
+			require.True(t, proto.Equal(tc.want, got), "want %v, got %v", tc.want, got)
 		})
 	}
 }

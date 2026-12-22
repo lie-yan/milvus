@@ -1,0 +1,53 @@
+package normalization
+
+import (
+	"testing"
+
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+)
+
+func TestNormalizeJSONMembership(t *testing.T) {
+	col := &planpb.ColumnInfo{FieldId: 102, DataType: schemapb.DataType_JSON, NestedPath: []string{"v"}}
+	eq := func(v *planpb.GenericValue) *planpb.Expr { return comparison(col, planpb.OpType_Equal, v) }
+	or := planpb.BinaryExpr_LogicalOr
+	mixed := logical(or, logical(or, eq(boolean(true)), intTerm(col, 1, 2)), logical(or, eq(floating(2.5)), term(col, text("3"), text("4"))))
+	a := arrayLiteral(schemapb.DataType_Int64, integer(1), integer(2))
+	b := arrayLiteral(schemapb.DataType_Int64, integer(3), integer(4))
+	call := func(e *planpb.Expr) *planpb.Expr {
+		return &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "test", FunctionParameters: []*planpb.Expr{e}}}}
+	}
+	split := logical(or, eq(integer(1)), eq(text("1")))
+	for _, tc := range []struct {
+		name        string
+		input, want *planpb.Expr
+	}{
+		{"mixed", term(col, integer(1), integer(2), text("3"), text("4"), boolean(true), floating(2.5)), mixed},
+		{"permuted", term(col, text("4"), floating(2.5), boolean(true), text("3"), integer(2), integer(1)), mixed},
+		{"not", negate(term(col, integer(1), integer(2), text("3"))), negate(logical(or, intTerm(col, 1, 2), eq(text("3"))))},
+		{"distinct kinds", term(col, integer(1), text("1")), split},
+		{"call", call(term(col, integer(1), text("1"))), call(split)},
+		{"large integer", term(col, integer(9007199254740993), floating(1.5)), logical(or, eq(integer(9007199254740993)), eq(floating(1.5)))},
+		{"arrays", term(col, a, b), logical(or, eq(a), eq(b))},
+	} {
+		t.Run(tc.name, func(t *testing.T) { requireNormalized(t, tc.input, tc.want) })
+	}
+}
+
+func TestNormalizeMixedConjunction(t *testing.T) {
+	x := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64}
+	j := &planpb.ColumnInfo{FieldId: 103, DataType: schemapb.DataType_JSON, NestedPath: []string{"k"}}
+	a := &planpb.ColumnInfo{FieldId: 104, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64}
+	eq, or := planpb.OpType_Equal, planpb.BinaryExpr_LogicalOr
+	conjunction := func(l, m, r *planpb.Expr) *planpb.Expr {
+		return logical(planpb.BinaryExpr_LogicalAnd, logical(planpb.BinaryExpr_LogicalAnd, l, m), r)
+	}
+	jsonTerm := term(j, integer(1), text("v"))
+	split := logical(or, comparison(j, eq, integer(1)), comparison(j, eq, text("v")))
+	empty, one := arrayLiteral(a.ElementType), arrayLiteral(a.ElementType, integer(1))
+	scalar := logical(or, comparison(x, eq, integer(1)), comparison(x, eq, integer(3)))
+	requireNormalized(t, conjunction(scalar, jsonTerm, comparison(a, eq, empty)),
+		conjunction(scalar, split, lengthZero(a, eq)))
+	requireNormalized(t, conjunction(intTerm(x, 3, 1, 3), jsonTerm, term(a, empty, one)),
+		conjunction(intTerm(x, 1, 3), split, logical(or, lengthZero(a, eq), comparison(a, eq, one))))
+}

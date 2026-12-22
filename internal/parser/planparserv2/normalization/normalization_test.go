@@ -1,6 +1,7 @@
 package normalization
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -157,4 +158,75 @@ func TestNormalizePreservesInFieldValues(t *testing.T) {
 	want := newTermExpr(column, []*planpb.GenericValue{integer(1), integer(3)})
 	require.True(t, proto.Equal(want, Normalize(ordinary)), "ordinary membership must sort and deduplicate")
 	require.True(t, proto.Equal(snapshot, Normalize(inField)), "IsInField must preserve order and duplicates")
+}
+
+func requireNormalized(t *testing.T, input, want *planpb.Expr) {
+	t.Helper()
+	got := Normalize(proto.CloneOf(input))
+	require.True(t, proto.Equal(want, got), "input: %v\nwant: %v\ngot: %v", input, want, got)
+}
+
+func logical(op planpb.BinaryExpr_BinaryOp, left, right *planpb.Expr) *planpb.Expr {
+	return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: op, Left: left, Right: right}}}
+}
+
+func negate(child *planpb.Expr) *planpb.Expr {
+	return &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: child}}}
+}
+
+func predicateConstant(v bool) *planpb.Expr {
+	truth := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
+	if !v {
+		return negate(truth)
+	}
+	return truth
+}
+
+func boolLiteral(v bool) *planpb.Expr {
+	return &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: boolean(v)}}}
+}
+
+func TestNormalizeLogicalConstants(t *testing.T) {
+	x := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64}
+	gt := comparison(x, planpb.OpType_GreaterThan, integer(10))
+	nullable := comparison(&planpb.ColumnInfo{FieldId: 102, DataType: schemapb.DataType_Int64, Nullable: true}, planpb.OpType_GreaterThan, integer(5))
+	exists := &planpb.Expr{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: &planpb.ColumnInfo{FieldId: 103, DataType: schemapb.DataType_JSON, NestedPath: []string{"k"}}}}}
+	for _, v := range []bool{false, true} {
+		c := predicateConstant(v)
+		requireNormalized(t, boolLiteral(v), c)
+		for _, op := range []planpb.BinaryExpr_BinaryOp{planpb.BinaryExpr_LogicalAnd, planpb.BinaryExpr_LogicalOr} {
+			t.Run(fmt.Sprintf("%s/%t", op, v), func(t *testing.T) {
+				requireNormalized(t, logical(op, gt, boolLiteral(v)), logical(op, gt, c))
+				// Folding nullable or opaque operands belongs to optional optimization.
+				for _, input := range []*planpb.Expr{logical(op, c, nullable), logical(op, nullable, c), logical(op, c, exists)} {
+					requireNormalized(t, input, input)
+				}
+			})
+		}
+		atom := comparison(x, planpb.OpType_GreaterThan, integer(5))
+		for _, left := range []*planpb.Expr{boolLiteral(v), c} {
+			requireNormalized(t, logical(planpb.BinaryExpr_LogicalAnd, left, atom), logical(planpb.BinaryExpr_LogicalAnd, c, atom))
+		}
+	}
+	requireNormalized(t, negate(boolLiteral(true)), predicateConstant(false))
+	call := &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "dummy_fn", FunctionParameters: []*planpb.Expr{boolLiteral(true)}}}}
+	requireNormalized(t, call, call)
+}
+
+func TestNormalizeWrappedPredicates(t *testing.T) {
+	col := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64}
+	sample := func(e *planpb.Expr) *planpb.Expr {
+		return &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.5, Predicate: e}}}
+	}
+	filter := func(e, p *planpb.Expr) *planpb.Expr {
+		return &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{ElementExpr: e, Predicate: p}}}
+	}
+	match := func(e *planpb.Expr) *planpb.Expr {
+		return &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "s", MatchType: planpb.MatchType_MatchAny, Predicate: e}}}
+	}
+	requireNormalized(t, sample(intTerm(col, 3, 1, 2, 2)), sample(intTerm(col, 1, 2, 3)))
+	requireNormalized(t, filter(intTerm(col, 6, 4, 5), intTerm(col, 9, 7, 8)), filter(intTerm(col, 4, 5, 6), intTerm(col, 7, 8, 9)))
+	element := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, IsElementLevel: true}
+	requireNormalized(t, match(logical(planpb.BinaryExpr_LogicalAnd, intTerm(element, 3, 1, 2), boolLiteral(true))),
+		match(logical(planpb.BinaryExpr_LogicalAnd, intTerm(element, 1, 2, 3), predicateConstant(true))))
 }

@@ -1,24 +1,24 @@
-package rewriter_test
+package tests
 
 import (
 	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	pt "github.com/milvus-io/milvus/internal/parser/planparserv2/internal/predicatetest"
 	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-func TestLegacyOmissionFactoringOr_Cases(t *testing.T) {
-	helper := buildSchemaHelperForCommonFactor(t)
-	rows := commonFactorRows()
+func TestFactoringOr_Cases(t *testing.T) {
+	helper := pt.FactorSchema(t)
+	rows := pt.FactorRows()
 
 	cases := []struct {
 		name string
@@ -30,6 +30,7 @@ func TestLegacyOmissionFactoringOr_Cases(t *testing.T) {
 		// must appear in the rewritten input.
 		atom      string
 		atomCount int
+		refused   bool
 	}{
 		{
 			name: "partial sharing with a plain disjunct",
@@ -98,7 +99,7 @@ func TestLegacyOmissionFactoringOr_Cases(t *testing.T) {
 		{
 			name: "binary range factor",
 			expr: `(50 < price < 200 and rating > 4) or (50 < price < 200 and tenant == 8)`,
-			want: `50 < price < 200 and (rating > 4 or tenant == 8)`,
+			want: `(price > 50 and price < 200) and (rating > 4 or tenant == 8)`,
 		},
 		{
 			name:      "binary range inclusivity differs",
@@ -179,6 +180,7 @@ func TestLegacyOmissionFactoringOr_Cases(t *testing.T) {
 		},
 		{
 			name:      "like is not a factor",
+			refused:   true,
 			expr:      `(name like "a%" and tenant == 7) or (name like "a%" and rating > 4)`,
 			atom:      `name like "a%"`,
 			atomCount: 2,
@@ -205,27 +207,27 @@ func TestLegacyOmissionFactoringOr_Cases(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			original := parseRaw(t, helper, c.expr)
-			got := rewriteClone(t, original, true, c.name == "like is not a factor")
-			requireSameThreeValued(t, original, got, rows, c.expr)
+			original := pt.ParseRaw(t, helper, c.expr)
+			got := optimizeFactoring(t, original, c.refused)
+			pt.RequireSameThreeValued(t, original, got, rows, c.expr)
 
-			again := rewriteClone(t, got, true, c.name == "like is not a factor")
-			requireSameThreeValued(t, original, again, rows, c.expr+" second pass")
+			again := optimizeFactoring(t, got, c.refused)
+			pt.RequireSameThreeValued(t, original, again, rows, c.expr+" second pass")
 
 			if c.want != "" {
-				want := rewriteClone(t, parseRaw(t, helper, c.want), true)
+				want := prepareFactoring(pt.ParseRaw(t, helper, c.want))
 				require.True(t, factoringShape(t, want) == factoringShape(t, got), "want:\n%v\ngot:\n%v", want, got)
 			}
 			if c.atom != "" {
-				atom := rewriteClone(t, parseRaw(t, helper, c.atom), true, c.name == "like is not a factor")
-				require.Equal(t, c.atomCount, countEqual(got, atom), "atom %q in %v", c.atom, got)
+				atom := optimizeFactoring(t, pt.ParseRaw(t, helper, c.atom), c.refused)
+				require.Equal(t, c.atomCount, pt.CountEqual(got, atom), "atom %q in %v", c.atom, got)
 			}
 		})
 	}
 }
 
-func TestLegacyOmissionFactoringOr_UnsupportedColumnsAndExpressions(t *testing.T) {
-	helper := buildSchemaHelperForCommonFactor(t)
+func TestFactoringOr_UnsupportedColumnsAndExpressions(t *testing.T) {
+	helper := pt.FactorSchema(t)
 	cases := []struct {
 		expr string
 		atom string
@@ -241,16 +243,16 @@ func TestLegacyOmissionFactoringOr_UnsupportedColumnsAndExpressions(t *testing.T
 	// JSON paths and indexed arrays import successfully but remain ineligible as common factors.
 	for _, c := range cases {
 		t.Run(c.expr, func(t *testing.T) {
-			original := parseRaw(t, helper, c.expr)
-			got := rewriteClone(t, original, true)
-			atom := rewriteClone(t, parseRaw(t, helper, c.atom), true)
-			require.Equal(t, 2, countEqual(got, atom), "unsupported predicate must stay in every branch: %v", got)
+			original := pt.ParseRaw(t, helper, c.expr)
+			got := optimizeFactoring(t, original, false)
+			atom := optimizeFactoring(t, pt.ParseRaw(t, helper, c.atom), false)
+			require.Equal(t, 2, pt.CountEqual(got, atom), "unsupported predicate must stay in every branch: %v", got)
 			require.Equal(t, planpb.BinaryExpr_LogicalOr, got.GetBinaryExpr().GetOp())
 		})
 	}
 }
 
-func TestLegacyOmissionFactoringOr_MatchExprScope(t *testing.T) {
+func TestFactoringOr_MatchExprScope(t *testing.T) {
 	col := func(id int64) *planpb.ColumnInfo {
 		c := &planpb.ColumnInfo{FieldId: id, DataType: schemapb.DataType_Int64, Nullable: true}
 		if id >= 100 {
@@ -294,12 +296,12 @@ func TestLegacyOmissionFactoringOr_MatchExprScope(t *testing.T) {
 	require.True(t, proto.Equal(expectedBody, gotMatch.Predicate), "got %v", gotMatch.Predicate)
 	require.Equal(t, "s", gotMatch.StructName)
 	require.Equal(t, planpb.MatchType_MatchAll, gotMatch.MatchType)
-	require.Equal(t, 1, countEqual(got, eqI64(col(1), 7)))
-	require.Equal(t, 1, countEqual(gotMatch.Predicate, eqI64(col(101), 7)))
+	require.Equal(t, 1, pt.CountEqual(got, eqI64(col(1), 7)))
+	require.Equal(t, 1, pt.CountEqual(gotMatch.Predicate, eqI64(col(101), 7)))
 	require.True(t, proto.Equal(snapshot, input))
 }
 
-func TestLegacyOmissionFactoringOr_DoesNotMutateInput(t *testing.T) {
+func TestFactoringOr_DoesNotMutateInput(t *testing.T) {
 	a, b, c := nullableInt64Col(1), nullableInt64Col(2), nullableInt64Col(3)
 	input := orExpr(
 		andExpr(eqI64(a, 7), gtI64(b, 1)),
@@ -312,10 +314,10 @@ func TestLegacyOmissionFactoringOr_DoesNotMutateInput(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, validated)
 	require.True(t, proto.Equal(before, input), "input tree must not be modified")
-	require.Equal(t, 1, countEqual(got, eqI64(a, 7)), "%v", got)
+	require.Equal(t, 1, pt.CountEqual(got, eqI64(a, 7)), "%v", got)
 }
 
-func TestLegacyOmissionFactoringOr_ThreeValuedDifferential(t *testing.T) {
+func TestFactoringOr_ThreeValuedDifferential(t *testing.T) {
 	rows := randomRows()
 	g := &treeGen{
 		r:        rand.New(rand.NewSource(54388)),
@@ -329,17 +331,17 @@ func TestLegacyOmissionFactoringOr_ThreeValuedDifferential(t *testing.T) {
 		case 0:
 			e = g.factorable(2)
 		case 1:
-			e = notExpr(g.factorable(2))
+			e = pt.Negate(g.factorable(2))
 		default:
 			e = g.tree(4)
 		}
-		got := rewriteClone(t, e, true)
-		requireSameThreeValued(t, e, got, rows, fmt.Sprintf("trial %d: %v", i, e))
-		requireSameThreeValued(t, e, rewriteClone(t, e, false), rows, fmt.Sprintf("trial %d disabled", i))
+		got := optimizeFactoring(t, e, false)
+		pt.RequireSameThreeValued(t, e, got, rows, fmt.Sprintf("trial %d: %v", i, e))
+		pt.RequireSameThreeValued(t, e, prepareFactoring(e), rows, fmt.Sprintf("trial %d disabled", i))
 	}
 }
 
-func TestLegacyOmissionFactoringOr_RepeatedPassSemantics(t *testing.T) {
+func TestFactoringOr_RepeatedPassSemantics(t *testing.T) {
 	g := &treeGen{
 		r:     rand.New(rand.NewSource(20261019)),
 		atoms: []func(*planpb.ColumnInfo) *planpb.Expr{atomGt0, atomGt1, atomRange},
@@ -349,13 +351,13 @@ func TestLegacyOmissionFactoringOr_RepeatedPassSemantics(t *testing.T) {
 		if i%2 == 0 {
 			e = g.factorable(2)
 		}
-		got := rewriteClone(t, e, true)
-		again := rewriteClone(t, got, true)
-		requireSameThreeValued(t, e, again, randomRows(), fmt.Sprintf("trial %d second pass", i))
+		got := optimizeFactoring(t, e, false)
+		again := optimizeFactoring(t, got, false)
+		pt.RequireSameThreeValued(t, e, again, randomRows(), fmt.Sprintf("trial %d second pass", i))
 	}
 }
 
-func TestLegacyOmissionFactoringOr_FactoringHappens(t *testing.T) {
+func TestFactoringOr_FactoringHappens(t *testing.T) {
 	r := rand.New(rand.NewSource(7))
 	factored := 0
 	const trials = 500
@@ -372,56 +374,17 @@ func TestLegacyOmissionFactoringOr_FactoringHappens(t *testing.T) {
 				branches[j] = andExpr(residual, proto.Clone(factor).(*planpb.Expr))
 			}
 		}
-		got := rewriteClone(t, orExpr(branches...), true)
-		if countEqual(got, factor) == 1 {
+		got := optimizeFactoring(t, orExpr(branches...), false)
+		if pt.CountEqual(got, factor) == 1 {
 			factored++
 		}
 	}
 	require.Equal(t, trials, factored)
 }
 
-func BenchmarkLegacyOmissionFactoringCases(b *testing.B) {
-	rows := commonFactorBenchRows(1024)
-	for _, kind := range []string{"common", "nocommon", "selective", "large"} {
-		sizes := []int{2, 4, 8}
-		if kind == "large" {
-			sizes = []int{16, 64}
-		}
-		for _, n := range sizes {
-			b.Run(fmt.Sprintf("%s/branches=%d", kind, n), func(b *testing.B) {
-				input := commonFactorBenchExpr(kind, n)
-				out := rewriteClone(b, input, true)
-				evals := 0
-				for _, row := range rows {
-					evalCounting(b, out, row, &evals)
-				}
-				b.ReportAllocs()
-				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
-					b.StopTimer()
-					e := proto.Clone(input).(*planpb.Expr)
-					b.StartTimer()
-					rewriteClone(b, e, true)
-				}
-				b.StopTimer()
-				const filterPasses = 20
-				start := time.Now()
-				for pass := 0; pass < filterPasses; pass++ {
-					for _, row := range rows {
-						evalCounting(b, out, row, nil)
-					}
-				}
-				b.ReportMetric(float64(countNodes(out)), "nodes")
-				b.ReportMetric(float64(evals)/float64(len(rows)), "leaf-evals/row")
-				b.ReportMetric(float64(time.Since(start))/float64(filterPasses*len(rows)), "filter-ns/row")
-			})
-		}
-	}
-}
-
-func TestLegacyOmissionFactoringAnd_Cases(t *testing.T) {
-	helper := buildSchemaHelperForCommonFactor(t)
-	rows := commonFactorRows()
+func TestFactoringAnd_Cases(t *testing.T) {
+	helper := pt.FactorSchema(t)
+	rows := pt.FactorRows()
 
 	cases := []struct {
 		name      string
@@ -429,6 +392,7 @@ func TestLegacyOmissionFactoringAnd_Cases(t *testing.T) {
 		want      string
 		atom      string
 		atomCount int
+		refused   bool
 	}{
 		{
 			name: "two clauses",
@@ -513,7 +477,7 @@ func TestLegacyOmissionFactoringAnd_Cases(t *testing.T) {
 			name: "binary range factor",
 			expr: `(50 < price < 200 or rating > 4) and (50 < price < 200 or tenant == 8)`,
 			// A range imports as AND, which is not an eligible factor inside OR clauses.
-			want: `(50 < price < 200 or rating > 4) and (50 < price < 200 or tenant == 8)`,
+			want: `((price > 50 and price < 200) or rating > 4) and ((price > 50 and price < 200) or tenant == 8)`,
 			atom: `price > 50`, atomCount: 2,
 		},
 		{
@@ -588,6 +552,7 @@ func TestLegacyOmissionFactoringAnd_Cases(t *testing.T) {
 		},
 		{
 			name:      "like is not a factor",
+			refused:   true,
 			expr:      `(name like "a%" or tenant == 7) and (name like "a%" or rating > 4)`,
 			atom:      `name like "a%"`,
 			atomCount: 2,
@@ -615,26 +580,26 @@ func TestLegacyOmissionFactoringAnd_Cases(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			original := parseRaw(t, helper, c.expr)
-			got := rewriteClone(t, original, true, c.name == "like is not a factor")
-			requireSameThreeValued(t, original, got, rows, c.expr)
+			original := pt.ParseRaw(t, helper, c.expr)
+			got := optimizeFactoring(t, original, c.refused)
+			pt.RequireSameThreeValued(t, original, got, rows, c.expr)
 
-			again := rewriteClone(t, got, true, c.name == "like is not a factor")
-			requireSameThreeValued(t, original, again, rows, c.expr+" second pass")
+			again := optimizeFactoring(t, got, c.refused)
+			pt.RequireSameThreeValued(t, original, again, rows, c.expr+" second pass")
 
 			if c.want != "" {
-				want := rewriteClone(t, parseRaw(t, helper, c.want), true)
+				want := prepareFactoring(pt.ParseRaw(t, helper, c.want))
 				require.True(t, factoringShape(t, want) == factoringShape(t, got), "want:\n%v\ngot:\n%v", want, got)
 			}
 			if c.atom != "" {
-				atom := rewriteClone(t, parseRaw(t, helper, c.atom), true, c.name == "like is not a factor")
-				require.Equal(t, c.atomCount, countEqual(got, atom), "atom %q in %v", c.atom, got)
+				atom := optimizeFactoring(t, pt.ParseRaw(t, helper, c.atom), c.refused)
+				require.Equal(t, c.atomCount, pt.CountEqual(got, atom), "atom %q in %v", c.atom, got)
 			}
 		})
 	}
 }
 
-func TestLegacyOmissionFactoringAnd_Issue54692(t *testing.T) {
+func TestFactoringAnd_Issue54692(t *testing.T) {
 	helper := buildSchemaHelperForIssue54692(t)
 	const c = `category5 in [1, 2, 3]`
 	clauses := make([]string, 8)
@@ -646,27 +611,27 @@ func TestLegacyOmissionFactoringAnd_Issue54692(t *testing.T) {
 	cnf := strings.Join(clauses, " and ")
 	original := fmt.Sprintf("%s or (%s)", c, strings.Join(atoms, " and "))
 
-	cnfRaw := parseRaw(t, helper, cnf)
-	cnfPlan := rewriteClone(t, cnfRaw, true)
-	originalPlan := rewriteClone(t, parseRaw(t, helper, original), true)
+	cnfRaw := pt.ParseRaw(t, helper, cnf)
+	cnfPlan := optimizeFactoring(t, cnfRaw, false)
+	originalPlan := optimizeFactoring(t, pt.ParseRaw(t, helper, original), false)
 	t.Logf("cnf filter:      %s", cnf)
 	t.Logf("cnf plan:        %v", cnfPlan)
 	t.Logf("original filter: %s", original)
 	t.Logf("original plan:   %v", originalPlan)
 	require.True(t, factoringShape(t, originalPlan) == factoringShape(t, cnfPlan), "original:\n%v\ncnf:\n%v", originalPlan, cnfPlan)
 
-	cAtom := rewriteClone(t, parseRaw(t, helper, c), true)
-	require.Equal(t, 1, countEqual(cnfPlan, cAtom), "C must be evaluated once: %v", cnfPlan)
+	cAtom := optimizeFactoring(t, pt.ParseRaw(t, helper, c), false)
+	require.Equal(t, 1, pt.CountEqual(cnfPlan, cAtom), "C must be evaluated once: %v", cnfPlan)
 
 	domains := map[int64][]any{
 		104: {int64(1), int64(4)},
 		105: {int64(1), int64(2), int64(9)},
 	}
-	requireSameThreeValued(t, cnfRaw, cnfPlan, enumerateRows([]int64{104, 105}, domains), cnf)
+	pt.RequireSameThreeValued(t, cnfRaw, cnfPlan, pt.EnumerateRows([]int64{104, 105}, domains), cnf)
 }
 
-func TestLegacyOmissionFactoringAnd_UnsupportedColumnsAndExpressions(t *testing.T) {
-	helper := buildSchemaHelperForCommonFactor(t)
+func TestFactoringAnd_UnsupportedColumnsAndExpressions(t *testing.T) {
+	helper := pt.FactorSchema(t)
 	cases := []struct {
 		expr string
 		atom string
@@ -682,16 +647,16 @@ func TestLegacyOmissionFactoringAnd_UnsupportedColumnsAndExpressions(t *testing.
 	// JSON paths and indexed arrays import successfully but remain ineligible as common factors.
 	for _, c := range cases {
 		t.Run(c.expr, func(t *testing.T) {
-			original := parseRaw(t, helper, c.expr)
-			got := rewriteClone(t, original, true)
-			atom := rewriteClone(t, parseRaw(t, helper, c.atom), true)
-			require.Equal(t, 2, countEqual(got, atom), "unsupported predicate must stay in every clause: %v", got)
+			original := pt.ParseRaw(t, helper, c.expr)
+			got := optimizeFactoring(t, original, false)
+			atom := optimizeFactoring(t, pt.ParseRaw(t, helper, c.atom), false)
+			require.Equal(t, 2, pt.CountEqual(got, atom), "unsupported predicate must stay in every clause: %v", got)
 			require.Equal(t, planpb.BinaryExpr_LogicalAnd, got.GetBinaryExpr().GetOp())
 		})
 	}
 }
 
-func TestLegacyOmissionFactoringAnd_DoesNotMutateInput(t *testing.T) {
+func TestFactoringAnd_DoesNotMutateInput(t *testing.T) {
 	a, b, c := nullableInt64Col(1), nullableInt64Col(2), nullableInt64Col(3)
 	input := andExpr(
 		orExpr(eqI64(a, 7), gtI64(b, 1)),
@@ -704,10 +669,10 @@ func TestLegacyOmissionFactoringAnd_DoesNotMutateInput(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, validated)
 	require.True(t, proto.Equal(before, input), "input tree must not be modified")
-	require.Equal(t, 1, countEqual(got, eqI64(a, 7)), "%v", got)
+	require.Equal(t, 1, pt.CountEqual(got, eqI64(a, 7)), "%v", got)
 }
 
-func TestLegacyOmissionFactoringAnd_ThreeValuedDifferential(t *testing.T) {
+func TestFactoringAnd_ThreeValuedDifferential(t *testing.T) {
 	rows := randomRows()
 	g := &treeGen{
 		r:        rand.New(rand.NewSource(54692)),
@@ -721,19 +686,19 @@ func TestLegacyOmissionFactoringAnd_ThreeValuedDifferential(t *testing.T) {
 		case 0:
 			e = g.cnfFactorable(2)
 		case 1:
-			e = notExpr(g.cnfFactorable(2))
+			e = pt.Negate(g.cnfFactorable(2))
 		case 2:
 			e = orExpr(g.cnfFactorable(1), g.factorable(1))
 		default:
 			e = andExpr(g.factorable(1), g.cnfFactorable(1))
 		}
-		got := rewriteClone(t, e, true)
-		requireSameThreeValued(t, e, got, rows, fmt.Sprintf("trial %d: %v", i, e))
-		requireSameThreeValued(t, e, rewriteClone(t, e, false), rows, fmt.Sprintf("trial %d disabled", i))
+		got := optimizeFactoring(t, e, false)
+		pt.RequireSameThreeValued(t, e, got, rows, fmt.Sprintf("trial %d: %v", i, e))
+		pt.RequireSameThreeValued(t, e, prepareFactoring(e), rows, fmt.Sprintf("trial %d disabled", i))
 	}
 }
 
-func TestLegacyOmissionFactoringAnd_RepeatedPassSemantics(t *testing.T) {
+func TestFactoringAnd_RepeatedPassSemantics(t *testing.T) {
 	g := &treeGen{
 		r:     rand.New(rand.NewSource(20261027)),
 		atoms: []func(*planpb.ColumnInfo) *planpb.Expr{atomGt0, atomGt1, atomRange},
@@ -748,13 +713,13 @@ func TestLegacyOmissionFactoringAnd_RepeatedPassSemantics(t *testing.T) {
 		default:
 			e = orExpr(g.factorable(1), g.cnfFactorable(1))
 		}
-		got := rewriteClone(t, e, true)
-		again := rewriteClone(t, got, true)
-		requireSameThreeValued(t, e, again, randomRows(), fmt.Sprintf("trial %d second pass", i))
+		got := optimizeFactoring(t, e, false)
+		again := optimizeFactoring(t, got, false)
+		pt.RequireSameThreeValued(t, e, again, randomRows(), fmt.Sprintf("trial %d second pass", i))
 	}
 }
 
-func TestLegacyOmissionFactoringAnd_FactoringHappens(t *testing.T) {
+func TestFactoringAnd_FactoringHappens(t *testing.T) {
 	r := rand.New(rand.NewSource(11))
 	const trials = 500
 	for i := 0; i < trials; i++ {
@@ -772,14 +737,14 @@ func TestLegacyOmissionFactoringAnd_FactoringHappens(t *testing.T) {
 			clauses = append(clauses, gtI64(nullableInt64Col(2), 0))
 		}
 		r.Shuffle(len(clauses), func(a, b int) { clauses[a], clauses[b] = clauses[b], clauses[a] })
-		got := rewriteClone(t, andExpr(clauses...), true)
-		require.Equal(t, 1, countEqual(got, factor), "trial %d: %v", i, got)
+		got := optimizeFactoring(t, andExpr(clauses...), false)
+		require.Equal(t, 1, pt.CountEqual(got, factor), "trial %d: %v", i, got)
 	}
 }
 
 // Reuse the old branch/node/key-work boundary shapes without imposing the
 // retired implementation's budgets on the built-in optimizer.
-func TestLegacyOmissionFactoringFormerBudgetShapes(t *testing.T) {
+func TestFactoringFormerBudgetShapes(t *testing.T) {
 	for _, op := range []planpb.BinaryExpr_BinaryOp{planpb.BinaryExpr_LogicalOr, planpb.BinaryExpr_LogicalAnd} {
 		inner := planpb.BinaryExpr_LogicalAnd
 		if op == planpb.BinaryExpr_LogicalAnd {
@@ -806,7 +771,7 @@ func TestLegacyOmissionFactoringFormerBudgetShapes(t *testing.T) {
 					factor = termI64(nullableInt64Col(1), values...)
 				}
 				var branches []*planpb.Expr
-				row := oracleRow{1: int64(1)}
+				row := pt.Row{1: int64(1)}
 				id := int64(100)
 				for i := 0; i < tc.branches; i++ {
 					parts := []*planpb.Expr{proto.Clone(factor).(*planpb.Expr)}
@@ -818,14 +783,14 @@ func TestLegacyOmissionFactoringFormerBudgetShapes(t *testing.T) {
 					branches = append(branches, logical(inner, parts...))
 				}
 				source := logical(op, branches...)
-				disabled := rewriteClone(t, source, false)
-				require.Equal(t, tc.branches, countEqual(disabled, factor))
-				candidate := rewriteClone(t, source, true)
-				require.Equal(t, 1, countEqual(candidate, factor))
+				disabled := prepareFactoring(source)
+				require.Equal(t, tc.branches, pt.CountEqual(disabled, factor))
+				candidate := optimizeFactoring(t, source, false)
+				require.Equal(t, 1, pt.CountEqual(candidate, factor))
 				for _, value := range []any{nil, int64(-1), int64(0), int64(1), int64(8192)} {
 					row[1] = value
-					requireSameThreeValued(t, source, candidate, []oracleRow{row}, tc.name)
-					requireSameThreeValued(t, notExpr(source), notExpr(candidate), []oracleRow{row}, tc.name+" under NOT")
+					pt.RequireSameThreeValued(t, source, candidate, []pt.Row{row}, tc.name)
+					pt.RequireSameThreeValued(t, pt.Negate(source), pt.Negate(candidate), []pt.Row{row}, tc.name+" under NOT")
 				}
 			})
 		}

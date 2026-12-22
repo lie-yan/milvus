@@ -370,3 +370,124 @@ func requireExpandedRange(t *testing.T, source, candidate *planpb.Expr) {
 	require.True(t, proto.Equal(interval.LowerValue, lower.Value))
 	require.True(t, proto.Equal(interval.UpperValue, upper.Value))
 }
+
+func TestDisabledParserMandatoryNormalization(t *testing.T) {
+	params := paramtable.Get()
+	flag := &params.ProxyCfg.EnablePredicateOptimization
+	previous := flag.GetValue()
+	require.NoError(t, params.Save(flag.Key, "false"))
+	t.Cleanup(func() { require.NoError(t, params.Save(flag.Key, previous)) })
+	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
+		{FieldID: 101, Name: "x", DataType: schemapb.DataType_Int64},
+		{FieldID: 105, Name: "flag", DataType: schemapb.DataType_Bool},
+	}})
+	require.NoError(t, err)
+	patch := mockey.Mock(orchestration.Optimize).To(func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error) {
+		t.Error("disabled parser attempted optional optimization")
+		return nil, nil
+	}).Build()
+	t.Cleanup(func() { patch.UnPatch() })
+	for _, tc := range []struct {
+		query   string
+		negated bool
+		values  []int64
+	}{
+		{"x in [3,1,1]", false, []int64{1, 3}},
+		{"x in [5]", false, []int64{5}},
+		{"x not in [3,1,1]", true, []int64{1, 3}},
+		{"x not in [5]", true, []int64{5}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			e, err := ParseExpr(helper, tc.query, nil)
+			require.NoError(t, err)
+			if tc.negated {
+				require.NotNil(t, e.GetUnaryExpr())
+				require.Equal(t, planpb.UnaryExpr_Not, e.GetUnaryExpr().GetOp())
+				e = e.GetUnaryExpr().GetChild()
+			}
+			term := e.GetTermExpr()
+			require.NotNil(t, term)
+			require.False(t, term.GetIsInField())
+			require.Equal(t, int64(101), term.GetColumnInfo().GetFieldId())
+			require.Len(t, term.GetValues(), len(tc.values))
+			for i, v := range tc.values {
+				require.Equal(t, v, term.Values[i].GetInt64Val())
+			}
+		})
+	}
+	e, err := ParseExpr(helper, "flag in [true,false,true]", nil)
+	require.NoError(t, err)
+	require.Len(t, e.GetTermExpr().GetValues(), 2)
+	for i, v := range []bool{false, true} {
+		require.Equal(t, &planpb.GenericValue_BoolVal{BoolVal: v}, e.GetTermExpr().Values[i].GetVal())
+	}
+	for _, q := range []string{"1 == 1", "not (1 == 1)"} {
+		e, err := ParseExpr(helper, q, nil)
+		require.NoError(t, err)
+		if q == "not (1 == 1)" {
+			require.NotNil(t, e.GetUnaryExpr())
+			require.Equal(t, planpb.UnaryExpr_Not, e.GetUnaryExpr().GetOp())
+			e = e.GetUnaryExpr().GetChild()
+		}
+		require.NotNil(t, e.GetAlwaysTrueExpr())
+	}
+
+	// A literal TRUE disappears during parsing. Use a contradiction that only
+	// optional optimization can fold, and require both original operands.
+	e, err = ParseExpr(helper, "x > 10 and x in [5]", nil)
+	require.NoError(t, err)
+	binary := e.GetBinaryExpr()
+	require.NotNil(t, binary)
+	require.Equal(t, planpb.BinaryExpr_LogicalAnd, binary.Op)
+	require.Equal(t, planpb.OpType_GreaterThan, binary.Left.GetUnaryRangeExpr().GetOp())
+	require.Equal(t, int64(10), binary.Left.GetUnaryRangeExpr().GetValue().GetInt64Val())
+	require.Len(t, binary.Right.GetTermExpr().GetValues(), 1)
+	require.Equal(t, int64(5), binary.Right.GetTermExpr().Values[0].GetInt64Val())
+}
+
+func TestWholeArrayMembershipBothSwitchSettings(t *testing.T) {
+	params := paramtable.Get()
+	flag := &params.ProxyCfg.EnablePredicateOptimization
+	previous := flag.GetValue()
+	t.Cleanup(func() { require.NoError(t, params.Save(flag.Key, previous)) })
+	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
+		{FieldID: 101, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true},
+	}})
+	require.NoError(t, err)
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			require.NoError(t, params.Save(flag.Key, strconv.FormatBool(enabled)))
+			checkEquality := func(e *planpb.Expr, first int64) {
+				t.Helper()
+				eq := e.GetUnaryRangeExpr()
+				require.NotNil(t, eq)
+				require.Equal(t, planpb.OpType_Equal, eq.Op)
+				require.Equal(t, int64(101), eq.GetColumnInfo().GetFieldId())
+				values := eq.GetValue().GetArrayVal().GetArray()
+				require.Len(t, values, 2)
+				require.Equal(t, first, values[0].GetInt64Val())
+				require.Equal(t, first+1, values[1].GetInt64Val())
+			}
+			e, err := ParseExpr(helper, "items in [[],[1,2]]", nil)
+			require.NoError(t, err)
+			or := e.GetBinaryExpr()
+			require.NotNil(t, or)
+			require.Equal(t, planpb.BinaryExpr_LogicalOr, or.Op)
+			length := or.Left.GetBinaryArithOpEvalRangeExpr()
+			require.NotNil(t, length)
+			require.Equal(t, planpb.ArithOpType_ArrayLength, length.ArithOp)
+			require.Equal(t, planpb.OpType_Equal, length.Op)
+			require.Equal(t, &planpb.GenericValue_Int64Val{Int64Val: 0}, length.GetValue().GetVal())
+			checkEquality(or.Right, 1)
+			e, err = ParseExpr(helper, "items not in [[1,2],[3,4]]", nil)
+			require.NoError(t, err)
+			require.NotNil(t, e.GetUnaryExpr())
+			require.Equal(t, planpb.UnaryExpr_Not, e.GetUnaryExpr().Op)
+			or = e.GetUnaryExpr().Child.GetBinaryExpr()
+			require.NotNil(t, or)
+			require.Equal(t, planpb.BinaryExpr_LogicalOr, or.Op)
+			checkEquality(or.Left, 1)
+			checkEquality(or.Right, 3)
+		})
+	}
+}

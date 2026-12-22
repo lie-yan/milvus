@@ -1,13 +1,12 @@
-package rewriter_test
+package tests
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
+	pt "github.com/milvus-io/milvus/internal/parser/planparserv2/internal/predicatetest"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
@@ -74,7 +73,7 @@ func TestRewriteJSONMixedNotEqualsKeepComparisons(t *testing.T) {
 	require.NoError(t, err)
 
 	kinds := make(map[string]int)
-	walkExpr(expr, func(e *planpb.Expr) {
+	pt.WalkLogical(expr, func(e *planpb.Expr) {
 		require.Nil(t, e.GetTermExpr())
 		if comparison := e.GetUnaryRangeExpr(); comparison != nil {
 			require.Equal(t, planpb.OpType_NotEqual, comparison.GetOp())
@@ -85,54 +84,6 @@ func TestRewriteJSONMixedNotEqualsKeepComparisons(t *testing.T) {
 	require.Equal(t, map[string]int{"int64": 2, "string": 2}, kinds)
 }
 
-func TestRewriteJSONMixedInRunsWhenOptimizationDisabled(t *testing.T) {
-	col := &planpb.ColumnInfo{
-		FieldId:    102,
-		DataType:   schemapb.DataType_JSON,
-		NestedPath: []string{"v"},
-	}
-	input := &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
-		ColumnInfo: col,
-		Values: []*planpb.GenericValue{
-			{Val: &planpb.GenericValue_Int64Val{Int64Val: 1}},
-			{Val: &planpb.GenericValue_StringVal{StringVal: "1"}},
-		},
-	}}}
-
-	expr := rewriter.RewriteExprWithConfig(input, false)
-	require.NotNil(t, expr.GetBinaryExpr())
-	assertHomogeneousTerms(t, expr)
-	require.Equal(t, map[string]int{"int64": 1, "string": 1},
-		collectMembershipKinds(expr))
-}
-
-func TestRewriteJSONMixedTermInsideCallExpr(t *testing.T) {
-	col := &planpb.ColumnInfo{
-		FieldId:    102,
-		DataType:   schemapb.DataType_JSON,
-		NestedPath: []string{"v"},
-	}
-	input := &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{
-		FunctionName: "test",
-		FunctionParameters: []*planpb.Expr{{
-			Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
-				ColumnInfo: col,
-				Values: []*planpb.GenericValue{
-					{Val: &planpb.GenericValue_Int64Val{Int64Val: 1}},
-					{Val: &planpb.GenericValue_StringVal{StringVal: "1"}},
-				},
-			}},
-		}},
-	}}}
-
-	expr := rewriter.RewriteExprWithConfig(input, false)
-	parameter := expr.GetCallExpr().GetFunctionParameters()[0]
-	require.NotNil(t, parameter.GetBinaryExpr())
-	assertHomogeneousTerms(t, parameter)
-	require.Equal(t, map[string]int{"int64": 1, "string": 1},
-		collectMembershipKinds(parameter))
-}
-
 func TestRewriteJSONMixedNumericPreservesLargeInteger(t *testing.T) {
 	helper := buildSchemaHelperWithJSON(t)
 	expr, err := parser.ParseExpr(helper,
@@ -140,7 +91,7 @@ func TestRewriteJSONMixedNumericPreservesLargeInteger(t *testing.T) {
 	require.NoError(t, err)
 
 	var integerValues []int64
-	walkExpr(expr, func(current *planpb.Expr) {
+	pt.WalkLogical(expr, func(current *planpb.Expr) {
 		if term := current.GetTermExpr(); term != nil {
 			for _, value := range term.GetValues() {
 				if testValueKind(value) == "int64" {
@@ -167,7 +118,7 @@ func TestRewriteJSONArrayInUsesEqualityBranches(t *testing.T) {
 
 func assertHomogeneousTerms(t *testing.T, expr *planpb.Expr) {
 	t.Helper()
-	walkExpr(expr, func(current *planpb.Expr) {
+	pt.WalkLogical(expr, func(current *planpb.Expr) {
 		term := current.GetTermExpr()
 		if term == nil || len(term.GetValues()) == 0 {
 			return
@@ -182,7 +133,7 @@ func assertHomogeneousTerms(t *testing.T, expr *planpb.Expr) {
 
 func collectMembershipKinds(expr *planpb.Expr) map[string]int {
 	result := make(map[string]int)
-	walkExpr(expr, func(current *planpb.Expr) {
+	pt.WalkLogical(expr, func(current *planpb.Expr) {
 		if term := current.GetTermExpr(); term != nil {
 			for _, value := range term.GetValues() {
 				result[testValueKind(value)]++
@@ -195,20 +146,6 @@ func collectMembershipKinds(expr *planpb.Expr) map[string]int {
 		}
 	})
 	return result
-}
-
-func walkExpr(expr *planpb.Expr, visit func(*planpb.Expr)) {
-	if expr == nil {
-		return
-	}
-	visit(expr)
-	if binary := expr.GetBinaryExpr(); binary != nil {
-		walkExpr(binary.GetLeft(), visit)
-		walkExpr(binary.GetRight(), visit)
-	}
-	if unary := expr.GetUnaryExpr(); unary != nil {
-		walkExpr(unary.GetChild(), visit)
-	}
 }
 
 func testValueKind(value *planpb.GenericValue) string {

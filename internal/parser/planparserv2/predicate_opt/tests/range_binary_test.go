@@ -1,4 +1,4 @@
-package rewriter_test
+package tests
 
 import (
 	"math"
@@ -8,7 +8,6 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
@@ -54,7 +53,7 @@ func TestRewrite_BinaryRange_AND_BinaryRange_EmptyIntersection(t *testing.T) {
 	// (10 < x < 20) AND (30 < x < 40) → false
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field < 20) and (Int64Field > 30 and Int64Field < 40)`, nil)
 	require.NoError(t, err)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 // Test BinaryRangeExpr AND BinaryRangeExpr - equal bounds, both inclusive
@@ -74,7 +73,7 @@ func TestRewrite_BinaryRange_AND_BinaryRange_EqualBounds_Exclusive(t *testing.T)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10 and Int64Field <= 20) and (Int64Field >= 5 and Int64Field < 10)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 // Test BinaryRangeExpr AND UnaryRangeExpr - tighten lower bound
@@ -329,7 +328,6 @@ func TestRewrite_BinaryRange_OR_ThreeFullyOverlapping(t *testing.T) {
 
 	// Current limitation: may not fully optimize
 	// This test documents that 3+ interval merging is not yet complete
-	require.NotNil(t, expr)
 }
 
 // Test BinaryRangeExpr OR with 4 adjacent intervals
@@ -343,7 +341,6 @@ func TestRewrite_BinaryRange_OR_FourAdjacent(t *testing.T) {
 
 	// Current limitation: only pairs of adjacent intervals may merge
 	// Full chain merging not implemented
-	require.NotNil(t, expr)
 }
 
 // Test OR with unbounded lower + bounded interval
@@ -373,7 +370,7 @@ func TestRewrite_BinaryRange_OR_UnboundedBoth(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field > 10 or Int64Field < 20`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysTrueExpr(expr))
+	require.True(t, isPlanTrue(expr))
 }
 
 // Test OR with multiple unbounded lower bounds - these DO get optimized (weakening)

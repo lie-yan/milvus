@@ -1,4 +1,4 @@
-package rewriter_test
+package tests
 
 import (
 	"math"
@@ -9,7 +9,7 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
+	pt "github.com/milvus-io/milvus/internal/parser/planparserv2/internal/predicatetest"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
@@ -50,7 +50,7 @@ func TestRewrite_JSON_NestedPath_Nullable_TautologyKeepsPredicate(t *testing.T) 
 	expr, err := parser.ParseExpr(helper, `NullableJSONField["age"] in [1, 2] or NullableJSONField["age"] != 1`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.False(t, rewriter.IsAlwaysTrueExpr(expr))
+	require.False(t, isPlanTrue(expr))
 	require.NotNil(t, expr.GetBinaryExpr())
 }
 
@@ -66,8 +66,9 @@ func TestRewrite_JSON_NestedPath_Nullable_ContradictionsKeepPredicate(t *testing
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr), "nullable JSON path must not fold to valid false: %s", exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), "nullable JSON path under NOT must not fold to valid true: %s", exprStr)
+		require.NotNil(t, expr)
+		require.False(t, isPlanFalse(expr), "nullable JSON path must not fold to valid false: %s", exprStr)
+		require.False(t, isPlanTrue(expr), "nullable JSON path under NOT must not fold to valid true: %s", exprStr)
 	}
 }
 
@@ -83,8 +84,9 @@ func TestRewrite_JSON_NestedPath_NonNullable_ContradictionsKeepPredicate(t *test
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr), "JSON path must not fold to valid false when the path can be missing: %s", exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), "JSON path under NOT must not fold to valid true when the path can be missing: %s", exprStr)
+		require.NotNil(t, expr)
+		require.False(t, isPlanFalse(expr), "JSON path must not fold to valid false when the path can be missing: %s", exprStr)
+		require.False(t, isPlanTrue(expr), "JSON path under NOT must not fold to valid true when the path can be missing: %s", exprStr)
 	}
 }
 
@@ -100,9 +102,10 @@ func TestRewrite_JSON_RootValue_DynamicTypeKeepsThreeValuedPredicates(t *testing
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr),
+		require.NotNil(t, expr)
+		require.False(t, isPlanFalse(expr),
 			"JSON type mismatch can be UNKNOWN, so the predicate must not fold to false: %s", exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr),
+		require.False(t, isPlanTrue(expr),
 			"JSON type mismatch can be UNKNOWN, so the predicate must not fold to true: %s", exprStr)
 	}
 }
@@ -231,7 +234,7 @@ func TestRewriteJSONRanges(t *testing.T) {
 		{"JSON_And_Scalar_Independent", `Int64Field > 10 and Int64Field > 20 and JSONField["price"] > 5 and JSONField["price"] > 15`, `Int64Field > 20 and JSONField["price"] > 15`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			configure := omissionConfig(t)
+			configure := pt.Switches(t)
 			configure(false, false)
 			source := parseRaw(t, helper, tc.query)
 			want := parseRaw(t, helper, tc.want)
@@ -239,14 +242,14 @@ func TestRewriteJSONRanges(t *testing.T) {
 			got, err := parser.ParseExpr(helper, tc.query, nil)
 			require.NoError(t, err)
 			require.True(t, proto.Equal(want, got), "want %s, got %s", want, got)
-			requireSameThreeValued(t, source, got, jsonRangeRows(), tc.query)
-			requireSameThreeValued(t, notExpr(source), notExpr(got), jsonRangeRows(), "NOT "+tc.query)
+			pt.RequireSameThreeValued(t, source, got, jsonRangeRows(), tc.query)
+			pt.RequireSameThreeValued(t, pt.Negate(source), pt.Negate(got), jsonRangeRows(), "NOT "+tc.query)
 		})
 	}
 }
 
 // Include fractional values, precision boundaries and non-scalar JSON kinds.
-func jsonRangeRows() []oracleRow {
+func jsonRangeRows() []pt.Row {
 	values := []any{
 		nil, true, false, "", "alice", "bob", "electronics", "sports", "zebra",
 		[]any{},
@@ -257,11 +260,11 @@ func jsonRangeRows() []oracleRow {
 	for i := int64(-1); i <= 101; i++ {
 		values = append(values, i, float64(i)+0.5)
 	}
-	rows := []oracleRow{{}, {102: map[string]any{}, 103: map[string]any{}}}
+	rows := []pt.Row{{}, {102: map[string]any{}, 103: map[string]any{}}}
 	for _, value := range values {
 		object := map[string]any{"v": value, "price": value, "score": value, "name": value, "age": value, "category": value, "value": value, "count": value, "rating": value, "x": value, "user": map[string]any{"age": value}}
 		for _, scalar := range []any{nil, int64(10), int64(20), int64(21), int64(30)} {
-			rows = append(rows, oracleRow{101: scalar, 102: object, 103: object})
+			rows = append(rows, pt.Row{101: scalar, 102: object, 103: object})
 		}
 	}
 	return rows

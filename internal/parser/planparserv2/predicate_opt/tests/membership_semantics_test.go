@@ -1,4 +1,4 @@
-package rewriter_test
+package tests
 
 import (
 	"fmt"
@@ -11,7 +11,8 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
+	pt "github.com/milvus-io/milvus/internal/parser/planparserv2/internal/predicatetest"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
@@ -91,7 +92,7 @@ func evalInNotEqualPlan(t *testing.T, expr *planpb.Expr, value *int64, fieldID i
 }
 
 func TestRewriteInNotEqualThreeValuedSemantics(t *testing.T) {
-	cases := inNotEqualSemanticCases()
+	cases := pt.ExclusionCases()
 	for _, nullable := range []bool{false, true} {
 		helper := buildSchemaHelperForRewriteNullableT(t)
 		fieldName := "Int64Field"
@@ -102,9 +103,9 @@ func TestRewriteInNotEqualThreeValuedSemantics(t *testing.T) {
 		require.NoError(t, err)
 		for _, tc := range cases {
 			for _, negate := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/nullable=%t/not=%t", tc.name, nullable, negate), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%s/nullable=%t/not=%t", tc.Name, nullable, negate), func(t *testing.T) {
 					// Substitute each source operand without building expectations from the plan.
-					filter := strings.ReplaceAll(tc.filter, "%s", fieldName)
+					filter := strings.ReplaceAll(tc.Filter, "%s", fieldName)
 					if negate {
 						filter = "NOT (" + filter + ")"
 					}
@@ -112,7 +113,7 @@ func TestRewriteInNotEqualThreeValuedSemantics(t *testing.T) {
 					require.NoError(t, err)
 					for x := int64(0); x <= 5; x++ {
 						want := 0
-						if tc.matches(x) {
+						if tc.Matches(x) {
 							want = 2
 						}
 						if negate {
@@ -148,8 +149,7 @@ func TestRewriteAndInWithNotIn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parser.ParseExpr(helper, tc.filter, nil)
 			require.NoError(t, err)
-			want, err := parser.ParseExpr(helper, tc.want, nil)
-			require.NoError(t, err)
+			want := preparedPlan(t, helper, tc.want)
 			require.True(t, proto.Equal(want, got), "want %v, got %v", want, got)
 		})
 	}
@@ -163,8 +163,7 @@ func TestRewriteAndInWithNotInTemplate(t *testing.T) {
 		}}},
 	})
 	require.NoError(t, err)
-	want, err := parser.ParseExpr(helper, "Int64Field IN [1,3]", nil)
-	require.NoError(t, err)
+	want := preparedPlan(t, helper, "Int64Field IN [1,3]")
 	require.True(t, proto.Equal(want, expr), "want %v, got %v", want, expr)
 }
 
@@ -194,10 +193,9 @@ func TestRewriteIntegerExclusions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parser.ParseExpr(helper, tc.filter, nil)
 			require.NoError(t, err)
-			want, err := parser.ParseExpr(helper, tc.want, nil)
-			require.NoError(t, err)
+			want := preparedPlan(t, helper, tc.want)
 			require.True(t, proto.Equal(want, got), "want %v, got %v", want, got)
-			require.True(t, proto.Equal(got, rewriter.RewriteExprWithConfig(proto.CloneOf(got), true)))
+			require.True(t, proto.Equal(got, optimizeChecked(t, got, helper)))
 		})
 	}
 }
@@ -219,52 +217,10 @@ func TestRewriteVarCharExclusions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parser.ParseExpr(helper, tc.input, nil)
 			require.NoError(t, err)
-			want, err := parser.ParseExpr(helper, tc.want, nil)
-			require.NoError(t, err)
+			want := preparedPlan(t, helper, tc.want)
 			require.True(t, proto.Equal(want, got), "want %v, got %v", want, got)
-			require.True(t, proto.Equal(got, rewriter.RewriteExprWithConfig(proto.CloneOf(got), true)))
+			require.True(t, proto.Equal(got, optimizeChecked(t, got, helper)))
 		})
-	}
-}
-
-func TestRewritePreservesPartitionKeyPredicates(t *testing.T) {
-	// This contract belongs to the legacy rewriter, before built-in optimization.
-	omissionConfig(t)(true, false)
-	for _, tc := range []struct {
-		dataType schemapb.DataType
-		filters  []string
-	}{
-		{schemapb.DataType_Int64, []string{
-			"pk == 10 AND pk == 20",
-			"pk == 10 AND pk NOT IN [20,30]",
-			"pk == 10 AND pk > 0",
-			"pk == 10 OR pk > 10",
-		}},
-		{schemapb.DataType_VarChar, []string{
-			`pk == "a" AND pk NOT IN ["b","c"]`,
-			`pk == "b" AND pk > "a"`,
-			`pk == "b" OR pk > "b"`,
-		}},
-	} {
-		helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
-			{FieldID: 101, Name: "pk", DataType: tc.dataType, IsPartitionKey: true},
-		}})
-		require.NoError(t, err)
-		for _, filter := range tc.filters {
-			t.Run(filter, func(t *testing.T) {
-				input, err := parser.ParseExprTemplate(helper, filter, nil)
-				require.NoError(t, err)
-				want := rewriter.RewriteExprWithConfig(input, false).GetBinaryExpr()
-				require.NotNil(t, want)
-				got, err := parser.ParseExpr(helper, filter, nil)
-				require.NoError(t, err)
-				expr := got.GetBinaryExpr()
-				require.NotNil(t, expr, "got %v", got)
-				require.Equal(t, want.GetOp(), expr.GetOp())
-				require.ElementsMatch(t, []string{want.GetLeft().String(), want.GetRight().String()},
-					[]string{expr.GetLeft().String(), expr.GetRight().String()})
-			})
-		}
 	}
 }
 
@@ -290,7 +246,7 @@ func TestRewriteInWithNotInKeepsSeparatePredicates(t *testing.T) {
 		t.Run(filter, func(t *testing.T) {
 			input, err := parser.ParseExprTemplate(helper, filter, nil)
 			require.NoError(t, err)
-			want := rewriter.RewriteExprWithConfig(input, false)
+			want := normalization.Normalize(proto.CloneOf(input))
 			got, err := parser.ParseExpr(helper, filter, nil)
 			require.NoError(t, err)
 			op := want.GetBinaryExpr().GetOp()
@@ -316,7 +272,8 @@ func TestRewriteInNotEqualMixedJSONTypesStaySeparate(t *testing.T) {
 		require.NotNil(t, notEqual, filter)
 		require.IsType(t, &planpb.GenericValue_StringVal{}, notEqual.GetValue().GetVal())
 		require.Equal(t, "1", notEqual.GetValue().GetStringVal())
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), filter)
+		require.NotNil(t, expr)
+		require.False(t, isPlanTrue(expr), filter)
 	}
 }
 
@@ -334,8 +291,10 @@ func TestRewriteInNotEqualMissingArrayElementKeepsPredicate(t *testing.T) {
 				}
 				expr, err := parser.ParseExpr(helper, filter, nil)
 				require.NoError(t, err, filter)
-				require.False(t, rewriter.IsAlwaysTrueExpr(expr), "missing elements prevent a valid constant: %s", filter)
-				require.False(t, rewriter.IsAlwaysFalseExpr(expr), "missing elements prevent a valid constant: %s", filter)
+				require.NotNil(t, expr)
+				require.False(t, isPlanTrue(expr), "missing elements prevent a valid constant: %s", filter)
+				require.NotNil(t, expr)
+				require.False(t, isPlanFalse(expr), "missing elements prevent a valid constant: %s", filter)
 				require.NotNil(t, findTermExpr(expr), "preserve element-level IN semantics: %s", filter)
 			}
 		}
@@ -343,7 +302,7 @@ func TestRewriteInNotEqualMissingArrayElementKeepsPredicate(t *testing.T) {
 }
 
 func TestRewriteInNotEqualFloat32KeepsNarrowingSemantics(t *testing.T) {
-	configure := omissionConfig(t)
+	configure := pt.Switches(t)
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{Fields: []*schemapb.FieldSchema{
 		{FieldID: 110, Name: "Float32Field", DataType: schemapb.DataType_Float},
 	}})
@@ -387,45 +346,21 @@ func TestRewriteInNotEqualNaNAndReverseInKeepPredicates(t *testing.T) {
 			notEqual := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
 				ColumnInfo: column, Op: planpb.OpType_NotEqual, Value: values[0],
 			}}}
-			expr := rewriter.RewriteExprWithConfig(&planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{
+			source := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{
 				Left: term, Right: notEqual, Op: op,
-			}}}, true)
-			require.NotNil(t, expr.GetBinaryExpr(), "reverse=%t op=%v", reverse, op)
-			require.NotNil(t, findTermExpr(expr))
-			require.NotNil(t, findUnaryRangeExpr(expr, planpb.OpType_NotEqual))
+			}}}
+			schema := rangeUnionSchema(t, column)
+			require.True(t, proto.Equal(source, normalization.Normalize(proto.CloneOf(source))))
+			if reverse {
+				requireRefusal(t, source, schema, "import")
+				continue
+			}
+			expr := optimizeChecked(t, source, schema)
+			if op == planpb.BinaryExpr_LogicalAnd {
+				require.True(t, isPlanFalse(expr), "got %v", expr)
+			} else {
+				require.True(t, isPlanTrue(expr), "got %v", expr)
+			}
 		}
-	}
-}
-
-// Shared with joint legacy omission tests; expectations do not depend on either optimizer.
-func inNotEqualSemanticCases() []struct {
-	name, filter string
-	matches      func(int64) bool
-} {
-	return []struct {
-		name, filter string
-		matches      func(int64) bool
-	}{
-		{"and_removes_one", "%s IN [1,2,3] AND %s != 2", func(x int64) bool { return (x == 1 || x == 2 || x == 3) && x != 2 }},
-		{"and_excludes_all", "%s IN [1,2] AND %s != 1 AND %s != 2", func(x int64) bool { return (x == 1 || x == 2) && x != 1 && x != 2 }},
-		{"and_not_in_disjoint", "%s IN [1,2] AND %s NOT IN [3,4]", func(x int64) bool { return x == 1 || x == 2 }},
-		{"and_not_in_overlap", "%s IN [1,2,3] AND %s NOT IN [2,4]", func(x int64) bool { return x == 1 || x == 3 }},
-		{"and_not_in_excludes_all", "%s IN [1,2] AND %s NOT IN [1,2,3]", func(int64) bool { return false }},
-		{"and_equal_not_in_disjoint", "%s == 1 AND %s NOT IN [2,3]", func(x int64) bool { return x == 1 }},
-		{"and_equal_not_in_overlap", "%s IN [1] AND %s NOT IN [1,2]", func(int64) bool { return false }},
-		{"and_not_in_union", "%s NOT IN [1,2] AND %s NOT IN [2,3] AND %s != 4", func(x int64) bool { return x < 1 || x > 4 }},
-		{"or_not_in", "%s IN [1,2] OR %s NOT IN [2,3]", func(x int64) bool { return x != 3 }},
-		{"or_eq_not_in", "%s == 2 OR %s NOT IN [2,3]", func(x int64) bool { return x != 3 }},
-		{"or_eq_in_not_in", "%s == 2 OR %s IN [1,3] OR %s NOT IN [1,2,3,4]", func(x int64) bool { return x != 4 }},
-		{"or_eq_cancels_singleton_exclusion", "%s == 2 OR %s NOT IN [2]", func(int64) bool { return true }},
-		{"or_in_cancels_exclusion", "%s IN [1,2,3] OR %s NOT IN [2,3]", func(int64) bool { return true }},
-		{"or_not_in_intersection", "%s NOT IN [1,2,3] OR %s NOT IN [2,3,4]", func(x int64) bool { return x != 2 && x != 3 }},
-		{"or_not_in_empty_intersection", "%s NOT IN [1,2] OR %s NOT IN [3,4]", func(int64) bool { return true }},
-		{"or_mixed_exclusions", "%s NOT IN [1,2,3] OR %s != 2 OR %s IN [1,3]", func(x int64) bool { return x != 2 }},
-		{"or_hit", "%s IN [1,2] OR %s != 1", func(x int64) bool { return x == 1 || x == 2 || x != 1 }},
-		{"or_miss", "%s IN [1,2] OR %s != 3", func(x int64) bool { return x == 1 || x == 2 || x != 3 }},
-		{"multiple_terms_keep_constraints", "%s IN [1,2] AND %s IN [3,4] AND %s != 1", func(x int64) bool { return (x == 1 || x == 2) && (x == 3 || x == 4) && x != 1 }},
-		{"multiple_terms_partial_exclusion", "%s IN [1,2,3] AND %s IN [2,3,4] AND %s != 2", func(x int64) bool { return (x == 1 || x == 2 || x == 3) && (x == 2 || x == 3 || x == 4) && x != 2 }},
-		{"or_two_exclusions", "%s IN [1,2] OR %s != 3 OR %s != 4", func(int64) bool { return true }},
 	}
 }

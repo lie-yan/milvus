@@ -11,7 +11,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/paramtable"
 )
@@ -271,8 +272,8 @@ func executableLogicalConstant(t *testing.T, expr *planpb.Expr) (bool, bool) {
 
 var logicalChainBenchmarkResult *planpb.Expr
 
-// BenchmarkLogicalORChain measures uncached lexing/parsing, visiting and
-// rewriting. Building the input and schema is excluded from the timed region.
+// BenchmarkLogicalORChain measures uncached parsing, visiting, normalization
+// and typed optimization. Input and schema construction are outside the timer.
 func BenchmarkLogicalORChain(b *testing.B) {
 	helper := getOptBenchSchemaHelper(b)
 	for _, tc := range []struct {
@@ -297,7 +298,14 @@ func BenchmarkLogicalORChain(b *testing.B) {
 					if err := getError(result); err != nil {
 						b.Fatal(err)
 					}
-					logicalChainBenchmarkResult = rewriter.RewriteExprWithConfig(getExpr(result).expr, true)
+					source := normalization.Normalize(getExpr(result).expr)
+					if err := validateElementFilterPlacement(source); err != nil {
+						b.Fatal(err)
+					}
+					logicalChainBenchmarkResult, err = orchestration.Optimize(source, helper, validateElementFilterPlacement)
+					if err != nil {
+						b.Fatal(err)
+					}
 				}
 			})
 		}

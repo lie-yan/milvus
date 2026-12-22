@@ -1,4 +1,4 @@
-package rewriter_test
+package tests
 
 import (
 	"testing"
@@ -6,60 +6,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
-	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
-
-func buildSchemaHelperForRewriteT(t *testing.T) *typeutil.SchemaHelper {
-	fields := []*schemapb.FieldSchema{
-		{FieldID: 101, Name: "Int64Field", DataType: schemapb.DataType_Int64},
-		{FieldID: 102, Name: "VarCharField", DataType: schemapb.DataType_VarChar},
-		{FieldID: 103, Name: "StringField", DataType: schemapb.DataType_String},
-		{FieldID: 104, Name: "FloatField", DataType: schemapb.DataType_Double},
-		{FieldID: 105, Name: "BoolField", DataType: schemapb.DataType_Bool},
-	}
-	schema := &schemapb.CollectionSchema{
-		Name:   "rewrite_test",
-		AutoID: false,
-		Fields: fields,
-	}
-	// enable text_match on string-like fields
-	for _, f := range schema.Fields {
-		if typeutil.IsStringType(f.DataType) {
-			f.TypeParams = append(f.TypeParams, &commonpb.KeyValuePair{
-				Key:   "enable_match",
-				Value: "True",
-			})
-		}
-	}
-	helper, err := typeutil.CreateSchemaHelper(schema)
-	require.NoError(t, err)
-	return helper
-}
-
-func buildSchemaHelperForRewriteNullableT(t *testing.T) *typeutil.SchemaHelper {
-	fields := []*schemapb.FieldSchema{
-		{FieldID: 101, Name: "Int64Field", DataType: schemapb.DataType_Int64},
-		{FieldID: 102, Name: "VarCharField", DataType: schemapb.DataType_VarChar},
-		{FieldID: 106, Name: "NullableBoolField", DataType: schemapb.DataType_Bool, Nullable: true},
-		{FieldID: 107, Name: "NullableInt64Field", DataType: schemapb.DataType_Int64, Nullable: true},
-		{FieldID: 108, Name: "NullableVarCharField", DataType: schemapb.DataType_VarChar, Nullable: true},
-	}
-	schema := &schemapb.CollectionSchema{
-		Name:   "rewrite_nullable_test",
-		AutoID: false,
-		Fields: fields,
-	}
-	helper, err := typeutil.CreateSchemaHelper(schema)
-	require.NoError(t, err)
-	return helper
-}
-
-// OR-equals merge into membership or compact integer ranges.
 
 func TestRewrite_OREquals_ToIN_VarChar_AboveThreshold(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
@@ -217,7 +167,7 @@ func TestRewrite_BoolIn_BothValues_StaysAsIn(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `BoolField in [true,false,false,true]`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysTrueExpr(expr),
+	require.True(t, isPlanTrue(expr),
 		"bool IN [true, false] should be rewritten to AlwaysTrueExpr")
 }
 
@@ -283,7 +233,7 @@ func TestRewrite_Bool_NotIn_TrueFalse_ToAlwaysFalse(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `BoolField not in [true,false]`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr),
+	require.True(t, isPlanFalse(expr),
 		"bool NOT IN [true, false] should be rewritten to AlwaysFalseExpr")
 }
 
@@ -406,7 +356,7 @@ func TestRewrite_And_In_And_Equal_VNotInSet_False(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field in [1,2,3,4,5,6,7,8,9,10] and Int64Field == 20`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 func TestRewrite_Or_In_Or_Equal_Union(t *testing.T) {
@@ -479,50 +429,12 @@ func TestRewrite_And_In_IntersectionScalarKinds(t *testing.T) {
 	})
 }
 
-func TestRewrite_NormalizesWrappedPredicates(t *testing.T) {
-	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64}
-	term := func(values ...int64) *planpb.Expr {
-		genericValues := make([]*planpb.GenericValue, 0, len(values))
-		for _, value := range values {
-			genericValues = append(genericValues, &planpb.GenericValue{
-				Val: &planpb.GenericValue_Int64Val{Int64Val: value},
-			})
-		}
-		return &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{
-			ColumnInfo: column,
-			Values:     genericValues,
-		}}}
-	}
-	values := func(expr *planpb.Expr) []int64 {
-		result := make([]int64, 0, len(expr.GetTermExpr().GetValues()))
-		for _, value := range expr.GetTermExpr().GetValues() {
-			result = append(result, value.GetInt64Val())
-		}
-		return result
-	}
-
-	randomSample := &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{
-		SampleFactor: 0.5,
-		Predicate:    term(3, 1, 2, 2),
-	}}}
-	randomSample = rewriter.RewriteExpr(randomSample)
-	require.Equal(t, []int64{1, 2, 3}, values(randomSample.GetRandomSampleExpr().GetPredicate()))
-
-	elementFilter := &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{
-		ElementExpr: term(6, 4, 5),
-		Predicate:   term(9, 7, 8),
-	}}}
-	elementFilter = rewriter.RewriteExpr(elementFilter)
-	require.Equal(t, []int64{4, 5, 6}, values(elementFilter.GetElementFilterExpr().GetElementExpr()))
-	require.Equal(t, []int64{7, 8, 9}, values(elementFilter.GetElementFilterExpr().GetPredicate()))
-}
-
 func TestRewrite_And_In_Intersection_Empty_ToFalse(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field in [1,2,3,4,5,6,7,8,9,10] and Int64Field in [11,12,13,14,15,16,17,18,19,20]`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 func TestRewrite_And_In_And_NotEqual_RemovesExcludedValue(t *testing.T) {
@@ -538,21 +450,21 @@ func TestRewrite_And_In_And_NotEquals_AllExcluded_ToFalse(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field in [1,2,3,4,5,6,7,8,9,10] and Int64Field != 1 and Int64Field != 2 and Int64Field != 3 and Int64Field != 4 and Int64Field != 5 and Int64Field != 6 and Int64Field != 7 and Int64Field != 8 and Int64Field != 9 and Int64Field != 10`, nil)
 	require.NoError(t, err)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 func TestRewrite_Or_In_Or_NotEqual_VInSet_ToTrue(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field in [1,2,3,4,5,6,7,8,9,10] or Int64Field != 5`, nil)
 	require.NoError(t, err)
-	require.True(t, rewriter.IsAlwaysTrueExpr(expr))
+	require.True(t, isPlanTrue(expr))
 }
 
 func TestRewrite_Or_In_Or_NotEqual_VarChar_ToTrue(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `VarCharField in ["", "a", "b"] or VarCharField != ""`, nil)
 	require.NoError(t, err)
-	require.True(t, rewriter.IsAlwaysTrueExpr(expr))
+	require.True(t, isPlanTrue(expr))
 }
 
 func TestRewrite_Or_In_Or_NotEqual_Nullable_KeepsOriginalPredicate(t *testing.T) {
@@ -592,7 +504,7 @@ func TestRewrite_Or_In_Or_NotEqual_ArrayIndex_KeepsOriginalPredicate(t *testing.
 	expr, err := parser.ParseExpr(helper, `ArrayInt[0] in [1, 2] or ArrayInt[0] != 1`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.False(t, rewriter.IsAlwaysTrueExpr(expr), "indexed array OR(IN, !=) is not a tautology when the index is absent")
+	require.False(t, isPlanTrue(expr), "indexed array OR(IN, !=) is not a tautology when the index is absent")
 	require.NotNil(t, expr.GetBinaryExpr())
 }
 
@@ -616,8 +528,9 @@ func TestRewrite_NullableArrayIndex_ContradictionsKeepPredicate(t *testing.T) {
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr), "nullable indexed array must not fold to valid false: %s", exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), "nullable indexed array under NOT must not fold to valid true: %s", exprStr)
+		require.NotNil(t, expr)
+		require.False(t, isPlanFalse(expr), "nullable indexed array must not fold to valid false: %s", exprStr)
+		require.False(t, isPlanTrue(expr), "nullable indexed array under NOT must not fold to valid true: %s", exprStr)
 	}
 }
 
@@ -631,8 +544,9 @@ func TestRewrite_ArrayIndex_ContradictionsKeepPredicate(t *testing.T) {
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr), "indexed array must not fold to valid false when the index can be out of range: %s", exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), "indexed array under NOT must not fold to valid true when the index can be out of range: %s", exprStr)
+		require.NotNil(t, expr)
+		require.False(t, isPlanFalse(expr), "indexed array must not fold to valid false when the index can be out of range: %s", exprStr)
+		require.False(t, isPlanTrue(expr), "indexed array under NOT must not fold to valid true when the index can be out of range: %s", exprStr)
 	}
 }
 
@@ -646,8 +560,9 @@ func TestRewrite_StructArrayIndex_ContradictionsKeepPredicate(t *testing.T) {
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr), "indexed struct array must not fold to valid false when the element can be missing: %s", exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), "indexed struct array under NOT must not fold to valid true when the element can be missing: %s", exprStr)
+		require.NotNil(t, expr)
+		require.False(t, isPlanFalse(expr), "indexed struct array must not fold to valid false when the element can be missing: %s", exprStr)
+		require.False(t, isPlanTrue(expr), "indexed struct array under NOT must not fold to valid true when the element can be missing: %s", exprStr)
 	}
 }
 
@@ -675,7 +590,8 @@ func TestRewrite_NullableContradictions_UnderNot_DoNotBecomeAlwaysTrue(t *testin
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), "nullable contradiction under NOT must preserve NULL semantics: %s", exprStr)
+		require.NotNil(t, expr)
+		require.False(t, isPlanTrue(expr), "nullable contradiction under NOT must preserve NULL semantics: %s", exprStr)
 		require.NotNil(t, expr.GetUnaryExpr(), "nullable contradiction under NOT should remain negated: %s", exprStr)
 	}
 }
@@ -705,7 +621,7 @@ func TestRewrite_And_Equal_And_Equal_Contradiction(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field == 1 and Int64Field == 2`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr), "contradictory equalities must fold to false")
+	require.True(t, isPlanFalse(expr), "contradictory equalities must fold to false")
 }
 
 func TestRewrite_And_Equal_ThreeWay_Contradiction(t *testing.T) {
@@ -713,7 +629,7 @@ func TestRewrite_And_Equal_ThreeWay_Contradiction(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field == 1 and Int64Field == 2 and Int64Field == 3`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr), "contradictory equalities must fold to false")
+	require.True(t, isPlanFalse(expr), "contradictory equalities must fold to false")
 }
 
 func TestRewrite_And_Range_And_Equal_Contradiction(t *testing.T) {
@@ -721,7 +637,7 @@ func TestRewrite_And_Range_And_Equal_Contradiction(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field > 10 and Int64Field == 5`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr), "equality outside the range must fold to false")
+	require.True(t, isPlanFalse(expr), "equality outside the range must fold to false")
 }
 
 func TestRewrite_And_Range_And_Equal_NonContradiction(t *testing.T) {
@@ -743,162 +659,6 @@ func TestRewrite_And_Equal_String_Contradiction(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `VarCharField == "apple" and VarCharField == "banana"`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	want, err := parser.ParseExpr(helper, "false", nil)
-	require.NoError(t, err)
+	want := preparedPlan(t, helper, "false")
 	require.True(t, proto.Equal(want, expr), "contradictory equalities must fold to false")
-}
-
-func buildSchemaWithTimestamptz(t *testing.T) *typeutil.SchemaHelper {
-	fields := []*schemapb.FieldSchema{
-		{FieldID: 101, Name: "id", DataType: schemapb.DataType_Int64, IsPrimaryKey: true},
-		{FieldID: 102, Name: "ts", DataType: schemapb.DataType_Timestamptz},
-	}
-	schema := &schemapb.CollectionSchema{
-		Name:   "timestamptz_test",
-		AutoID: false,
-		Fields: fields,
-	}
-	helper, err := typeutil.CreateSchemaHelper(schema)
-	require.NoError(t, err)
-	return helper
-}
-
-// findTermExpr recursively checks if any node in the plan tree is a TermExpr.
-func findTermExpr(expr *planpb.Expr) *planpb.TermExpr {
-	if expr == nil {
-		return nil
-	}
-	if te := expr.GetTermExpr(); te != nil {
-		return te
-	}
-	if be := expr.GetBinaryExpr(); be != nil {
-		if found := findTermExpr(be.GetLeft()); found != nil {
-			return found
-		}
-		return findTermExpr(be.GetRight())
-	}
-	if ue := expr.GetUnaryExpr(); ue != nil {
-		return findTermExpr(ue.GetChild())
-	}
-	return nil
-}
-
-func findUnaryRangeExpr(expr *planpb.Expr, op planpb.OpType) *planpb.UnaryRangeExpr {
-	if expr == nil {
-		return nil
-	}
-	if ure := expr.GetUnaryRangeExpr(); ure != nil && ure.GetOp() == op {
-		return ure
-	}
-	if be := expr.GetBinaryExpr(); be != nil {
-		if found := findUnaryRangeExpr(be.GetLeft(), op); found != nil {
-			return found
-		}
-		return findUnaryRangeExpr(be.GetRight(), op)
-	}
-	if ue := expr.GetUnaryExpr(); ue != nil {
-		return findUnaryRangeExpr(ue.GetChild(), op)
-	}
-	return nil
-}
-
-// TestTimestamptz_NotEqual_InAndContext verifies that a single != on a
-// Timestamptz field inside an AND expression stays as UnaryRangeExpr.
-// A single timestamp inequality remains a comparison.
-func TestTimestamptz_NotEqual_InAndContext(t *testing.T) {
-	helper := buildSchemaWithTimestamptz(t)
-
-	// This is the exact pattern from the failing e2e test:
-	// pk_range AND ts != ISO '...'
-	expr, err := parser.ParseExpr(helper,
-		`id >= 30 and id <= 35 and ts != ISO '9999-12-31T23:46:05Z'`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-
-	// Single != should NOT be merged into TermExpr.
-	te := findTermExpr(expr)
-	require.Nil(t, te,
-		"single Timestamptz != should remain as UnaryRangeExpr, not be merged into TermExpr")
-}
-
-// TestTimestamptz_NotEqual_Standalone verifies a standalone != on Timestamptz
-// stays as UnaryRangeExpr.
-func TestTimestamptz_NotEqual_Standalone(t *testing.T) {
-	helper := buildSchemaWithTimestamptz(t)
-
-	expr, err := parser.ParseExpr(helper,
-		`ts != ISO '2025-01-01T00:00:00Z'`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-
-	ure := expr.GetUnaryRangeExpr()
-	require.NotNil(t, ure, "standalone != should be UnaryRangeExpr")
-	require.Equal(t, planpb.OpType_NotEqual, ure.GetOp())
-	require.Equal(t, schemapb.DataType_Timestamptz, ure.GetColumnInfo().GetDataType())
-}
-
-// Sparse timestamp equalities produce membership; two inequalities already
-// cost fewer logical operations than negated membership.
-func TestTimestamptz_DiscreteComparisonsMerge(t *testing.T) {
-	helper := buildSchemaWithTimestamptz(t)
-	for _, tc := range []struct {
-		query string
-		op    planpb.OpType
-	}{
-		{`ts != ISO '2025-01-01T00:00:00Z' and ts != ISO '2025-06-01T00:00:00Z'`, planpb.OpType_NotEqual},
-		{`ts == ISO '2025-01-01T00:00:00Z' or ts == ISO '2025-06-01T00:00:00Z'`, planpb.OpType_Equal},
-	} {
-		expr, err := parser.ParseExpr(helper, tc.query, nil)
-		require.NoError(t, err)
-		if tc.op == planpb.OpType_NotEqual {
-			conjunction := expr.GetBinaryExpr()
-			require.NotNil(t, conjunction)
-			require.Equal(t, planpb.BinaryExpr_LogicalAnd, conjunction.Op)
-			for i, child := range []*planpb.Expr{conjunction.Left, conjunction.Right} {
-				comparison := child.GetUnaryRangeExpr()
-				require.NotNil(t, comparison)
-				require.Equal(t, planpb.OpType_NotEqual, comparison.Op)
-				require.True(t, proto.Equal(&planpb.ColumnInfo{FieldId: 102, DataType: schemapb.DataType_Timestamptz}, comparison.ColumnInfo))
-				require.Equal(t, []int64{1735689600000000, 1748736000000000}[i], comparison.Value.GetInt64Val())
-			}
-			continue
-		}
-		term := expr.GetTermExpr()
-		require.NotNil(t, term)
-		require.Equal(t, schemapb.DataType_Timestamptz, term.GetColumnInfo().GetDataType())
-		require.Len(t, term.GetValues(), 2)
-		require.Equal(t, int64(1735689600000000), term.GetValues()[0].GetInt64Val())
-		require.Equal(t, int64(1748736000000000), term.GetValues()[1].GetInt64Val())
-	}
-}
-
-// TestGeometryAndText_BlockedAtParser verifies that Geometry and Text fields
-// cannot be used in term/comparison expressions. These types have no case in
-// C++ TermExpr.cpp or UnaryExpr.cpp, so the parser must reject them.
-func TestGeometryAndText_BlockedAtParser(t *testing.T) {
-	fields := []*schemapb.FieldSchema{
-		{FieldID: 101, Name: "id", DataType: schemapb.DataType_Int64, IsPrimaryKey: true},
-		{FieldID: 102, Name: "geo", DataType: schemapb.DataType_Geometry},
-		{FieldID: 103, Name: "txt", DataType: schemapb.DataType_Text},
-	}
-	schema := &schemapb.CollectionSchema{Name: "block_test", Fields: fields}
-	helper, err := typeutil.CreateSchemaHelper(schema)
-	require.NoError(t, err)
-
-	// Geometry: == and IN should be rejected at parser level
-	_, err = parser.ParseExpr(helper, `geo == "POINT(1 2)"`, nil)
-	require.Error(t, err, "Geometry == should be rejected by parser")
-
-	_, err = parser.ParseExpr(helper, `geo in ["POINT(1 2)", "POINT(3 4)"]`, nil)
-	require.Error(t, err, "Geometry IN should be rejected by parser")
-
-	// Text: any filter expression should be rejected at parser level
-	_, err = parser.ParseExpr(helper, `txt == "hello"`, nil)
-	require.Error(t, err, "Text == should be rejected by parser")
-
-	_, err = parser.ParseExpr(helper, `txt in ["hello", "world"]`, nil)
-	require.Error(t, err, "Text IN should be rejected by parser")
-
-	_, err = parser.ParseExpr(helper, `txt != "hello"`, nil)
-	require.Error(t, err, "Text != should be rejected by parser")
 }

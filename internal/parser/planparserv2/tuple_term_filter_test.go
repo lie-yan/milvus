@@ -203,21 +203,12 @@ func TestExpr_TupleTerm(t *testing.T) {
 	})
 
 	t.Run("not in with an empty list: double negation collapses to AlwaysTrueExpr", func(t *testing.T) {
-		// Chains two individually-tested pieces that were never tested
-		// together: the empty-list fold (-> NOT(AlwaysTrueExpr), i.e.
-		// alwaysFalseExpr()) and the `not in` wrap (-> another NOT on top).
-		// Naively that's NOT(NOT(AlwaysTrueExpr)) -- but the parser's
-		// existing post-visit rewriter (rewriter/entry.go) already
-		// recognizes exactly this "NOT of an always-false child" shape and
-		// collapses it straight to a bare AlwaysTrueExpr, with no leftover
-		// UnaryExpr at all. `[a,b] not in []` is semantically "matches
-		// everything" (nothing was excluded), and this confirms the plan
-		// says so directly and minimally, not via two redundant NOTs this
-		// code happened to build.
+		// Empty membership produces NOT(AlwaysTrue). The outer NOT from
+		// NOT IN must reduce the result to a bare AlwaysTrue.
 		expr, err := ParseExpr(helper, `[Int64Field, VarCharField] not in []`, nil)
 		require.NoError(t, err)
 		assert.NotNil(t, expr.GetAlwaysTrueExpr(),
-			"NOT(NOT(AlwaysTrueExpr)) must be optimized down to a bare AlwaysTrueExpr by the existing rewriter pass")
+			"NOT(NOT(AlwaysTrueExpr)) must be optimized down to a bare AlwaysTrueExpr")
 	})
 
 	t.Run("delete-safety: lowered tuple term is ordinary AND/OR, never membership-unsafe", func(t *testing.T) {

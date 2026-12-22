@@ -2,7 +2,8 @@
 
 Source audit: 2026-12-15, working tree based on `6b8d18d032`, including pending
 C09–C13 retirement. This inventory records Go parser and rewriter behavior;
-it does not verify native execution or implement inference.
+it does not verify native execution or implement inference. Paths under
+`rewriter/` refer to historical sources, not the active typed rewriter.
 
 ## Three different kinds of information
 
@@ -28,12 +29,12 @@ Paths below are relative to this directory.
 | `utils.go`, `canBeComparedDataType`, `canBeCompared` | Numeric kinds compare with numeric/JSON; strings with string/JSON; Bool with Bool/JSON; JSON is broadly compatible; timestamp requires timestamp | Compatibility evidence, not final JSON type inference or overload availability |
 | `utils.go`, `relationalCompatible` | String/JSON pairings are compatible; a string paired with an unrelated non-JSON kind is not | Preserve the separate ordered-comparison compatibility check |
 | `utils.go`, `handleCompare` | Field-to-field ARRAY and JSON comparisons are rejected | Do not infer new supported query shapes merely because comparison compatibility is broad |
-| [rewriter/range.go](../../rewriter/range.go), `resolveEffectiveType` | Supported scalar → declared type; Array → supported element type; JSON with nonempty path → JSON placeholder | Reuse range eligibility; do not interpret the placeholder as a resolved scalar domain |
+| `rewriter/range.go`, `resolveEffectiveType` | Supported scalar → declared type; Array → supported element type; JSON with nonempty path → JSON placeholder | Reuse range eligibility; do not interpret the placeholder as a resolved scalar domain |
 | `range.go`, `resolveJSONEffectiveType` | Int64 and non-NaN Float64 bounds → Double comparison group; string → VarChar; Bool/other → refusal | Select range categories from contextual values; Boolean refusal is range-specific |
 | `range.go`, `CompareRangeValues`, `cmpGeneric`, `compareInt64ToFloat64` | Numeric bounds compare using their original payload kinds, including exact mixed integer/floating comparison | Preserve precision; the Double group does not authorize converting all Int64 values to Float64 |
 | `utils.go`, `castRangeValue`, `validateBinaryRangeBounds` | Typed bounds are checked/cast; JSON payloads remain unchanged; bounds must be comparable and ordered, respecting inclusivity | Reuse bound validation separately from target-type resolution |
-| [rewriter/json_term.go](../../rewriter/json_term.go), `normalizeTermExpr`, `valueGroupKey` | JSON membership partitions by concrete literal kind; scoped grouping also includes concrete kind | Keep membership dispatch distinct from the shared numeric range category |
-| [rewriter/match.go](../../rewriter/match.go), `elementLiteralIsExact` | Scoped integer narrowing must round-trip; Float32 must be exact; NaN is refused | Retain scoped representability checks; a type kind alone is insufficient |
+| `rewriter/json_term.go`, `normalizeTermExpr`, `valueGroupKey` | JSON membership partitions by concrete literal kind; scoped grouping also includes concrete kind | Keep membership dispatch distinct from the shared numeric range category |
+| `rewriter/match.go`, `elementLiteralIsExact` | Scoped integer narrowing must round-trip; Float32 must be exact; NaN is refused | Retain scoped representability checks; a type kind alone is insufficient |
 
 ### Arithmetic result kinds
 
@@ -129,7 +130,7 @@ in their existing phase. Inference consumes an already normalized, bound native
 tree and must not change it. It does not register missing function overloads.
 
 The legacy constant-folding guard in
-[rewriter/util.go](../../rewriter/util.go), `canFoldPredicateToBoolConstant`, refuses
+`rewriter/util.go`, `canFoldPredicateToBoolConstant`, refuses
 JSON, nullable fields and missing-path semantics. Preserve the distinction
 between type resolution and permission to fold truth values. Native execution,
 index paths and complete JSON truth tables remain separate verification work.

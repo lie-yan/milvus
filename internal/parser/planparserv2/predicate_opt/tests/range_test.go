@@ -1,4 +1,4 @@
-package rewriter_test
+package tests
 
 import (
 	"testing"
@@ -8,7 +8,7 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/rewriter"
+	pt "github.com/milvus-io/milvus/internal/parser/planparserv2/internal/predicatetest"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
@@ -33,8 +33,7 @@ func TestRewriteIntegerEqualityAndRange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parser.ParseExpr(helper, tc.filter, nil)
 			require.NoError(t, err)
-			want, err := parser.ParseExpr(helper, tc.want, nil)
-			require.NoError(t, err)
+			want := preparedPlan(t, helper, tc.want)
 			require.True(t, proto.Equal(want, got), "want %v, got %v", want, got)
 		})
 	}
@@ -333,8 +332,9 @@ func TestRewrite_Range_ArrayIndex_ContradictionsKeepPredicate(t *testing.T) {
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr), "indexed array must not fold to valid false when the index can be out of range: %s", exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), "indexed array under NOT must not fold to valid true when the index can be out of range: %s", exprStr)
+		require.NotNil(t, expr)
+		require.False(t, isPlanFalse(expr), "indexed array must not fold to valid false when the index can be out of range: %s", exprStr)
+		require.False(t, isPlanTrue(expr), "indexed array under NOT must not fold to valid true when the index can be out of range: %s", exprStr)
 	}
 }
 
@@ -348,8 +348,9 @@ func TestRewrite_Range_StructArrayIndex_ContradictionsKeepPredicate(t *testing.T
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr), "indexed struct array must not fold to valid false when the element can be missing: %s", exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), "indexed struct array under NOT must not fold to valid true when the element can be missing: %s", exprStr)
+		require.NotNil(t, expr)
+		require.False(t, isPlanFalse(expr), "indexed struct array must not fold to valid false when the element can be missing: %s", exprStr)
+		require.False(t, isPlanTrue(expr), "indexed struct array under NOT must not fold to valid true when the element can be missing: %s", exprStr)
 	}
 }
 
@@ -360,7 +361,7 @@ func TestRewrite_Range_AND_InvalidRange_LowerGreaterThanUpper(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field > 100 and Int64Field < 50`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 // Test invalid BinaryRangeExpr: lower == upper with exclusive bounds → false
@@ -370,7 +371,7 @@ func TestRewrite_Range_AND_InvalidRange_EqualBoundsExclusive(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field > 50 and Int64Field < 50`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 // Test invalid BinaryRangeExpr: lower == upper with one exclusive → false
@@ -380,7 +381,7 @@ func TestRewrite_Range_AND_InvalidRange_EqualBoundsOneExclusive(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `Int64Field >= 50 and Int64Field < 50`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 // Test valid BinaryRangeExpr: lower == upper with both inclusive → valid
@@ -400,7 +401,7 @@ func TestRewrite_Range_AND_InvalidRange_Float_LowerGreaterThanUpper(t *testing.T
 	expr, err := parser.ParseExpr(helper, `FloatField > 99.9 and FloatField < 10.5`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 // Test invalid BinaryRangeExpr with string: lower > upper → false
@@ -410,7 +411,7 @@ func TestRewrite_Range_AND_InvalidRange_String_LowerGreaterThanUpper(t *testing.
 	expr, err := parser.ParseExpr(helper, `VarCharField > "zebra" and VarCharField < "apple"`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 func TestRewrite_Range_AND_InvalidRange_Nullable_KeepsPredicate(t *testing.T) {
@@ -419,7 +420,7 @@ func TestRewrite_Range_AND_InvalidRange_Nullable_KeepsPredicate(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `NullableInt64Field > 100 and NullableInt64Field < 50`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.False(t, rewriter.IsAlwaysFalseExpr(expr), "nullable impossible range must not fold to valid false")
+	require.False(t, isPlanFalse(expr), "nullable impossible range must not fold to valid false")
 	require.NotNil(t, expr.GetBinaryExpr())
 }
 
@@ -433,7 +434,8 @@ func TestRewrite_Range_AND_InvalidRange_Nullable_UnderNotDoesNotBecomeAlwaysTrue
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.False(t, rewriter.IsAlwaysTrueExpr(expr), "nullable impossible range under NOT must preserve NULL semantics: %s", exprStr)
+		require.NotNil(t, expr)
+		require.False(t, isPlanTrue(expr), "nullable impossible range under NOT must preserve NULL semantics: %s", exprStr)
 		require.NotNil(t, expr.GetUnaryExpr(), "nullable impossible range under NOT should remain negated: %s", exprStr)
 	}
 }
@@ -448,7 +450,7 @@ func TestRewrite_AlwaysFalse_Propagation_DeepNesting(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, expr)
 	// Should propagate to become AlwaysFalse at top level
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr), "AlwaysFalse should propagate to top level")
+	require.True(t, isPlanFalse(expr), "AlwaysFalse should propagate to top level")
 }
 
 // Test AlwaysFalse elimination in OR expressions
@@ -473,7 +475,7 @@ func TestRewrite_DoubleNegation_ToAlwaysTrue(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `not (Int64Field > 100 and Int64Field < 50)`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysTrueExpr(expr))
+	require.True(t, isPlanTrue(expr))
 }
 
 // Test complex nested double negation with multiple layers
@@ -482,7 +484,7 @@ func TestRewrite_ComplexDoubleNegation_MultiLayer(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `not ((Int64Field > 100 and Int64Field < 50) or (FloatField > 99.9 and FloatField < 10.5))`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysTrueExpr(expr))
+	require.True(t, isPlanTrue(expr))
 }
 
 // Test AlwaysTrue in AND with normal conditions gets eliminated
@@ -509,7 +511,7 @@ func TestRewrite_ConstantTrue_EqualInts(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `1==1`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysTrueExpr(expr))
+	require.True(t, isPlanTrue(expr))
 }
 
 // Test constant-folded ValueExpr(bool=true) from greater-than comparison
@@ -518,7 +520,7 @@ func TestRewrite_ConstantTrue_GreaterThan(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `1>0`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysTrueExpr(expr))
+	require.True(t, isPlanTrue(expr))
 }
 
 // Test constant-folded ValueExpr(bool=true) from not-equal comparison
@@ -527,7 +529,7 @@ func TestRewrite_ConstantTrue_NotEqual(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `2!=3`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysTrueExpr(expr))
+	require.True(t, isPlanTrue(expr))
 }
 
 // Test constant-folded ValueExpr(bool=false) is converted to AlwaysFalseExpr
@@ -538,7 +540,7 @@ func TestRewrite_ConstantFalse_EqualInts(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `1==2`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	require.True(t, isPlanFalse(expr))
 }
 
 // Test constant-folded ValueExpr(bool=false) from greater-than comparison
@@ -547,145 +549,7 @@ func TestRewrite_ConstantFalse_GreaterThan(t *testing.T) {
 	expr, err := parser.ParseExpr(helper, `1>2`, nil)
 	require.NoError(t, err)
 	require.NotNil(t, expr)
-	require.True(t, rewriter.IsAlwaysFalseExpr(expr))
-}
-
-// Test rewriter directly with ValueExpr(bool=true) in AND — bypassing parser validation.
-// With optimize=false, the binary shape and ValueExpr should be preserved.
-func TestRewrite_Direct_ValueExprTrue_InAND(t *testing.T) {
-	// Construct: (Int64Field > 10) AND ValueExpr(true)
-	// This simulates what would happen if the parser allowed it
-	left := &planpb.Expr{
-		Expr: &planpb.Expr_UnaryRangeExpr{
-			UnaryRangeExpr: &planpb.UnaryRangeExpr{
-				ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64},
-				Op:         planpb.OpType_GreaterThan,
-				Value:      &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 10}},
-			},
-		},
-	}
-	right := &planpb.Expr{
-		Expr: &planpb.Expr_ValueExpr{
-			ValueExpr: &planpb.ValueExpr{
-				Value: &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}},
-			},
-		},
-	}
-	input := &planpb.Expr{
-		Expr: &planpb.Expr_BinaryExpr{
-			BinaryExpr: &planpb.BinaryExpr{
-				Left:  left,
-				Right: right,
-				Op:    planpb.BinaryExpr_LogicalAnd,
-			},
-		},
-	}
-	result := rewriter.RewriteExprWithConfig(input, false)
-	binary := result.GetBinaryExpr()
-	require.NotNil(t, binary, "optimize=false should keep AND expression unchanged")
-	require.True(t, rewriter.IsAlwaysTrueExpr(binary.GetRight()), "ValueExpr(true) should normalize to AlwaysTrueExpr")
-}
-
-// Test rewriter directly with ValueExpr(bool=false) in AND.
-// With optimize=false, the binary shape is preserved while ValueExpr(bool) normalizes to AlwaysFalseExpr.
-func TestRewrite_Direct_ValueExprFalse_InAND(t *testing.T) {
-	left := &planpb.Expr{
-		Expr: &planpb.Expr_UnaryRangeExpr{
-			UnaryRangeExpr: &planpb.UnaryRangeExpr{
-				ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64},
-				Op:         planpb.OpType_GreaterThan,
-				Value:      &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 10}},
-			},
-		},
-	}
-	right := &planpb.Expr{
-		Expr: &planpb.Expr_ValueExpr{
-			ValueExpr: &planpb.ValueExpr{
-				Value: &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: false}},
-			},
-		},
-	}
-	input := &planpb.Expr{
-		Expr: &planpb.Expr_BinaryExpr{
-			BinaryExpr: &planpb.BinaryExpr{
-				Left:  left,
-				Right: right,
-				Op:    planpb.BinaryExpr_LogicalAnd,
-			},
-		},
-	}
-	result := rewriter.RewriteExprWithConfig(input, false)
-	binary := result.GetBinaryExpr()
-	require.NotNil(t, binary, "optimize=false should keep AND expression unchanged")
-	require.True(t, rewriter.IsAlwaysFalseExpr(binary.GetRight()), "ValueExpr(false) should normalize to AlwaysFalseExpr")
-}
-
-// Test rewriter directly with ValueExpr(bool=true) in OR.
-// With optimize=false, the binary shape is preserved while ValueExpr(bool) normalizes to AlwaysTrueExpr.
-func TestRewrite_Direct_ValueExprTrue_InOR(t *testing.T) {
-	left := &planpb.Expr{
-		Expr: &planpb.Expr_UnaryRangeExpr{
-			UnaryRangeExpr: &planpb.UnaryRangeExpr{
-				ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64},
-				Op:         planpb.OpType_GreaterThan,
-				Value:      &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 10}},
-			},
-		},
-	}
-	right := &planpb.Expr{
-		Expr: &planpb.Expr_ValueExpr{
-			ValueExpr: &planpb.ValueExpr{
-				Value: &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: true}},
-			},
-		},
-	}
-	input := &planpb.Expr{
-		Expr: &planpb.Expr_BinaryExpr{
-			BinaryExpr: &planpb.BinaryExpr{
-				Left:  left,
-				Right: right,
-				Op:    planpb.BinaryExpr_LogicalOr,
-			},
-		},
-	}
-	result := rewriter.RewriteExprWithConfig(input, false)
-	binary := result.GetBinaryExpr()
-	require.NotNil(t, binary, "optimize=false should keep OR expression unchanged")
-	require.True(t, rewriter.IsAlwaysTrueExpr(binary.GetRight()), "ValueExpr(true) should normalize to AlwaysTrueExpr")
-}
-
-// Test rewriter directly with ValueExpr(bool=false) in OR.
-// With optimize=false, the binary shape is preserved while ValueExpr(bool) normalizes to AlwaysFalseExpr.
-func TestRewrite_Direct_ValueExprFalse_InOR(t *testing.T) {
-	left := &planpb.Expr{
-		Expr: &planpb.Expr_UnaryRangeExpr{
-			UnaryRangeExpr: &planpb.UnaryRangeExpr{
-				ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64},
-				Op:         planpb.OpType_GreaterThan,
-				Value:      &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 10}},
-			},
-		},
-	}
-	right := &planpb.Expr{
-		Expr: &planpb.Expr_ValueExpr{
-			ValueExpr: &planpb.ValueExpr{
-				Value: &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: false}},
-			},
-		},
-	}
-	input := &planpb.Expr{
-		Expr: &planpb.Expr_BinaryExpr{
-			BinaryExpr: &planpb.BinaryExpr{
-				Left:  left,
-				Right: right,
-				Op:    planpb.BinaryExpr_LogicalOr,
-			},
-		},
-	}
-	result := rewriter.RewriteExprWithConfig(input, false)
-	binary := result.GetBinaryExpr()
-	require.NotNil(t, binary, "optimize=false should keep OR expression unchanged")
-	require.True(t, rewriter.IsAlwaysFalseExpr(binary.GetRight()), "ValueExpr(false) should normalize to AlwaysFalseExpr")
+	require.True(t, isPlanFalse(expr))
 }
 
 func TestRewriteIndexedArrayRanges(t *testing.T) {
@@ -698,7 +562,7 @@ func TestRewriteIndexedArrayRanges(t *testing.T) {
 		{"membership", `ArrayInt[0] == 1 or ArrayInt[0] == 3`, `ArrayInt[0] in [1, 3]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			configure := omissionConfig(t)
+			configure := pt.Switches(t)
 			configure(false, false)
 			expected, err := parser.ParseExpr(helper, tc.expected, nil)
 			require.NoError(t, err)

@@ -1,11 +1,8 @@
 # Predicate rewrite schedule
 
 `Optimize` infers contextual types, imports the source, checks the typed tree, runs the following schedule, exports, and validates
-the complete candidate. `Apply` retains the post-legacy source on any error.
-The parser invokes it behind the existing predicate-optimization switch; no
-other legacy rewrite is removed and the switch's default is unchanged. The two
-legacy common-factoring calls are disconnected; factoring runs only in the
-built-in attempt.
+the complete candidate. `Apply` retains the validated, normalized source on error.
+Common factoring runs only in the typed attempt.
 
 `RoundTrip` and `Optimize` import through `Translator.FromExpr`, which internally
 runs inference once on the normalized bound native tree. Recursive translation
@@ -69,24 +66,15 @@ See [residual tests](tests/residuals_test.go) and
 
 ## Parser fallback and factoring cutover
 
-The shared parser captures `proxy.enablePredicateOptimization` once per predicate,
-then parses, binds templates, accounts for membership filters, and invokes the
-parsed-expression observer. `rewriter.RewriteExpr` subsequently reads
-`common.enabledOptimizeExpr`. These are independent reads, not a joint snapshot.
-Both default to true. The common switch also controls native compiled-expression
-optimization; it is not an obsolete parser-only switch.
+The [parser](../../plan_parser_v2.go) captures `proxy.enablePredicateOptimization`
+once per predicate. After binding, membership checks, NaN validation and the
+parsed-expression observer, it always runs [normalization](../../normalization/)
+and validates element-filter placement. This validated tree is the fallback,
+not the raw parser output.
 
-Legacy term lowering, empty-array lowering, and term sorting/deduplication still
-run with legacy optimization disabled. The parser validates element-filter
-placement before attempting the built-in optimizer. That validated post-legacy
-expression is the fallback; raw parser output is not an interchangeable substitute.
-
-| Legacy switch | Built-in switch | Nonblank predicate |
-| --- | --- | --- |
-| off | off | Required normalization and disabled legacy traversal |
-| on | off | Remaining legacy rewriting, without common factoring |
-| off | on | Normalized source, followed by a built-in attempt |
-| on | on | Remaining legacy rewriting, followed by a built-in attempt |
+For nonblank input the proxy switch selects whether to attempt typed optimization.
+`common.enabledOptimizeExpr` still controls native compiled-expression optimization
+but does not select a Go rewrite path.
 
 Import refusal, sanity failure, rewrite failure, export failure (including a
 missing export), or candidate validation failure discards the whole attempt.
@@ -96,53 +84,21 @@ Earlier parse, binding, membership-budget, and source-placement errors remain
 parser errors; they are not optimization fallback. Blank predicates bypass the
 built-in attempt, and `ParseExprTemplate` bypasses the bound rewrite pipeline.
 
-Legacy `mergeOrParts` and `mergeAndParts` no longer invoke common factoring.
-Only an accepted built-in attempt provides common factoring. Disabled, refused,
-or failed attempts return the normalized post-legacy input, which may remain
-unfactored. These optimization-coverage changes are accepted; executable
-normalization, NULL semantics, source immutability and validation fallback remain
-required. The built-in switch is not forced on.
+The [parser matrix](../../predicate_factoring_parser_test.go) checks both Boolean
+directions, both switch settings, bypass, accepted attempts and injected failures.
+[Scoped tests](../../predicate_scoped_parser_test.go) check source identity and
+validation counts for MATCH and ELEMENT_FILTER. [Domain tests](../../predicate_domain_parser_test.go)
+cover scalar merging and Boolean cleanup.
 
-The parser matrix in
-[legacy_omission_factoring_integration_test.go](../../rewriter/legacy_omission_factoring_integration_test.go)
-checks both Boolean directions, both legacy-switch settings, built-in bypass,
-accepted attempts, and import/sanity/rewrite/export/validation failures. Counters
-assert that neither legacy factoring method is called. Normalization is tested
-under all four switch combinations. The same file covers template provenance,
-String semantics, and domain/scope boundaries. Scalar omission and cleanup checks
-live in `legacy_omission_test.go`; shared fixtures and the independent row oracle
-live in `legacy_omission_helpers_test.go`. Package-internal hooks and structural
-contracts live in `legacy_omission_export_test.go`.
+### Factoring coverage
 
-### Preserved helpers and accepted coverage differences
-
-Sampling bodies, unsupported domains and opaque scopes may receive less factoring.
-After successful inference, sampling remains an accepted opaque expression,
-preserving its wrapper and body; unwrapped controls still factor. ELEMENT_FILTER and MATCH retain their existing
-scope rules. These differences do not require restoring legacy factoring.
-
-Legacy common-factor tests and their restoration harness have been removed.
-The OR/AND fixture tables, issue regression, three-valued oracle, randomized inputs,
-benchmarks and former budget-boundary shapes now exercise the built-in optimizer
-in [legacy_omission_factoring_test.go](../../rewriter/legacy_omission_factoring_test.go).
-Expected refusals are explicit; accepted cases must reach candidate validation.
-Legacy key-encoding and budget limits are not contracts of the new implementation.
-The retained factoring code has no production callers; shared helpers remain
-available to other legacy rules:
-
-| Legacy helper | Remaining responsibility |
-| --- | --- |
-| `foldBinary` (C17) | Rebuilds balanced AND/OR merge results |
-| `flattenLogicalExpr` (C18) | Legacy traversal, element/MATCH processing, pre-binding balancing and `appendFlattened` |
-| `spliceLogicalParts` (C19) | Splices newly exposed chains during legacy binary traversal |
-| `appendFlattened` (C20) | Supports C19 independently of factoring |
-| `buildBalancedBinary` (C21) | Builds normalized fallback and pre-binding trees |
-
-`dropLogicalConstants` (C16) and Boolean constant folding in `foldBinary` are
-retired; the built-in `BooleanCleanupRewriter` owns neutral/absorbing constant
-handling.
-
-Parser callers of `BalanceLogicalExpr` and `CompareRangeValues` also remain.
+Sampling bodies remain opaque. Unwrapped controls still factor. Unsupported
+domains, opaque scopes and fallback can leave predicates unfactored.
+[Factoring cases](tests/factoring_cases_test.go) cover both directions, issue
+54692, seeded three-valued comparisons and former budget boundaries. The
+[benchmark](tests/factoring_benchmark_test.go) measures cloning, normalization
+and typed optimization. [Logical tree utilities](../../exprutil/logical.go)
+handle balancing independently of the typed rewrite schedule.
 
 ## Input and rewrite checks
 
