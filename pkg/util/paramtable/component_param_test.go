@@ -622,6 +622,19 @@ func TestMembershipFilterSizeFallbackKeys(t *testing.T) {
 	})
 }
 
+func TestPredicateOptimizationConfigRefresh(t *testing.T) {
+	params := &ComponentParam{}
+	base := NewBaseTable(Files([]string{}), SkipRemote(true), SkipEnv(true))
+	require.NoError(t, base.Save("localStorage.path", t.TempDir()))
+	params.Init(base)
+	item := &params.ProxyCfg.EnablePredicateOptimization
+	require.True(t, item.GetAsBool())
+	for _, value := range []string{"true", "false", "true"} {
+		require.NoError(t, params.Save(item.Key, value))
+		require.Equal(t, value == "true", item.GetAsBool())
+	}
+}
+
 func TestProxyEnableAutoLoad(t *testing.T) {
 	base := NewBaseTable(SkipRemote(true), SkipEnv(true))
 	params := proxyConfig{}
@@ -3100,17 +3113,4 @@ func TestSmallSnapshotByteLimitsRejectInvalidDynamicValues(t *testing.T) {
 	assert.Zero(t, maxBytes.GetAsInt64(), "zero payload limit disables inline eligibility")
 	require.NoError(t, params.Save(maxTotalBytes.Key, "1048576"))
 	assert.Equal(t, int64(1048576), maxTotalBytes.GetAsInt64())
-}
-
-func TestPredicateOptimizationConfigRefresh(t *testing.T) {
-	params := &ComponentParam{}
-	base := NewBaseTable(Files([]string{}), SkipRemote(true), SkipEnv(true))
-	require.NoError(t, base.Save("localStorage.path", t.TempDir()))
-	params.Init(base)
-	item := &params.ProxyCfg.EnablePredicateOptimization
-	require.True(t, item.GetAsBool())
-	for _, value := range []string{"true", "false", "true"} {
-		require.NoError(t, params.Save(item.Key, value))
-		require.Equal(t, value == "true", item.GetAsBool())
-	}
 }
