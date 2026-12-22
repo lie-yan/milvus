@@ -16,11 +16,20 @@ import (
 func TestPredicateNativeElementFilter(t *testing.T) {
 	fixture := newScopedArrayFixture(t)
 	params := paramtable.Get()
+	// Row 0 is empty, row 1 is a null parent, and rows 6 and 7 have both kinds of elements.
+	nulls := map[int64][]int32{2: {0}, 6: {0}, 7: {0}}
+	nonNulls := map[int64][]int32{3: {0, 1}, 4: {0, 1}, 5: {0, 1, 2, 3}, 6: {1}, 7: {1}, 8: {0, 1}, 9: {0}}
 	for _, tc := range []struct {
 		name, text string
 		want       map[int64][]int32
 		reduces    bool
 	}{
+		{"is null", `ELEMENT_FILTER(items, $[price] IS NULL)`, nulls, false},
+		{"is not null", `ELEMENT_FILTER(items, $[price] IS NOT NULL)`, nonNulls, false},
+		{"not is null", `ELEMENT_FILTER(items, NOT ($[price] IS NULL))`, nonNulls, true},
+		{"not is not null", `ELEMENT_FILTER(items, NOT ($[price] IS NOT NULL))`, nulls, true},
+		// The document MATCH admits rows 2, 6 and 7. Only 6 and 7 have a non-null element.
+		{"null document match", `MATCH_ANY(items, $[price] IS NULL) AND ELEMENT_FILTER(items, NOT ($[price] IS NULL))`, map[int64][]int32{6: {1}, 7: {1}}, true},
 		{"bounds", `ELEMENT_FILTER(items, $[price] > 10 AND $[price] > 20)`, map[int64][]int32{4: {0, 1}, 6: {1}}, true},
 		{"membership", `ELEMENT_FILTER(items, $[price] == 1 OR $[price] == 3)`, map[int64][]int32{3: {0}, 7: {1}, 8: {0, 1}}, true},
 		{"compact union", `ELEMENT_FILTER(items, (4 <= $[price] <= 6) OR (0 <= $[price] <= 3) OR (8 <= $[price] <= 9))`, map[int64][]int32{3: {0}, 5: {0, 1, 2}, 7: {1}, 8: {0, 1}}, true},

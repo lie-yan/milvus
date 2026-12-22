@@ -155,14 +155,18 @@ func (e *LogicalExpression) ToExpr() (*planpb.Expr, error) {
 		operands[i] = operand
 	}
 	if e.operator == Not {
-		// Re-encode the normalized NOT(IS_NULL) form as the native IS NOT NULL
-		// carrier so downstream shape-sensitive consumers (feature usage, plan
-		// comparisons) see the same shape the native parser emits.
-		if isNull, ok := e.children[0].(*SpecialFormExpression); ok && isNull.Form() == IsNull {
-			if reference, ok := isNull.ChildAt(0).(*ReferenceExpression); ok {
-				column := reference.ColumnInfo()
-				if len(column.NestedPath) == 0 && !column.IsElementLevel {
-					return &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNotNull}}}, nil
+		// Only typed null tests own their exported descriptor. Leave opaque
+		// carriers untouched even when they contain a native NullExpr.
+		if test := operands[0].GetNullExpr(); test != nil {
+			switch child := e.children[0].(type) {
+			case *SpecialFormExpression:
+				if child.Form() == IsNull {
+					return &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: test.ColumnInfo, Op: planpb.NullExpr_IsNotNull}}}, nil
+				}
+			case *LogicalExpression:
+				// Scoped IS NOT NULL imports as NOT(IS_NULL).
+				if child.Operator() == Not && test.ColumnInfo.IsElementLevel && test.Op == planpb.NullExpr_IsNotNull {
+					return &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: test.ColumnInfo, Op: planpb.NullExpr_IsNull}}}, nil
 				}
 			}
 		}

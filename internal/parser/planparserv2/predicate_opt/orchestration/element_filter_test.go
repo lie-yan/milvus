@@ -13,6 +13,7 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/runtime"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
+	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
 
 func TestElementFilterTypedRewrite(t *testing.T) {
@@ -67,4 +68,16 @@ func TestElementFilterTypedRewrite(t *testing.T) {
 	require.Same(t, elementScope, got.FieldScopeId())
 	require.True(t, weak.Equal(got.ElementExpr()))
 	require.True(t, got.Predicate().(*expressions.LiteralExpression).Value().Bool())
+}
+
+func TestElementFilterElementLevelNullOptimization(t *testing.T) {
+	checkElementNullOptimization(t, func(body *planpb.Expr) *planpb.Expr {
+		// The document MATCH binds the same field independently of the selected element.
+		document := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{
+			StructName: "items", MatchType: planpb.MatchType_MatchAny, Predicate: priceNull(planpb.NullExpr_IsNull),
+		}}}
+		return &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{
+			StructName: "items", ElementExpr: body, Predicate: document,
+		}}}
+	})
 }

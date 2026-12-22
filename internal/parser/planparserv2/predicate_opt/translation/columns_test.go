@@ -245,11 +245,14 @@ func TestElementReferenceRangeAndAdmission(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, expressions.OpaqueKind, result.Kind())
 	null := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNull}}}
-	_, err = tr.fromExpr(null, nil, scope)
+	_, err = tr.fromExpr(null, nil, translatorContext{})
 	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-	ref := expressions.NewScopedReferenceExpression(column, semantics.Int8Type.WithNullability(true), "value", scope.fieldScopeId)
-	_, err = expressions.NewSpecialFormExpression(expressions.IsNull, []expressions.Expression{ref}).ToExpr()
-	require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+	result, err = tr.fromExpr(null, nil, scope)
+	require.NoError(t, err)
+	require.Equal(t, expressions.SpecialFormKind, result.Kind())
+	exported, err = result.ToExpr()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(null, exported))
 	for _, wrapper := range []*planpb.Expr{
 		{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", Predicate: snapshot.(*planpb.Expr)}}},
 		{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{StructName: "items", ElementExpr: snapshot.(*planpb.Expr)}}},
@@ -345,4 +348,32 @@ func TestElementReferenceRefusals(t *testing.T) {
 		_, err = tr.translateReference(column, nil, scope)
 		require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 	}
+}
+
+func elementNullTranslator(t *testing.T) *Translator {
+	t.Helper()
+	leaf := &schemapb.TypeSchema{Kind: &schemapb.TypeSchema_LeafType{LeafType: schemapb.DataType_Int64}}
+	array := &schemapb.TypeSchema{Kind: &schemapb.TypeSchema_ArrayElement{ArrayElement: leaf}, Nullable: true}
+	schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{
+		Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64, Nullable: true}},
+		StructArrayFields: []*schemapb.StructArrayFieldSchema{{FieldID: 104, Name: "items", Fields: []*schemapb.FieldSchema{
+			{FieldID: 101, Name: "items[value]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, ElementNullable: true},
+			{
+				FieldID: 102, Name: "items[vec]", DataType: schemapb.DataType_ArrayOfVector, ElementType: schemapb.DataType_FloatVector, ElementNullable: true,
+				TypeParams: []*commonpb.KeyValuePair{{Key: "dim", Value: "4"}},
+			},
+			{
+				FieldID: 103, Name: "items[nested]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Array, ElementNullable: true,
+				TypeSchema: &schemapb.TypeSchema{Kind: &schemapb.TypeSchema_ArrayElement{ArrayElement: array}},
+			},
+		}}},
+	})
+	require.NoError(t, err)
+	return NewTranslator(schema, runtime.SharedFunctionContext())
+}
+
+func elementNull(id int64, kind schemapb.DataType, op planpb.NullExpr_NullOp) *planpb.Expr {
+	return &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{
+		ColumnInfo: &planpb.ColumnInfo{FieldId: id, DataType: kind, ElementType: kind, IsElementLevel: true, Nullable: true}, Op: op,
+	}}}
 }

@@ -152,19 +152,32 @@ func TestPredicateNativeMatch(t *testing.T) {
 		matches    func(int) bool
 		reduces    bool
 	}
+	// Comparisons can only hit valid elements. Null tests instead count
+	// validity bits directly, never inspecting an invalid slot's payload.
+	validOnly := func(truth func(int64) bool) func(int, int) bool {
+		return func(row, index int) bool {
+			return elementValid[row][index] && truth(values[row][index])
+		}
+	}
+	isNull := func(row, index int) bool { return !elementValid[row][index] }
+	isNotNull := func(row, index int) bool { return elementValid[row][index] }
 	var cases []matchCase
 	for _, body := range []struct {
 		name, text string
-		truth      func(int64) bool
+		hit        func(int, int) bool
 		reduces    bool
 	}{
-		{"bounds", "$[price] > 10 AND $[price] > 20", func(v int64) bool { return v > 20 }, true},
-		{"membership", "$[price] == 1 OR $[price] == 3", func(v int64) bool { return v == 1 || v == 3 }, true},
-		{"compact union", "(4 <= $[price] <= 6) OR (0 <= $[price] <= 3) OR (8 <= $[price] <= 9)", func(v int64) bool { return v >= 0 && v <= 6 || v >= 8 && v <= 9 }, true},
-		{"inner not", "NOT ($[price] > 10 AND $[price] > 20)", func(v int64) bool { return v <= 20 }, true},
-		{"contradictory equalities", "$[price] == 1 AND $[price] == 3", func(int64) bool { return false }, true},
-		{"contradictory bounds", "$[price] > 10 AND $[price] < 5", func(int64) bool { return false }, true},
-		{"negated contradiction", "NOT ($[price] == 1 AND $[price] == 3)", func(int64) bool { return true }, false},
+		{"bounds", "$[price] > 10 AND $[price] > 20", validOnly(func(v int64) bool { return v > 20 }), true},
+		{"membership", "$[price] == 1 OR $[price] == 3", validOnly(func(v int64) bool { return v == 1 || v == 3 }), true},
+		{"compact union", "(4 <= $[price] <= 6) OR (0 <= $[price] <= 3) OR (8 <= $[price] <= 9)", validOnly(func(v int64) bool { return v >= 0 && v <= 6 || v >= 8 && v <= 9 }), true},
+		{"inner not", "NOT ($[price] > 10 AND $[price] > 20)", validOnly(func(v int64) bool { return v <= 20 }), true},
+		{"contradictory equalities", "$[price] == 1 AND $[price] == 3", validOnly(func(int64) bool { return false }), true},
+		{"contradictory bounds", "$[price] > 10 AND $[price] < 5", validOnly(func(int64) bool { return false }), true},
+		{"negated contradiction", "NOT ($[price] == 1 AND $[price] == 3)", validOnly(func(int64) bool { return true }), false},
+		{"is null", "$[price] IS NULL", isNull, false},
+		{"is not null", "$[price] IS NOT NULL", isNotNull, false},
+		{"not is null", "NOT ($[price] IS NULL)", isNotNull, true},
+		{"not is not null", "NOT ($[price] IS NOT NULL)", isNull, true},
 	} {
 		for _, mode := range []string{"any", "all", "least", "most", "exact"} {
 			thresholds := []int{0}
@@ -181,8 +194,8 @@ func TestPredicateNativeMatch(t *testing.T) {
 				}
 				cases = append(cases, matchCase{name: fmt.Sprintf("%s/%s/%d", body.name, mode, threshold), text: fmt.Sprintf("match_%s(items, %s%s)", mode, body.text, suffix), reduces: body.reduces, matches: func(row int) bool {
 					hits := 0
-					for j, v := range values[row] {
-						if elementValid[row][j] && body.truth(v) {
+					for j := range elementValid[row] {
+						if body.hit(row, j) {
 							hits++
 						}
 					}

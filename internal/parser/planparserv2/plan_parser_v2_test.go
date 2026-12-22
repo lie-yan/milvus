@@ -5035,30 +5035,63 @@ func TestExpr_ElementLevelNullExprCombinations(t *testing.T) {
 			elemNullEnVecFieldID, schemapb.DataType_FloatVector, true)
 	})
 
-	t.Run("not", func(t *testing.T) {
-		// The rewriter does not visit MATCH predicates, so NOT stays.
-		for _, expr := range []string{
-			`MATCH_ANY(struct_array, !($[en] IS NULL))`,
-			`MATCH_ANY(struct_array, not $[en] is null)`,
-		} {
-			not := matchPredicate(t, expr).GetUnaryExpr()
-			require.NotNil(t, not, expr)
-			assert.Equal(t, planpb.UnaryExpr_Not, not.GetOp(), expr)
-			assertEnColumn(t, expr, requireNullExpr(t, expr, not.GetChild(), planpb.NullExpr_IsNull).GetColumnInfo())
+	for _, legacy := range []string{"false", "true"} {
+		for _, typed := range []string{"false", "true"} {
+			t.Run("not/legacy="+legacy+"/typed="+typed, func(t *testing.T) {
+				params := paramtable.Get()
+				oldLegacy := params.CommonCfg.EnabledOptimizeExpr.SwapTempValue(legacy)
+				defer params.CommonCfg.EnabledOptimizeExpr.SwapTempValue(oldLegacy)
+				oldTyped := params.ProxyCfg.EnablePredicateOptimization.SwapTempValue(typed)
+				defer params.ProxyCfg.EnablePredicateOptimization.SwapTempValue(oldTyped)
+
+				for _, wrapper := range []struct {
+					name  string
+					parse func(*testing.T, string) *planpb.Expr
+				}{
+					{"MATCH_ANY", matchPredicate},
+					{"element_filter", elementExpr},
+				} {
+					for _, tc := range []struct {
+						body             string
+						input, optimized planpb.NullExpr_NullOp
+					}{
+						{"$[en] IS NULL", planpb.NullExpr_IsNull, planpb.NullExpr_IsNull},
+						{"$[en] IS NOT NULL", planpb.NullExpr_IsNotNull, planpb.NullExpr_IsNotNull},
+						{"!($[en] IS NULL)", planpb.NullExpr_IsNull, planpb.NullExpr_IsNotNull},
+						{"not $[en] is null", planpb.NullExpr_IsNull, planpb.NullExpr_IsNotNull},
+						{"!($[en] IS NOT NULL)", planpb.NullExpr_IsNotNull, planpb.NullExpr_IsNull},
+					} {
+						expr := wrapper.name + "(struct_array, " + tc.body + ")"
+						body := wrapper.parse(t, expr)
+						op := tc.optimized
+						if typed == "false" && tc.input != tc.optimized {
+							not := body.GetUnaryExpr()
+							require.NotNil(t, not, expr)
+							require.Equal(t, planpb.UnaryExpr_Not, not.Op, expr)
+							body, op = not.Child, tc.input
+						}
+						assertEnColumn(t, expr, requireNullExpr(t, expr, body, op).GetColumnInfo())
+					}
+
+					// Unsupported element types retain the original negation in either mode.
+					for _, tc := range []struct {
+						field string
+						id    int64
+						kind  schemapb.DataType
+					}{
+						{"en_vec", elemNullEnVecFieldID, schemapb.DataType_FloatVector},
+						{"en_nested", elemNullEnNestedFieldID, schemapb.DataType_Array},
+					} {
+						expr := wrapper.name + "(struct_array, not ($[" + tc.field + "] IS NULL))"
+						not := wrapper.parse(t, expr).GetUnaryExpr()
+						require.NotNil(t, not, expr)
+						require.Equal(t, planpb.UnaryExpr_Not, not.Op, expr)
+						assertElementColumn(t, expr, requireNullExpr(t, expr, not.Child, planpb.NullExpr_IsNull).GetColumnInfo(), tc.id, tc.kind, true)
+					}
+				}
+			})
 		}
-		// Null-negation is an accepted omission: element_filter keeps NOT(NullExpr).
-		expr := `element_filter(struct_array, not ($[en_vec] IS NULL))`
-		not := elementExpr(t, expr).GetUnaryExpr()
-		require.NotNil(t, not, expr)
-		assert.Equal(t, planpb.UnaryExpr_Not, not.GetOp(), expr)
-		assertElementColumn(t, expr, requireNullExpr(t, expr, not.GetChild(), planpb.NullExpr_IsNull).GetColumnInfo(),
-			elemNullEnVecFieldID, schemapb.DataType_FloatVector, true)
-		expr = `element_filter(struct_array, !($[en] IS NOT NULL))`
-		not = elementExpr(t, expr).GetUnaryExpr()
-		require.NotNil(t, not, expr)
-		assert.Equal(t, planpb.UnaryExpr_Not, not.GetOp(), expr)
-		assertEnColumn(t, expr, requireNullExpr(t, expr, not.GetChild(), planpb.NullExpr_IsNotNull).GetColumnInfo())
-	})
+	}
 
 	t.Run("nested array sub-field", func(t *testing.T) {
 		expr := `MATCH_ANY(struct_array, array_contains($[en_nested], "a") || $[en_nested] IS NULL)`

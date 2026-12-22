@@ -82,6 +82,11 @@ func (t *Translator) translateElementReference(column *planpb.ColumnInfo, expect
 	}
 	if context.expr != nil {
 		switch context.expr.Expr.(type) {
+		case *planpb.Expr_NullExpr:
+			// Vector sub-fields use ArrayOfVector, not scalar array storage.
+			if typeutil.IsVectorType(column.ElementType) {
+				return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: vector element null test")
+			}
 		case *planpb.Expr_UnaryRangeExpr, *planpb.Expr_BinaryRangeExpr, *planpb.Expr_TermExpr:
 		default:
 			return nil, merr.Wrap(merr.ErrServiceUnimplemented, "predicate translation: unsupported element context")

@@ -124,14 +124,76 @@ func TestLogicalExportNotIsNull(t *testing.T) {
 	require.NotNil(t, null)
 	require.Equal(t, planpb.NullExpr_IsNotNull, null.Op)
 	require.True(t, proto.Equal(column, null.ColumnInfo))
-	// Nested-path and element-level targets keep the generic NOT encoding refusal path.
+	// Only scoped elements gain the reverse encoding in this cutover.
+	double, err := NewLogicalExpression(Not, []Expression{expression}).ToExpr()
+	require.NoError(t, err)
+	require.Equal(t, planpb.UnaryExpr_Not, double.GetUnaryExpr().GetOp())
+	require.True(t, proto.Equal(exported, double.GetUnaryExpr().GetChild()))
+	// A matching element type alone is insufficient without a binder.
 	for _, scoped := range []*planpb.ColumnInfo{
 		{FieldId: 100, DataType: schemapb.DataType_Int64, NestedPath: []string{"x"}},
 		{FieldId: 100, DataType: schemapb.DataType_Array, IsElementLevel: true},
+		{FieldId: 100, DataType: schemapb.DataType_Int64, ElementType: schemapb.DataType_Int64, IsElementLevel: true},
 	} {
 		scopedRef := NewReferenceExpression(scoped, semantics.Int64Type, "scoped")
 		scopedNull := NewSpecialFormExpression(IsNull, []Expression{scopedRef})
 		_, err := NewLogicalExpression(Not, []Expression{scopedNull}).ToExpr()
+		var failure *ExpressionError
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, UnsupportedExpression, failure.Category())
+	}
+}
+
+func TestScopedNullExport(t *testing.T) {
+	for _, kind := range []schemapb.DataType{schemapb.DataType_Int64, schemapb.DataType_Array} {
+		t.Run(kind.String(), func(t *testing.T) {
+			column := &planpb.ColumnInfo{FieldId: 101, DataType: kind, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}
+			column.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+			ref := NewScopedReferenceExpression(column, semantics.Int64TypeNullable, "items[price]", new(FieldScopeId))
+			isNull := NewSpecialFormExpression(IsNull, []Expression{ref})
+			notNull := NewLogicalExpression(Not, []Expression{isNull})
+			for _, tc := range []struct {
+				expr Expression
+				op   planpb.NullExpr_NullOp
+			}{
+				{isNull, planpb.NullExpr_IsNull},
+				{notNull, planpb.NullExpr_IsNotNull},
+				{NewLogicalExpression(Not, []Expression{notNull}), planpb.NullExpr_IsNull},
+			} {
+				want := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: tc.op}}}
+				got, err := tc.expr.ToExpr()
+				require.NoError(t, err)
+				require.True(t, proto.Equal(want, got), "want %v, got %v", want, got)
+				got.GetNullExpr().ColumnInfo.FieldId = 999
+				again, err := tc.expr.ToExpr()
+				require.NoError(t, err)
+				require.True(t, proto.Equal(want, again))
+			}
+		})
+	}
+}
+
+func TestOpaqueNullExportKeepsNot(t *testing.T) {
+	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, ElementType: schemapb.DataType_Int64, IsElementLevel: true}
+	source := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNull}}}
+	before := proto.Clone(source)
+	opaque := NewOpaqueExpression(source, semantics.BoolType, "opaque")
+	got, err := NewLogicalExpression(Not, []Expression{opaque}).ToExpr()
+	require.NoError(t, err)
+	require.Equal(t, planpb.UnaryExpr_Not, got.GetUnaryExpr().GetOp())
+	require.Same(t, source, got.GetUnaryExpr().GetChild())
+	require.True(t, proto.Equal(before, source))
+}
+
+func TestScopedNullExportRefusals(t *testing.T) {
+	for _, column := range []*planpb.ColumnInfo{
+		{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true, NestedPath: []string{"0"}},
+		{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Bool, IsElementLevel: true},
+	} {
+		ref := NewScopedReferenceExpression(column, semantics.Int64Type, "items[price]", new(FieldScopeId))
+		test := NewSpecialFormExpression(IsNull, []Expression{ref})
+		got, err := NewLogicalExpression(Not, []Expression{test}).ToExpr()
+		require.Nil(t, got)
 		var failure *ExpressionError
 		require.ErrorAs(t, err, &failure)
 		require.Equal(t, UnsupportedExpression, failure.Category())

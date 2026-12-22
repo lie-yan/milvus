@@ -243,7 +243,7 @@ func TestOpaqueMembershipFilters(t *testing.T) {
 
 // Keep every quantifier and its element scope intact through Boolean composition and exports.
 func TestOpaqueMatchPredicate(t *testing.T) {
-	translator := referenceTranslator(t)
+	translator := elementNullTranslator(t)
 	for _, mode := range []planpb.MatchType{planpb.MatchType_MatchAll, planpb.MatchType_MatchAny, planpb.MatchType_MatchLeast, planpb.MatchType_MatchMost, planpb.MatchType_MatchExact} {
 		t.Run(mode.String(), func(t *testing.T) {
 			count := int64(0)
@@ -252,10 +252,7 @@ func TestOpaqueMatchPredicate(t *testing.T) {
 			}
 			source := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{
 				StructName: "items", MatchType: mode, Count: count,
-				Predicate: &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{
-					ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true},
-					Op:         planpb.NullExpr_IsNull,
-				}}},
+				Predicate: elementNull(102, schemapb.DataType_FloatVector, planpb.NullExpr_IsNull),
 			}}}
 			for _, expected := range []*semantics.Type{nil, semantics.BoolType, semantics.BoolTypeNullable} {
 				result, err := translator.FromExpr(source, expected)

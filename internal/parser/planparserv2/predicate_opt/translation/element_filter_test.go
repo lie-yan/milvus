@@ -136,11 +136,8 @@ func TestElementFilterTranslationScopeIsolation(t *testing.T) {
 func TestElementFilterUnsupportedBodyFallback(t *testing.T) {
 	tr := elementTranslator(t, schemapb.DataType_Int8)
 	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int8, IsElementLevel: true}
-	for _, body := range []*planpb.Expr{
-		{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_Equal, Value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 200}}}}},
-		{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNull}}},
-		{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: column}}},
-	} {
+	check := func(tr *Translator, body *planpb.Expr) {
+		t.Helper()
 		source := &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{StructName: "items", ElementExpr: body}}}
 		result, err := tr.FromExpr(source, nil)
 		require.NoError(t, err)
@@ -150,5 +147,63 @@ func TestElementFilterUnsupportedBodyFallback(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, proto.Equal(source, exported))
 		require.Same(t, body, exported.GetElementFilterExpr().ElementExpr)
+	}
+	for _, body := range []*planpb.Expr{
+		{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_Equal, Value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 200}}}}},
+		{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: column}}},
+	} {
+		check(tr, body)
+	}
+	nulls := elementNullTranslator(t)
+	for _, op := range []planpb.NullExpr_NullOp{planpb.NullExpr_IsNull, planpb.NullExpr_IsNotNull} {
+		check(nulls, elementNull(102, schemapb.DataType_FloatVector, op))
+		check(nulls, elementNull(103, schemapb.DataType_Array, op))
+	}
+}
+
+// Reusing the native body must not share a binding across the filter and sibling MATCHes.
+func TestElementFilterAndMatchScalarNullScopes(t *testing.T) {
+	tr := elementNullTranslator(t)
+	for _, op := range []planpb.NullExpr_NullOp{planpb.NullExpr_IsNull, planpb.NullExpr_IsNotNull} {
+		t.Run(op.String(), func(t *testing.T) {
+			body := elementNull(101, schemapb.DataType_Int64, op)
+			match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchAny, Predicate: body}}}
+			source := &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{
+				StructName: "items", ElementExpr: body,
+				Predicate: &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: match, Right: match}}},
+			}}}
+			before := proto.Clone(source)
+			result, err := tr.FromExpr(source, nil)
+			require.NoError(t, err)
+			seen := make(map[*expressions.FieldScopeId]bool)
+			check := func(expr expressions.Expression, scope *expressions.FieldScopeId) {
+				t.Helper()
+				require.NotNil(t, scope)
+				require.False(t, seen[scope])
+				seen[scope] = true
+				require.True(t, expr.Type().Equal(semantics.BoolType))
+				if op == planpb.NullExpr_IsNotNull {
+					require.Equal(t, expressions.LogicalKind, expr.Kind())
+					require.Equal(t, expressions.Not, expr.(*expressions.LogicalExpression).Operator())
+					expr = expr.ChildAt(0)
+				}
+				require.Equal(t, expressions.SpecialFormKind, expr.Kind())
+				require.Equal(t, expressions.IsNull, expr.(*expressions.SpecialFormExpression).Form())
+				require.True(t, expr.Type().Equal(semantics.BoolType))
+				ref := expr.ChildAt(0).(*expressions.ReferenceExpression)
+				require.True(t, ref.Type().Equal(semantics.Int64Type.WithNullability(true)))
+				require.Same(t, scope, ref.FieldScopeId())
+			}
+			filter := result.(*expressions.ElementFilterExpression)
+			check(filter.ElementExpr(), filter.FieldScopeId())
+			for i := 0; i < 2; i++ {
+				m := filter.Predicate().ChildAt(i).(*expressions.MatchExpression)
+				check(m.Predicate(), m.FieldScopeId())
+			}
+			exported, err := result.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(before, exported))
+			require.True(t, proto.Equal(before, source))
+		})
 	}
 }

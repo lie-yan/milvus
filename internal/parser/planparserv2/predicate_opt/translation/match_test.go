@@ -47,10 +47,9 @@ func TestMatchTranslationScopes(t *testing.T) {
 func TestMatchUnsupportedBodyFallback(t *testing.T) {
 	tr := elementTranslator(t, schemapb.DataType_Int8)
 	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int8, ElementType: schemapb.DataType_Int8, IsElementLevel: true}
-	for _, body := range []*planpb.Expr{
-		{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_Equal, Value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 200}}}}},
-		{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNull}}},
-	} {
+	outOfRange := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_Equal, Value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 200}}}}}
+	check := func(tr *Translator, body *planpb.Expr) {
+		t.Helper()
 		source := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", Predicate: body}}}
 		result, err := tr.FromExpr(source, nil)
 		require.NoError(t, err)
@@ -58,6 +57,12 @@ func TestMatchUnsupportedBodyFallback(t *testing.T) {
 		exported, err := result.ToExpr()
 		require.NoError(t, err)
 		require.Same(t, source, exported)
+	}
+	check(tr, outOfRange)
+	nulls := elementNullTranslator(t)
+	for _, op := range []planpb.NullExpr_NullOp{planpb.NullExpr_IsNull, planpb.NullExpr_IsNotNull} {
+		check(nulls, elementNull(102, schemapb.DataType_FloatVector, op))
+		check(nulls, elementNull(103, schemapb.DataType_Array, op))
 	}
 }
 

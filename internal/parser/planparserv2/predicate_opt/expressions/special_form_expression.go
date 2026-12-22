@@ -154,7 +154,7 @@ func (e *SpecialFormExpression) String() string {
 	return e.form.String() + "(" + strings.Join(arguments, ", ") + "): " + e.typ.String()
 }
 
-// Encodes plain-column NULL tests and scalar or JSON-path IN with literal candidates.
+// Encodes plain or scoped scalar NULL tests and scalar or JSON-path IN with literal candidates.
 // Mixed JSON candidates become separate homogeneous native terms.
 func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 	reference, ok := e.arguments[0].(*ReferenceExpression)
@@ -172,11 +172,11 @@ func (e *SpecialFormExpression) ToExpr() (*planpb.Expr, error) {
 	}
 }
 
-// Encodes a NULL test on a plain column.
+// Encodes a NULL test on a plain column or a bound scalar element.
 func exportIsNull(reference *ReferenceExpression) (*planpb.Expr, error) {
 	column := reference.GetExpr().GetColumnExpr().Info
-	if column.IsElementLevel || len(column.NestedPath) != 0 {
-		return nil, unsupportedSpecialForm("path and element-level targets are not supported")
+	if len(column.NestedPath) != 0 || (column.IsElementLevel && !reference.isScopedScalarElement()) {
+		return nil, unsupportedSpecialForm("NULL test requires a plain column or scoped scalar element")
 	}
 	return &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{
 		ColumnInfo: reference.ColumnInfo(),

@@ -48,7 +48,12 @@ func TestMatchExpressionRoundTripAndRebuild(t *testing.T) {
 			require.Contains(t, PrettyPrint(match), "mode="+mode.String()+" count=3")
 			require.Contains(t, PrettyPrint(match), "predicate: LiteralExpression")
 
-			for _, replacement := range []Expression{NewLiteralExpression(semantics.NewBool(semantics.BoolType, false)), NewScopedReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Bool, ElementType: schemapb.DataType_Bool, IsElementLevel: true, Nullable: true}, semantics.BoolTypeNullable, "items[flag]", scope)} {
+			flag := NewScopedReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Bool, ElementType: schemapb.DataType_Bool, IsElementLevel: true, Nullable: true}, semantics.BoolTypeNullable, "items[flag]", scope)
+			for _, replacement := range []Expression{
+				NewLiteralExpression(semantics.NewBool(semantics.BoolType, false)),
+				flag,
+				NewSpecialFormExpression(IsNull, []Expression{flag}),
+			} {
 				rebuilt, err := match.WithChildren([]Expression{replacement})
 				require.NoError(t, err)
 				require.NotSame(t, match, rebuilt)
@@ -62,12 +67,12 @@ func TestMatchExpressionRoundTripAndRebuild(t *testing.T) {
 				require.True(t, proto.Equal(expected, got))
 				require.NotNil(t, got.GetMatchExpr())
 			}
-			unsupported := NewSpecialFormExpression(IsNull, []Expression{
-				NewScopedReferenceExpression(&planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Bool, ElementType: schemapb.DataType_Bool, IsElementLevel: true}, semantics.BoolType, "items[flag]", scope),
-			})
+			// An empty IN still has no native encoding.
+			unsupported := NewSpecialFormExpression(In, []Expression{flag})
 			failed, err := match.WithChildren([]Expression{unsupported})
 			require.NoError(t, err)
 			_, bodyErr := unsupported.ToExpr()
+			require.ErrorIs(t, bodyErr, merr.ErrServiceUnimplemented)
 			_, wrapperErr := failed.ToExpr()
 			require.ErrorIs(t, wrapperErr, merr.ErrServiceUnimplemented)
 			require.EqualError(t, wrapperErr, bodyErr.Error())

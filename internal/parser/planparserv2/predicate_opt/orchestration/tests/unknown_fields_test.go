@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
@@ -40,6 +41,12 @@ func unknownFieldFixtures() map[string]unknownFixture {
 	yes := func() *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
 	}
+	vectorNull := func() *planpb.Expr {
+		return &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{
+			ColumnInfo: &planpb.ColumnInfo{FieldId: 108, DataType: schemapb.DataType_FloatVector, ElementType: schemapb.DataType_FloatVector, IsElementLevel: true, Nullable: true},
+			Op:         planpb.NullExpr_IsNull,
+		}}}
+	}
 	fixtures := map[string]unknownFixture{
 		"term_expr":                       {source: &planpb.Expr{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column(100), Values: []*planpb.GenericValue{integer(1), integer(3)}}}}},
 		"unary_expr":                      {source: &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: lower(7)}}}},
@@ -59,8 +66,8 @@ func unknownFieldFixtures() map[string]unknownFixture {
 		"random_sample_expr":              {source: &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{SampleFactor: 0.25, Predicate: lower(7)}}}, retained: []string{"random_sample_expr"}},
 		"gisfunction_filter_expr":         {source: &planpb.Expr{Expr: &planpb.Expr_GisfunctionFilterExpr{GisfunctionFilterExpr: &planpb.GISFunctionFilterExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 104, DataType: schemapb.DataType_Geometry}, Op: planpb.GISFunctionFilterExpr_DWithin, WktString: "POINT (1 2)", Distance: 3}}}, retained: []string{"gisfunction_filter_expr"}},
 		"timestamptz_arith_compare_expr":  {source: &planpb.Expr{Expr: &planpb.Expr_TimestamptzArithCompareExpr{TimestamptzArithCompareExpr: &planpb.TimestamptzArithCompareExpr{TimestamptzColumn: &planpb.ColumnInfo{FieldId: 105, DataType: schemapb.DataType_Timestamptz}, ArithOp: planpb.ArithOpType_Add, Interval: &planpb.Interval{Days: 1}, CompareOp: planpb.OpType_LessThan, CompareValue: integer(100)}}}, retained: []string{"timestamptz_arith_compare_expr"}},
-		"element_filter_expr":             {source: &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{StructName: "items", ElementExpr: &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 106, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}, Op: planpb.NullExpr_IsNull}}}, Predicate: &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: lower(7), Right: lower(10)}}}}}}, retained: []string{"element_filter_expr.element_expr"}},
-		"match_expr":                      {source: &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", Predicate: &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 106, DataType: schemapb.DataType_Int64, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}, Op: planpb.NullExpr_IsNull}}}, MatchType: planpb.MatchType_MatchAny}}}, retained: []string{"match_expr"}},
+		"element_filter_expr":             {source: &planpb.Expr{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{StructName: "items", ElementExpr: vectorNull(), Predicate: &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: lower(7), Right: lower(10)}}}}}}, retained: []string{"element_filter_expr.element_expr"}},
+		"match_expr":                      {source: &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", Predicate: vectorNull(), MatchType: planpb.MatchType_MatchAny}}}, retained: []string{"match_expr"}},
 		"bloom_filter_expr":               {source: &planpb.Expr{Expr: &planpb.Expr_BloomFilterExpr{BloomFilterExpr: &planpb.BloomFilterExpr{ColumnInfo: column(100), FilterBlob: []byte("opaque fixture")}}}, retained: []string{"bloom_filter_expr"}},
 		"roaring_filter_expr":             {source: &planpb.Expr{Expr: &planpb.Expr_RoaringFilterExpr{RoaringFilterExpr: &planpb.RoaringFilterExpr{ColumnInfo: column(100), BitmapBlob: []byte("opaque fixture")}}}, retained: []string{"roaring_filter_expr"}},
 	}
@@ -97,14 +104,30 @@ func TestUnknownFieldsAllVariants(t *testing.T) {
 		{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64},
 		{FieldID: 101, Name: "other", DataType: schemapb.DataType_Int64},
 		{FieldID: 102, Name: "flag", DataType: schemapb.DataType_Bool},
-		{FieldID: 106, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64},
-	}})
+		{FieldID: 106, Name: "numbers", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64},
+	}, StructArrayFields: []*schemapb.StructArrayFieldSchema{{FieldID: 107, Name: "items", Fields: []*schemapb.FieldSchema{
+		{
+			FieldID: 108, Name: "items[vec]", DataType: schemapb.DataType_ArrayOfVector, ElementType: schemapb.DataType_FloatVector, ElementNullable: true,
+			TypeParams: []*commonpb.KeyValuePair{{Key: "dim", Value: "4"}},
+		},
+		{FieldID: 109, Name: "items[value]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, ElementNullable: true},
+	}}}})
 	require.NoError(t, err)
 	fixtures := unknownFieldFixtures()
 	fields := (&planpb.Expr{}).ProtoReflect().Descriptor().Oneofs().ByName("expr").Fields()
 	require.Len(t, fixtures, fields.Len())
 	for i := 0; i < fields.Len(); i++ {
 		require.Contains(t, fixtures, string(fields.Get(i).Name()))
+	}
+	// Typed null tests rebuild the body; only the vector controls require opaque retention.
+	for _, name := range []string{"match_expr", "element_filter_expr"} {
+		source := proto.Clone(fixtures[name].source).(*planpb.Expr)
+		body := source.GetMatchExpr().GetPredicate()
+		if filter := source.GetElementFilterExpr(); filter != nil {
+			body = filter.ElementExpr
+		}
+		body.GetNullExpr().ColumnInfo = &planpb.ColumnInfo{FieldId: 109, DataType: schemapb.DataType_Int64, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}
+		fixtures["typed_"+name] = unknownFixture{source: source}
 	}
 	// Include the opaque text branch of the otherwise typed UnaryRangeExpr.
 	text := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 200, DataType: schemapb.DataType_VarChar}, Op: planpb.OpType_PhraseMatch, Value: &planpb.GenericValue{Val: &planpb.GenericValue_StringVal{StringVal: "a b"}}, ExtraValues: []*planpb.GenericValue{{Val: &planpb.GenericValue_Int64Val{Int64Val: 2}}}}}}
@@ -186,7 +209,9 @@ func TestUnknownFieldsAllVariants(t *testing.T) {
 							require.Equal(t, 1, count, "opaque payload retains its unknown bytes")
 						}
 						if name == "element_filter_expr" && !nested {
-							require.NotNil(t, candidate.GetElementFilterExpr().Predicate.GetUnaryRangeExpr(), "document bounds should simplify")
+							filter := candidate.GetElementFilterExpr()
+							require.Same(t, source.GetElementFilterExpr().ElementExpr, filter.ElementExpr)
+							require.True(t, proto.Equal(withoutUnknownFields(filter.Predicate), withoutUnknownFields(source.GetElementFilterExpr().Predicate.GetBinaryExpr().Right)), "document bounds should simplify to age > 10")
 						}
 
 						require.True(t, proto.Equal(before, input))

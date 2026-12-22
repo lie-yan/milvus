@@ -68,7 +68,7 @@ func (r *nestedIdentityRule) RewriteReference(node *expressions.ReferenceExpress
 
 // Connect translation, equivalent rewriting and export while keeping opaque element scope sealed.
 func TestRewriteRoundTrip(t *testing.T) {
-	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64, Nullable: true})
+	translator := elementNullTranslator(t)
 	translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{
 		arithmeticDeclaration("gt", functionutils.GreaterThan, semantics.Int64Type, semantics.Int64Type, semantics.BoolType),
 		arithmeticDeclaration("add", functionutils.Add, semantics.Int64Type, semantics.Int64Type, semantics.Int64Type),
@@ -79,9 +79,7 @@ func TestRewriteRoundTrip(t *testing.T) {
 	}}}
 	match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{
 		StructName: "items", MatchType: planpb.MatchType_MatchExact, Count: 2,
-		Predicate: &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{
-			ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true}, Op: planpb.NullExpr_IsNull,
-		}}},
+		Predicate: elementNull(102, schemapb.DataType_FloatVector, planpb.NullExpr_IsNull),
 	}}}
 	not := func(child *planpb.Expr) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: child}}}
@@ -101,7 +99,7 @@ func TestRewriteRoundTrip(t *testing.T) {
 	native, err := result.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(comparison, native.GetBinaryExpr().Left))
-	require.True(t, proto.Equal(match, native.GetBinaryExpr().Right))
+	require.Same(t, match, native.GetBinaryExpr().Right)
 	reimported, err := translator.FromExpr(native, result.Type())
 	require.NoError(t, err)
 	require.True(t, result.Type().Equal(reimported.Type()))

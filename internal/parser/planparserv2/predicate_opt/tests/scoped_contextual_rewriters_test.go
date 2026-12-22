@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
 	scoped "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/scoped_contextual_rewriter"
@@ -16,8 +17,10 @@ import (
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/declarations"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/translation"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
 // Trusted integer implementations support independent interpretation and count optimization-time evaluation.
@@ -155,14 +158,22 @@ func TestScopedComposition(t *testing.T) {
 func TestScopedNativeHandoff(t *testing.T) {
 	evaluations := 0
 	ctx := scopedCompositionContext(&evaluations)
-	translator := compositionTranslator(t, ctx, &schemapb.FieldSchema{FieldID: 100, Name: "x", DataType: schemapb.DataType_Int64, Nullable: true})
+	schema, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{
+		Fields: []*schemapb.FieldSchema{{FieldID: 100, Name: "x", DataType: schemapb.DataType_Int64, Nullable: true}},
+		StructArrayFields: []*schemapb.StructArrayFieldSchema{{FieldID: 102, Name: "items", Fields: []*schemapb.FieldSchema{{
+			FieldID: 101, Name: "items[vec]", DataType: schemapb.DataType_ArrayOfVector, ElementType: schemapb.DataType_FloatVector,
+			ElementNullable: true, TypeParams: []*commonpb.KeyValuePair{{Key: "dim", Value: "4"}},
+		}}}},
+	})
+	require.NoError(t, err)
+	translator := translation.NewTranslator(schema, ctx)
 	comparison := func(n int64) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, Nullable: true}, Op: planpb.OpType_GreaterThan, Value: semantics.NewInteger(semantics.Int64Type, n).GetGenericValue()}}}
 	}
 	and := func(left, right *planpb.Expr) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: left, Right: right}}}
 	}
-	elementNull := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, ElementType: schemapb.DataType_Int64, IsElementLevel: true, Nullable: true}, Op: planpb.NullExpr_IsNull}}}
+	elementNull := &planpb.Expr{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_FloatVector, ElementType: schemapb.DataType_FloatVector, IsElementLevel: true, Nullable: true}, Op: planpb.NullExpr_IsNull}}}
 	match := &planpb.Expr{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", MatchType: planpb.MatchType_MatchExact, Count: 2, Predicate: elementNull}}}
 	source := and(and(comparison(1), comparison(0)), match)
 	snapshot := proto.Clone(source)
@@ -176,6 +187,7 @@ func TestScopedNativeHandoff(t *testing.T) {
 	native, err := cleaned.ToExpr()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(and(comparison(1), match), native))
+	require.Same(t, match, native.GetBinaryExpr().Right)
 	imported, err := translator.FromExpr(native, cleaned.Type())
 	require.NoError(t, err)
 	require.True(t, cleaned.Type().Equal(imported.Type()))
