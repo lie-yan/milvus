@@ -160,6 +160,10 @@ func compareLiteral(t testing.TB, v any, lit *planpb.GenericValue) int {
 			}
 			return new(big.Rat).SetInt64(x).Cmp(new(big.Rat).SetFloat64(l.FloatVal))
 		}
+	case float32:
+		if l, ok := lit.GetVal().(*planpb.GenericValue_FloatVal); ok {
+			return cmpFloat(float64(x), float64(float32(l.FloatVal)))
+		}
 	case float64:
 		switch l := lit.GetVal().(type) {
 		case *planpb.GenericValue_Int64Val:

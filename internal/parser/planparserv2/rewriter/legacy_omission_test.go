@@ -548,7 +548,7 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 				// Exact finite rows only. This does NOT certify native IN on NaN rows.
 				{"float32_exact", "f in [1.5,2.5] and f != 2.5", false, 104, []any{nil, float64(0), float64(1.5), float64(2.5)}},
 				{"float64_exact", "d in [1.5,2.5] and d != 2.5", false, 109, []any{nil, float64(0), float64(1.5), float64(2.5), math.NaN()}},
-				{"float32_narrowing", "f == 0.1 or f == 0.2", true, 0, nil},
+				{"float32_narrowing", "f == 0.1 or f == 0.2", false, 104, []any{nil, float32(0), float32(0.1), float32(0.2), math.Nextafter32(0.1, 1)}},
 				{"integer_width", "tiny == 200 or tiny == 201", true, 0, nil},
 				{"varchar_bound", `v == "long" or v == "longer"`, true, 0, nil},
 				{"json_path", `j["k"] == 1 or j["k"] == 3`, false, 0, nil},
@@ -593,7 +593,7 @@ func TestLegacyOmissionDomainMergeDomains(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, 1, observation.attempts)
 					require.True(t, proto.Equal(observation.snapshot, observation.source))
-					if tc.name == "json_path" || tc.name == "array_index" {
+					if tc.name == "json_path" || tc.name == "array_index" || tc.name == "float32_narrowing" {
 						require.NoError(t, observation.err)
 					}
 					if tc.name == "array_index" {

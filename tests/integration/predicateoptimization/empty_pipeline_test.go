@@ -155,9 +155,11 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 		r.NoError(merr.CheckRPCCall(status, err))
 		s.WaitForIndexBuilt(ctx, name, "vec")
 		if indexed {
-			status, err = c.CreateIndex(ctx, &milvuspb.CreateIndexRequest{CollectionName: name, FieldName: "i", ExtraParams: []*commonpb.KeyValuePair{{Key: "index_type", Value: "INVERTED"}}})
-			r.NoError(merr.CheckRPCCall(status, err))
-			s.WaitForIndexBuilt(ctx, name, "i")
+			for _, field := range []string{"i", "f"} {
+				status, err = c.CreateIndex(ctx, &milvuspb.CreateIndexRequest{CollectionName: name, FieldName: field, ExtraParams: []*commonpb.KeyValuePair{{Key: "index_type", Value: "INVERTED"}}})
+				r.NoError(merr.CheckRPCCall(status, err))
+				s.WaitForIndexBuilt(ctx, name, field)
+			}
 		}
 		status, err = c.LoadCollection(ctx, &milvuspb.LoadCollectionRequest{CollectionName: name})
 		r.NoError(merr.CheckRPCCall(status, err))
@@ -165,6 +167,7 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 		described, err := c.DescribeCollection(ctx, &milvuspb.DescribeCollectionRequest{CollectionName: name})
 		r.NoError(merr.CheckRPCCall(described, err))
 		schema = described.GetSchema()
+		const floatMembership = "f in [1.0, 1.00000001, 2.0] && f >= 1.00000001"
 		cases := []struct {
 			expr  string
 			match func(int) bool
@@ -179,6 +182,8 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 			{"i + 1 < 20", func(i int) bool { return i < 19 }},
 			{"3 <= narrow < 12", func(i int) bool { return i >= 3 && i < 12 }},
 			{"3.0 <= f < 12.0", func(i int) bool { return i >= 3 && i < 12 }},
+			{floatMembership, func(i int) bool { return i == 1 || i == 2 }},
+			{"not (" + floatMembership + ")", func(i int) bool { return i != 1 && i != 2 }},
 			{`text in ["0", "2"]`, func(i int) bool { return i%3 != 1 }},
 		}
 		// One request supplies identical query vectors to both switch modes.
@@ -203,7 +208,18 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 				result, err := c.Query(ctx, &milvuspb.QueryRequest{CollectionName: name, Expr: tc.expr, OutputFields: []string{"pk"}, ConsistencyLevel: commonpb.ConsistencyLevel_Strong})
 				r.NoError(merr.CheckRPCCall(result, err), "indexed=%v enabled=%v expr=%s", indexed, enabled, tc.expr)
 				s.translated(dirs, enabled, outcomeTranslated)
-				if tc.expr == "i == 8" {
+				if tc.expr == floatMembership && enabled && s.optimized {
+					data, err := os.ReadFile(filepath.Join(dirs[0], "rewritten.json"))
+					r.NoError(err)
+					var receipt struct {
+						Before int `json:"before_nodes"`
+						After  int `json:"after_nodes"`
+					}
+					r.NoError(json.Unmarshal(data, &receipt))
+					r.Less(receipt.After, receipt.Before, "FLOAT predicate must simplify, not just round-trip")
+					r.True(s.receipt(dirs[0], "completed").SourceUnchanged)
+				}
+				if tc.expr == "i == 8" || tc.expr == floatMembership {
 					after := s.executionFeatures(ctx)
 					feature := "filter_exec_path=brute_force"
 					if indexed {

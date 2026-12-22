@@ -21,6 +21,7 @@ func TestLegacyOmissionElementFilterCutover(t *testing.T) {
 	t.Cleanup(func() { legacy.SwapTempValue(oldLegacy); builtin.SwapTempValue(oldBuiltin) })
 	schema := newTestSchema(false)
 	schema.StructArrayFields[0].Fields = append(schema.StructArrayFields[0].Fields, &schemapb.FieldSchema{FieldID: 954, Name: "struct_array[weight]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float})
+	schema.StructArrayFields[0].Fields = append(schema.StructArrayFields[0].Fields, &schemapb.FieldSchema{FieldID: 955, Name: "struct_array[tiny]", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int8})
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	require.NoError(t, err)
 	for _, tc := range []struct{ name, input, expected string }{
@@ -31,7 +32,8 @@ func TestLegacyOmissionElementFilterCutover(t *testing.T) {
 		{"separate MATCH binding", `MATCH_ANY(struct_array, $[sub_int] < 5) AND ELEMENT_FILTER(struct_array, $[sub_int] > 10 AND $[sub_int] > 20)`, `MATCH_ANY(struct_array, $[sub_int] < 5) AND ELEMENT_FILTER(struct_array, $[sub_int] > 20)`},
 		{"false body", `Int64Field > 0 AND ELEMENT_FILTER(struct_array, $[sub_int] > 10 AND $[sub_int] < 5)`, `Int64Field > 0 AND ELEMENT_FILTER(struct_array, FALSE)`},
 		{"true body", `Int64Field > 0 AND ELEMENT_FILTER(struct_array, $[sub_int] > 10 OR $[sub_int] <= 10)`, `Int64Field > 0 AND ELEMENT_FILTER(struct_array, TRUE)`},
-		{"unsupported body", `Int64Field > 10 AND Int64Field > 20 AND ELEMENT_FILTER(struct_array, $[weight] == 0.1)`, `Int64Field > 20 AND ELEMENT_FILTER(struct_array, $[weight] == 0.1)`},
+		{"unsupported body", `Int64Field > 10 AND Int64Field > 20 AND ELEMENT_FILTER(struct_array, $[tiny] == 200)`, `Int64Field > 20 AND ELEMENT_FILTER(struct_array, $[tiny] == 200)`},
+		{"float32 narrowing", `Int64Field > 10 AND Int64Field > 20 AND ELEMENT_FILTER(struct_array, $[weight] == 0.1)`, `Int64Field > 20 AND ELEMENT_FILTER(struct_array, $[weight] == 0.10000000149011612)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			builtin.SwapTempValue("false")

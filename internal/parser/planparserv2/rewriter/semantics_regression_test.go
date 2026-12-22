@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
@@ -30,58 +31,40 @@ func buildFloat32SchemaHelperT(t *testing.T) *typeutil.SchemaHelper {
 func TestRewrite_Float32NarrowingSemantics(t *testing.T) {
 	helper := buildFloat32SchemaHelperT(t)
 
-	// 1.0 and 1.00000001 narrow to the same float32(1.0) in segcore.
-	t.Run("strict range between float32-equal bounds folds to AlwaysFalse", func(t *testing.T) {
-		expr, err := parser.ParseExpr(helper, `Float32Field > 1.0 && Float32Field < 1.00000001`, nil)
-		require.NoError(t, err)
-		require.True(t, rewriter.IsAlwaysFalseExpr(expr))
+	// 1.00000001 and 1.0 denote the same FLOAT. Require a real reduction,
+	// not just equivalent execution of the unoptimized fallback.
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{"Float32Field > 1.0 && Float32Field < 1.00000001", "false"},
+		{"Float32Field >= 1.0 && Float32Field <= 1.00000001", "Float32Field == 1.0"},
+		{"Float32Field in [1.0, 2.0] && Float32Field == 1.00000001", "Float32Field == 1.0"},
+		{"Float32Field in [1.0, 2.0] && Float32Field in [1.00000001, 3.0]", "Float32Field == 1.0"},
+		{"Float32Field in [1.0, 2.0] && Float32Field > 1.00000001", "Float32Field == 2.0"},
+		{"Float32Field in [1.0, 2.0] && Float32Field >= 1.00000001", "Float32Field in [1.0, 2.0]"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			configure := omissionConfig(t)
+			configure(false, false)
+			want, err := parser.ParseExpr(helper, tc.want, nil)
+			require.NoError(t, err)
+			observation := observeOmissionAttempt(t)
+			configure(false, true)
+			served, err := parser.ParseExpr(helper, tc.query, nil)
+			require.NoError(t, err)
+			require.NoError(t, observation.err)
+			require.Equal(t, 1, observation.validations)
+			require.Same(t, observation.candidate, served)
+			require.True(t, proto.Equal(observation.snapshot, observation.source))
+			require.True(t, proto.Equal(want, served), "want %v, got %v", want, served)
+		})
+	}
 
-		// DoubleField must preserve float64 precision (non-empty interval).
-		dblExpr, err := parser.ParseExpr(helper, `DoubleField > 1.0 && DoubleField < 1.00000001`, nil)
-		require.NoError(t, err)
-		require.False(t, rewriter.IsAlwaysFalseExpr(dblExpr))
-	})
-
-	t.Run("inclusive range between float32-equal bounds reduces to tight inclusive binary range", func(t *testing.T) {
-		expr, err := parser.ParseExpr(helper, `Float32Field >= 1.0 && Float32Field <= 1.00000001`, nil)
+	t.Run("DoubleField preserves the non-empty interval", func(t *testing.T) {
+		expr, err := parser.ParseExpr(helper, "DoubleField > 1.0 && DoubleField < 1.00000001", nil)
 		require.NoError(t, err)
 		require.False(t, rewriter.IsAlwaysFalseExpr(expr))
-		bre := expr.GetBinaryRangeExpr()
-		require.NotNil(t, bre)
-		require.True(t, bre.GetLowerInclusive())
-		require.True(t, bre.GetUpperInclusive())
-		require.Equal(t, float32(1.0), float32(bre.GetLowerValue().GetFloatVal()))
-		require.Equal(t, float32(1.0), float32(bre.GetUpperValue().GetFloatVal()))
-	})
-
-	t.Run("IN with Equal uses float32 equality", func(t *testing.T) {
-		expr, err := parser.ParseExpr(helper, `Float32Field in [1.0, 2.0] && Float32Field == 1.00000001`, nil)
-		require.NoError(t, err)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr))
-		ure := expr.GetUnaryRangeExpr()
-		require.NotNil(t, ure)
-		require.Equal(t, planpb.OpType_Equal, ure.GetOp())
-		require.Equal(t, float32(1.0), float32(ure.GetValue().GetFloatVal()))
-	})
-
-	t.Run("IN intersected with IN uses float32 equality", func(t *testing.T) {
-		expr, err := parser.ParseExpr(helper, `Float32Field in [1.0, 2.0] && Float32Field in [1.00000001, 3.0]`, nil)
-		require.NoError(t, err)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr))
-		te := expr.GetTermExpr()
-		require.NotNil(t, te)
-		require.Len(t, te.GetValues(), 1)
-		require.Equal(t, float32(1.0), float32(te.GetValues()[0].GetFloatVal()))
-	})
-
-	t.Run("IN filtered by strict range uses float32 comparison", func(t *testing.T) {
-		expr, err := parser.ParseExpr(helper, `Float32Field in [1.0, 2.0] && Float32Field > 1.00000001`, nil)
-		require.NoError(t, err)
-		require.False(t, rewriter.IsAlwaysFalseExpr(expr))
-		te := expr.GetTermExpr()
-		require.NotNil(t, te)
-		require.Len(t, te.GetValues(), 1)
-		require.Equal(t, float32(2.0), float32(te.GetValues()[0].GetFloatVal()))
 	})
 
 	t.Run("indexed ARRAY<FLOAT> IN with NotEqual is not dropped via float64 mismatch", func(t *testing.T) {
@@ -123,6 +106,45 @@ func TestRewrite_Float32NarrowingSemantics(t *testing.T) {
 		require.NotNil(t, be, "ARRAY<FLOAT> IN + != must stay unmerged to preserve float32 narrowing")
 		require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
 	})
+}
+
+func TestRewriteFloatingRangeSyntax(t *testing.T) {
+	helper := buildFloat32SchemaHelperT(t)
+	for _, tc := range []struct{ lower, upper, reverseLower, wantFloat string }{
+		{"<", "<", ">", "false"},
+		{"<=", "<", ">=", "false"},
+		{"<", "<=", ">", "false"},
+		{"<=", "<=", ">=", "Float32Field == 1.0"},
+	} {
+		for _, field := range []string{"Float32Field", "DoubleField"} {
+			chain := "1.0 " + tc.lower + " " + field + " " + tc.upper + " 1.00000001"
+			and := field + " " + tc.reverseLower + " 1.0 && " + field + " " + tc.upper + " 1.00000001"
+			for _, query := range []string{chain, and} {
+				t.Run(query, func(t *testing.T) {
+					configure := omissionConfig(t)
+					configure(false, false)
+					wantQuery := tc.wantFloat
+					if field == "DoubleField" {
+						wantQuery = and // The original DOUBLE interval remains non-empty.
+					}
+					want, err := parser.ParseExpr(helper, wantQuery, nil)
+					require.NoError(t, err)
+					observation := observeOmissionAttempt(t)
+					configure(false, true)
+					got, err := parser.ParseExpr(helper, query, nil)
+					require.NoError(t, err)
+					require.NoError(t, observation.err)
+					require.Equal(t, 1, observation.validations)
+					require.Same(t, observation.candidate, got)
+					require.True(t, proto.Equal(observation.snapshot, observation.source))
+					if query == chain {
+						require.NotNil(t, observation.source.GetBinaryRangeExpr())
+					}
+					require.True(t, proto.Equal(want, got), "want %v, got %v", want, got)
+				})
+			}
+		}
+	}
 }
 
 func TestRewrite_MandatoryNormalization_TermSortAndValueExpr(t *testing.T) {

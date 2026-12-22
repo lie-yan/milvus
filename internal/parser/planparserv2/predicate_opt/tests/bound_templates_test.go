@@ -88,8 +88,13 @@ func TestBuiltinBoundTemplates(t *testing.T) {
 				require.True(t, proto.Equal(control.GetJsonContainsExpr(), payload))
 				return
 			}
-			if tc.name == "term" || tc.name == "singleton" {
-				// A standalone IN needs no same-column merge and keeps its metadata.
+			if tc.name == "singleton" {
+				require.Equal(t, planpb.OpType_Equal, candidate.GetUnaryRangeExpr().GetOp())
+				require.Equal(t, int64(424242), candidate.GetUnaryRangeExpr().GetValue().GetInt64Val())
+				require.True(t, proto.Equal(control, candidate))
+			}
+			if tc.name == "term" {
+				// An unchanged multi-value IN keeps its original metadata.
 				require.Equal(t, "ids", candidate.GetTermExpr().GetTemplateVariableName())
 				require.True(t, proto.Equal(source, candidate))
 			}

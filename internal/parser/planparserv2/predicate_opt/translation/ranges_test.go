@@ -71,7 +71,7 @@ func TestRangeBoundFallback(t *testing.T) {
 		lower, upper *planpb.GenericValue
 	}{
 		{semantics.Float32Type, semantics.NewInteger(semantics.Int64Type, 1).GetGenericValue(), semantics.NewFloat(semantics.Float64Type, 2).GetGenericValue()},
-		{semantics.Float32Type, semantics.NewFloat(semantics.Float64Type, 0.1).GetGenericValue(), semantics.NewFloat(semantics.Float64Type, 2).GetGenericValue()},
+		{semantics.Float32Type, semantics.NewFloat(semantics.Float64Type, math.NaN()).GetGenericValue(), semantics.NewFloat(semantics.Float64Type, 2).GetGenericValue()},
 		{semantics.Float64Type, &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: math.Float64frombits(0x7ff8000000000001)}}, semantics.NewFloat(semantics.Float64Type, 2).GetGenericValue()},
 		{semantics.Int8Type, semantics.NewInteger(semantics.Int64Type, -200).GetGenericValue(), semantics.NewInteger(semantics.Int64Type, 200).GetGenericValue()},
 	} {
@@ -107,5 +107,55 @@ func TestFloatingRange(t *testing.T) {
 		literal := result.ChildAt(i).ChildAt(1).(*expressions.LiteralExpression)
 		require.True(t, literal.Type().Equal(semantics.Float32Type))
 		require.Equal(t, value, literal.Value().Float())
+	}
+}
+
+// Both bounds round to 1, but the operators and template names remain independent.
+func TestFloatRangeTemplateBounds(t *testing.T) {
+	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "value", DataType: schemapb.DataType_Float})
+	translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{
+		arithmeticDeclaration("lower", functionutils.GreaterThan, semantics.Float32Type, semantics.Float32Type, semantics.BoolType),
+		arithmeticDeclaration("upper", functionutils.LessThanOrEqual, semantics.Float32Type, semantics.Float32Type, semantics.BoolType),
+	}), nil)
+	source := &planpb.Expr{Expr: &planpb.Expr_BinaryRangeExpr{BinaryRangeExpr: &planpb.BinaryRangeExpr{
+		ColumnInfo:                &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Float},
+		LowerValue:                semantics.NewFloat(semantics.Float64Type, 0.99999999).GetGenericValue(),
+		UpperValue:                semantics.NewFloat(semantics.Float64Type, 1.00000001).GetGenericValue(),
+		LowerTemplateVariableName: "lo", UpperTemplateVariableName: "hi", UpperInclusive: true,
+	}}}
+	before := proto.Clone(source)
+	result, err := translator.FromExpr(source, semantics.BoolType)
+	require.NoError(t, err)
+	require.Equal(t, expressions.LogicalKind, result.Kind())
+	for i, name := range []string{"lo", "hi"} {
+		call := result.ChildAt(i).(*expressions.CallExpression)
+		op, ok := call.Operator()
+		require.True(t, ok)
+		require.Equal(t, []functionutils.OperatorType{functionutils.GreaterThan, functionutils.LessThanOrEqual}[i], op)
+		literal := call.ChildAt(1).(*expressions.LiteralExpression)
+		require.Equal(t, name, literal.TemplateVariableName())
+		require.Equal(t, float64(1), literal.Value().Float())
+	}
+	require.True(t, proto.Equal(before, source))
+}
+
+func TestIndexedFloatRangeBound(t *testing.T) {
+	for _, value := range []float64{
+		-1.00000001, 0.99999999, 1, 1.00000001,
+		-math.SmallestNonzeroFloat64, math.SmallestNonzeroFloat64,
+		-math.MaxFloat64, math.MaxFloat64, math.Inf(-1), math.Inf(1),
+	} {
+		source := semantics.NewFloat(semantics.Float64Type, value).GetGenericValue()
+		nearest := float32(value)
+		for _, row := range []float32{math.Nextafter32(nearest, -math.MaxFloat32), nearest, math.Nextafter32(nearest, math.MaxFloat32)} {
+			bound := func(op functionutils.OperatorType) float32 {
+				return float32(indexedFloatRangeBound(source, op).GetFloatVal())
+			}
+			require.Equal(t, float64(row) > value, row > bound(functionutils.GreaterThan))
+			require.Equal(t, float64(row) >= value, row >= bound(functionutils.GreaterThanOrEqual))
+			require.Equal(t, float64(row) < value, row < bound(functionutils.LessThan))
+			require.Equal(t, float64(row) <= value, row <= bound(functionutils.LessThanOrEqual))
+		}
+		require.Equal(t, value, source.GetFloatVal())
 	}
 }

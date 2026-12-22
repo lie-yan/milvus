@@ -134,10 +134,10 @@ func TestElementFilterTranslationScopeIsolation(t *testing.T) {
 }
 
 func TestElementFilterUnsupportedBodyFallback(t *testing.T) {
-	tr := elementTranslator(t, schemapb.DataType_Float)
-	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, IsElementLevel: true}
+	tr := elementTranslator(t, schemapb.DataType_Int8)
+	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int8, IsElementLevel: true}
 	for _, body := range []*planpb.Expr{
-		{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_Equal, Value: &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: 0.1}}}}},
+		{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_Equal, Value: &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 200}}}}},
 		{Expr: &planpb.Expr_NullExpr{NullExpr: &planpb.NullExpr{ColumnInfo: column, Op: planpb.NullExpr_IsNull}}},
 		{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: column}}},
 	} {

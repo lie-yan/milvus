@@ -24,7 +24,7 @@ func (t *Translator) translateUnaryRange(context translatorContext, expectedType
 	if err != nil {
 		return nil, err
 	}
-	literal, err := translateInlineLiteral(source.Value, reference.Type(), source.TemplateVariableName)
+	literal, err := translateFieldLiteral(source.Value, reference.Type(), source.TemplateVariableName)
 	if err != nil {
 		return nil, err
 	}

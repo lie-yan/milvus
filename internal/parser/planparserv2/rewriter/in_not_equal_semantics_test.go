@@ -349,10 +349,10 @@ func TestRewriteInNotEqualFloat32KeepsNarrowingSemantics(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	for _, tc := range []struct {
-		filter string
+		filter, want string
 	}{
-		{`Float32Field IN [1.0,1.00000001] AND Float32Field != 1.0`},
-		{`Float32Field IN [1.00000001,2.00000001] OR Float32Field != 1.0`},
+		{`Float32Field IN [1.0,1.00000001] AND Float32Field != 1.0`, "false"},
+		{`Float32Field IN [1.00000001,2.00000001] OR Float32Field != 1.0`, "true"},
 	} {
 		// Segcore compares float32 values: distinct float64 literals above narrow
 		// to the same value. The legacy rules must not compare them as float64.
@@ -362,14 +362,11 @@ func TestRewriteInNotEqualFloat32KeepsNarrowingSemantics(t *testing.T) {
 		require.NotNil(t, expr.GetBinaryExpr(), tc.filter)
 		require.NotNil(t, findTermExpr(expr), tc.filter)
 		require.NotNil(t, findUnaryRangeExpr(expr, planpb.OpType_NotEqual), tc.filter)
-		// Lossy Float32 literals refuse the built-in attempt, preserving the
-		// legacy prefix and its original literal payloads.
+		want := parseRaw(t, helper, tc.want)
 		configure(true, true)
 		optimized, err := parser.ParseExpr(helper, tc.filter, nil)
 		require.NoError(t, err)
-		require.True(t, proto.Equal(expr, optimized), tc.filter)
-		require.NotNil(t, findTermExpr(optimized), tc.filter)
-		require.NotNil(t, findUnaryRangeExpr(optimized, planpb.OpType_NotEqual), tc.filter)
+		require.True(t, proto.Equal(want, optimized), "%s: want %v, got %v", tc.filter, want, optimized)
 	}
 }
 

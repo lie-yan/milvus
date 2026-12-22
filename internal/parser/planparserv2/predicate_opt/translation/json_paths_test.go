@@ -41,6 +41,7 @@ func TestJSONComparisonRoundTrip(t *testing.T) {
 		semantics.NewInteger(semantics.Int64Type, math.MinInt64),
 		semantics.NewInteger(semantics.Int64Type, math.MaxInt64),
 		semantics.NewFloat(semantics.Float64Type, 10.5),
+		semantics.NewFloat(semantics.Float64Type, 1.00000001),
 		semantics.NewFloat(semantics.Float64Type, math.Copysign(0, -1)),
 		semantics.NewFloat(semantics.Float64Type, math.Inf(1)),
 		semantics.NewFloat(semantics.Float64Type, math.NaN()),

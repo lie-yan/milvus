@@ -82,8 +82,8 @@ func TestTranslateLiteralRefusals(t *testing.T) {
 	}
 }
 
-// Import refuses lossy Float32 conversion while preserving exact values and Double literals.
-func TestTranslateFloat32NarrowingRefusal(t *testing.T) {
+// Generic translation remains exact; only native field predicates narrow to execution width.
+func TestTranslateFloat32FieldNarrowing(t *testing.T) {
 	for _, input := range []float64{
 		0.1, -0.1, 1.00000001, 1.00000002,
 		1 + math.Ldexp(1, -24), // halfway between neighboring Float32 values
@@ -95,9 +95,20 @@ func TestTranslateFloat32NarrowingRefusal(t *testing.T) {
 			source := &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: input}}
 			before := proto.Clone(source)
 			typ := semantics.Float32Type.WithNullability(nullable)
+			field, err := translateFieldLiteral(source, typ, "bound")
+			require.NoError(t, err)
+			require.True(t, field.Type().Equal(semantics.Float32Type))
+			exported, err := field.ToExpr()
+			require.NoError(t, err)
+			require.Equal(t, "bound", exported.GetValueExpr().GetTemplateVariableName())
+			require.Equal(t, math.Float64bits(float64(float32(input))), math.Float64bits(exported.GetValueExpr().GetValue().GetFloatVal()))
+			require.True(t, proto.Equal(before, source))
 			result, err := translateLiteral(source, typ, "bound")
 			if float64(float32(input)) != input {
 				require.Nil(t, result)
+				require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
+				inline, err := translateInlineLiteral(source, typ, "bound")
+				require.Nil(t, inline)
 				require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
 			} else {
 				require.NoError(t, err)
@@ -112,7 +123,7 @@ func TestTranslateFloat32NarrowingRefusal(t *testing.T) {
 				require.Equal(t, "bound", exported.GetValueExpr().TemplateVariableName)
 			}
 			require.True(t, proto.Equal(before, source))
-			double, err := translateLiteral(source, semantics.Float64Type, "")
+			double, err := translateFieldLiteral(source, semantics.Float64Type, "")
 			require.NoError(t, err)
 			require.Equal(t, math.Float64bits(input), math.Float64bits(double.(*expressions.LiteralExpression).Value().Float()))
 		}

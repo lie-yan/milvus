@@ -20,14 +20,15 @@ Inference also visits opaque bodies: unresolved JSON uses refuse the whole
 attempt, and `Apply` retains the unchanged source. Resolved opaque contexts such
 as JSON-path EXISTS still round-trip.
 
-1. Logical flattening.
-2. Scoped contextual rewriting.
-3. Boolean cleanup.
-4. Common factoring (absorption and extraction).
-5. Scalar domain merge, including generated residuals.
-6. Boolean cleanup of generated constants.
-7. Array containment normalization.
-8. Array exclusion grouping.
+1. Term normalization, including FLOAT deduplication before singleton lowering.
+2. Logical flattening.
+3. Scoped contextual rewriting.
+4. Boolean cleanup.
+5. Common factoring (absorption and extraction).
+6. Scalar domain merge, including generated residuals.
+7. Boolean cleanup of generated constants.
+8. Array containment normalization.
+9. Array exclusion grouping.
 
 Each pass runs once. `CommonFactoringRewriter` is wired directly into the schedule;
 there is no composition adapter, residual-normalization loop or progress counter.
@@ -160,12 +161,28 @@ valid types, literal payloads and reference bindings. Checked constructors bind 
 eagerly and never publish a call whose imported operands mismatch the resolved
 handle; translation refuses such candidates with an import error, and sanity
 does not re-bind call operands. Translation still establishes schema bindings
-and literal representability before constructing typed values. Float32 comparison
-and IN literals that would change under Float32 conversion refuse import; the
-attempt retains its original fallback rather than narrowing before analysis.
-Exactly representable Float32 values remain admitted, and Float32 domain merging
-retains the same nullability checks as other scalar types. Double
-literals are unchanged except that NaNs are canonicalized by the typed value constructor.
+and literal representability before constructing typed values. Scalar FLOAT
+comparisons and IN lists use float32 precision, including scoped elements.
+Term normalization removes equal FLOAT candidates in first-seen order,
+including signed zeros. Bound lists simplify like inline literals.
+Indexed ARRAY<FLOAT> IN also narrows candidates before deduplication.
+This can differ from native indexed IN, which compares against a DOUBLE set.
+Chained ranges check the original endpoint order before
+narrowing and retain each comparison's inclusivity and template name.
+For indexed ARRAY<FLOAT>, segcore evaluates chained ranges in DOUBLE but
+unary predicates in FLOAT. Lowering rounds bounds down for `>` and `<=`,
+up for `>=` and `<`, so the same stored elements match. Translation does
+not mutate the fallback or change generic literal and arithmetic conversion.
+
+FLOAT needs no extra rewrite pass. The existing [range analysis](../analysis/value_set/ranges/float_range.go)
+uses the declared width to find neighbors: no FLOAT lies strictly between
+1 and 1 + 2⁻²³, although many DOUBLE values do. [Domain merge](../concrete_rewriter/domain_merge_rewriter/merge.go)
+requires an exact summary and a strictly smaller replacement of the same type.
+It uses canonical three-valued semantics, not TRUE-only filtering. An empty
+interval can become FALSE for a non-nullable field, but a nullable field or
+missing array element must still yield UNKNOWN, including under NOT.
+
+DOUBLE literals are unchanged except that NaNs are canonicalized by the typed value constructor.
 NaN literals are accepted at import and comparison export in both floating widths,
 including comparisons against arithmetic results. IN export and arithmetic operands
 retain their separate NaN restrictions. Binary ranges
@@ -178,6 +195,7 @@ The rewrite audit keeps semantic requirements separate from those invariants:
 
 | Rule | Checks retained after sanity |
 | --- | --- |
+| Term normalization | Typed FLOAT equality, singleton comparison availability, nested negation safety and result type |
 | Logical flattening | Operator identity and replacement type |
 | Boolean cleanup | Omission policy and result nullability |
 | Common factoring | Supported factor shapes, source omission safety, replacement type |

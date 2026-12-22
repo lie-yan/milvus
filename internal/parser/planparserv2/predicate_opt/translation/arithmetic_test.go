@@ -153,7 +153,8 @@ func TestTranslateArithmeticComparison(t *testing.T) {
 			operand, value := semantics.NewInteger(typ, 2), semantics.NewInteger(typ, 18)
 			if fieldType == semantics.Float32Type {
 				typ = semantics.Float64Type
-				operand, value = semantics.NewFloat(typ, 2), semantics.NewFloat(typ, 18)
+				// Both literals would round to 1 in the field domain, but arithmetic uses DOUBLE.
+				operand, value = semantics.NewFloat(typ, 1.00000001), semantics.NewFloat(typ, 1.00000002)
 			}
 			translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "field", DataType: fieldType.Kind(), Nullable: true})
 			catalog := functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{

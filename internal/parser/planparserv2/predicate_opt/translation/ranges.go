@@ -33,9 +33,11 @@ func (t *Translator) translateBinaryRange(context translatorContext, expectedTyp
 	if assertions.Enabled {
 		assertions.True(expectedType == nil || semantics.BoolType.EqualIgnoringOuterNullability(expectedType), "expected range result Type consistent with its field")
 	}
-	if !rangeBoundRepresentable(node.LowerValue, reference.Type()) || !rangeBoundRepresentable(node.UpperValue, reference.Type()) {
+	if !rangeBoundSupported(node.LowerValue, reference.Type()) || !rangeBoundSupported(node.UpperValue, reference.Type()) {
 		return expressions.NewOpaqueExpression(source, typ, "range with native-only bounds"), nil
 	}
+	// Validate the source interval before field conversion. Distinct endpoints
+	// may round to the same FLOAT even for a valid strict interval.
 	if assertions.Enabled && !mixed {
 		var ordered, equal bool
 		switch {
@@ -59,7 +61,10 @@ func (t *Translator) translateBinaryRange(context translatorContext, expectedTyp
 	templateNames := [2]string{node.LowerTemplateVariableName, node.UpperTemplateVariableName}
 	children := make([]expressions.Expression, 0, 2)
 	for i, bound := range []*planpb.GenericValue{node.LowerValue, node.UpperValue} {
-		literal, err := translateInlineLiteral(bound, reference.Type(), templateNames[i])
+		if reference.Type().Kind() == schemapb.DataType_Float && len(node.ColumnInfo.NestedPath) != 0 {
+			bound = indexedFloatRangeBound(bound, operators[i])
+		}
+		literal, err := translateFieldLiteral(bound, reference.Type(), templateNames[i])
 		if err != nil {
 			return nil, err
 		}
@@ -76,8 +81,25 @@ func (t *Translator) translateBinaryRange(context translatorContext, expectedTyp
 	return logical, nil
 }
 
-// Selects whole-range preservation for native numeric bounds that cannot be copied into the field's exact domain.
-func rangeBoundRepresentable(value *planpb.GenericValue, typ *semantics.Type) bool {
+// Segcore compares indexed ARRAY<FLOAT> binary ranges in double, but unary
+// comparisons in float. Preserve the set of matching floats: x > b and
+// x <= b use floor32(b); x >= b and x < b use ceil32(b).
+func indexedFloatRangeBound(bound *planpb.GenericValue, op functionutils.OperatorType) *planpb.GenericValue {
+	value := bound.GetFloatVal()
+	nearest := float32(value)
+	floor := op == functionutils.GreaterThan || op == functionutils.LessThanOrEqual
+	if floor && float64(nearest) > value {
+		nearest = math.Nextafter32(nearest, float32(math.Inf(-1)))
+	} else if !floor && float64(nearest) < value {
+		nearest = math.Nextafter32(nearest, float32(math.Inf(1)))
+	} else {
+		return bound
+	}
+	return &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: float64(nearest)}}
+}
+
+// Admit bounds supported by field-literal translation; NaN cannot order a range.
+func rangeBoundSupported(value *planpb.GenericValue, typ *semantics.Type) bool {
 	assertions.True(value.Val != nil, "expected a present range bound")
 	if typ.IsJSONNumeric() {
 		switch payload := value.Val.(type) {
@@ -108,6 +130,5 @@ func rangeBoundRepresentable(value *planpb.GenericValue, typ *semantics.Type) bo
 	}
 	payload, ok := value.Val.(*planpb.GenericValue_FloatVal)
 	assertions.True(ok && payload != nil, "expected a floating-point range bound")
-	width, _ := typ.FloatWidth()
-	return !math.IsNaN(payload.FloatVal) && (width != 32 || float64(float32(payload.FloatVal)) == payload.FloatVal)
+	return !math.IsNaN(payload.FloatVal)
 }

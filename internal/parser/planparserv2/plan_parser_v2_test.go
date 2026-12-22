@@ -6450,7 +6450,16 @@ func TestElementPredicateRewrite(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, rewriter.IsAlwaysFalseExpr(bound.GetMatchExpr().GetPredicate()))
 	// Both literals round to the same FLOAT element value.
-	require.NotNil(t, parse(`MATCH_ANY(struct_array, $[weight] == 16777216.0 && $[weight] == 16777217.0)`).GetMatchExpr().GetPredicate().GetBinaryExpr())
+	requireWeightEquality := func(expr *planpb.Expr, want float64) {
+		t.Helper()
+		eq := expr.GetUnaryRangeExpr()
+		require.NotNil(t, eq, "%v", expr)
+		require.Equal(t, int64(954), eq.GetColumnInfo().GetFieldId())
+		require.True(t, eq.GetColumnInfo().GetIsElementLevel())
+		require.Equal(t, planpb.OpType_Equal, eq.GetOp())
+		require.Equal(t, want, eq.GetValue().GetFloatVal())
+	}
+	requireWeightEquality(anyMatch(`$[weight] == 16777216.0 && $[weight] == 16777217.0`).GetMatchExpr().GetPredicate(), 16777216)
 	// Equalities on different StructArray children can both match the same element.
 	require.NotNil(t, parse(`MATCH_ANY(struct_array, $[sub_str] == "new" && $[sub_int] == 1)`).GetMatchExpr().GetPredicate().GetBinaryExpr())
 	separate := parse(`MATCH_ANY(struct_array, $[sub_str] == "new") && MATCH_ANY(struct_array, $[sub_str] == "york")`).GetBinaryExpr()
@@ -6467,8 +6476,8 @@ func TestElementPredicateRewrite(t *testing.T) {
 	require.True(t, rewriter.IsAlwaysFalseExpr(ef.GetElementExpr()))
 	require.True(t, rewriter.IsAlwaysFalseExpr(elementFilter(`$[sub_str] > "z" && $[sub_str] < "a"`).GetElementExpr()))
 	require.NotNil(t, elementFilter("NOT ("+conflict+")").GetElementExpr().GetUnaryExpr().GetChild().GetBinaryExpr())
-	require.NotNil(t, elementFilter(`$[weight] == 16777216.0 && $[weight] == 16777217.0`).GetElementExpr().GetBinaryExpr())
-	require.NotNil(t, elementFilter(`$[weight] >= 16777217.0 && $[weight] <= 16777216.0`).GetElementExpr().GetBinaryExpr())
+	requireWeightEquality(elementFilter(`$[weight] == 16777216.0 && $[weight] == 16777217.0`).GetElementExpr(), 16777216)
+	requireWeightEquality(elementFilter(`$[weight] >= 16777217.0 && $[weight] <= 16777216.0`).GetElementExpr(), 16777216)
 	filterPlan, err := ParseExpr(helper, `ELEMENT_FILTER(struct_array, $[sub_str] == {x} || $[sub_str] == {y})`, map[string]*schemapb.TemplateValue{
 		"x": {Val: &schemapb.TemplateValue_StringVal{StringVal: "a"}},
 		"y": {Val: &schemapb.TemplateValue_StringVal{StringVal: "b"}},
@@ -6482,15 +6491,18 @@ func TestElementPredicateRewrite(t *testing.T) {
 	require.Len(t, remaining.GetValues(), 2)
 	require.ElementsMatch(t, []string{"a", "b"}, []string{remaining.GetValues()[0].GetStringVal(), remaining.GetValues()[1].GetStringVal()})
 
+	requireWeightEquality(anyMatch(`$[weight] in [16777216.0, 16777217.0]`).GetMatchExpr().GetPredicate(), 16777216)
+	requireWeightEquality(elementFilter(`$[weight] in [16777216.0, 16777217.0]`).GetElementExpr(), 16777216)
+
 	// IN uses stored FLOAT values. 2^24 and 2^24+1 compare equal there.
 	for _, predicate := range []string{
 		`$[weight] in [16777217.0, 9.0] && $[weight] == 16777216.0`,
 		`$[weight] in [16777216.0, 9.0] && $[weight] == 16777217.0`,
 		`$[weight] in [16777217.0, 9.0] && $[weight] in [16777216.0, 10.0]`,
-		`$[weight] in [16777217.0, 9.0] && $[weight] != 16777216.0`,
 	} {
-		require.NotNil(t, elementFilter(predicate).GetElementExpr().GetBinaryExpr(), predicate)
+		requireWeightEquality(elementFilter(predicate).GetElementExpr(), 16777216)
 	}
+	requireWeightEquality(elementFilter(`$[weight] in [16777217.0, 9.0] && $[weight] != 16777216.0`).GetElementExpr(), 9)
 	cfg.EnabledOptimizeExpr.SwapTempValue("false")
 	require.True(t, rewriter.IsAlwaysFalseExpr(parse(`MATCH_ANY(struct_array, $[sub_str] == "new" && $[sub_str] == "york")`).GetMatchExpr().GetPredicate()))
 	merged := parse(`MATCH_ANY(struct_array, $[sub_str] == "new" || $[sub_str] == "york")`).GetMatchExpr().GetPredicate().GetTermExpr()

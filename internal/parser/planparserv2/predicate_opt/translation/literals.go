@@ -59,6 +59,21 @@ func translateLiteral(source *planpb.GenericValue, typ *semantics.Type, template
 	return expressions.NewLiteralExpression(value), nil
 }
 
+// Segcore casts comparison bounds and IN candidates to the referenced field's
+// execution width. Keep the native payload intact for fallback, and do not
+// apply this conversion to arithmetic results or unconstrained literals.
+func translateFieldLiteral(source *planpb.GenericValue, fieldType *semantics.Type, templateName string) (expressions.Expression, error) {
+	if fieldType.Kind() == schemapb.DataType_Float {
+		if payload, ok := source.GetVal().(*planpb.GenericValue_FloatVal); ok {
+			narrowed := float64(float32(payload.FloatVal))
+			if narrowed != payload.FloatVal {
+				source = &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: narrowed}}
+			}
+		}
+	}
+	return translateInlineLiteral(source, fieldType, templateName)
+}
+
 // Materializes an inline present value in the field domain, removing only outer nullability.
 func translateInlineLiteral(source *planpb.GenericValue, fieldType *semantics.Type, templateName string) (expressions.Expression, error) {
 	assertions.True(fieldType != nil, "expected a resolved field Type")

@@ -72,6 +72,18 @@ func TestIndexedArrayRoundTrip(t *testing.T) {
 	}
 }
 
+func TestIndexedArrayFloatNarrowing(t *testing.T) {
+	schema, column := arraySchema(t, schemapb.DataType_Float, false)
+	column.NestedPath = []string{"0"}
+	source := arrayComparison(column, planpb.OpType_Equal, semantics.NewFloat(semantics.Float64Type, 0.1).GetGenericValue())
+	before := proto.Clone(source)
+	result, err := orchestration.Optimize(source, schema, func(*planpb.Expr) error { return nil })
+	require.NoError(t, err)
+	want := arrayComparison(column, planpb.OpType_Equal, semantics.NewFloat(semantics.Float32Type, float64(float32(0.1))).GetGenericValue())
+	require.True(t, proto.Equal(want, result))
+	require.True(t, proto.Equal(before, source))
+}
+
 func TestIndexedArrayAdmissionLimits(t *testing.T) {
 	i := func(n int64) *planpb.GenericValue {
 		return semantics.NewInteger(semantics.Int64Type, n).GetGenericValue()
@@ -84,7 +96,6 @@ func TestIndexedArrayAdmissionLimits(t *testing.T) {
 	}{
 		{"multiple indexes", schemapb.DataType_Int64, []string{"0", "1"}, i(1)},
 		{"narrow integer", schemapb.DataType_Int8, []string{"0"}, i(200)},
-		{"narrow float", schemapb.DataType_Float, []string{"0"}, semantics.NewFloat(semantics.Float64Type, 0.1).GetGenericValue()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			schema, column := arraySchema(t, tc.kind, false)

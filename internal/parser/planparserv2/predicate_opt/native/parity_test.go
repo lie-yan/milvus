@@ -19,7 +19,6 @@ import (
 	"github.com/milvus-io/milvus/internal/util/segcore"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/proto/segcorepb"
-	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/paramtable"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
@@ -50,6 +49,10 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		{FieldID: 105, Name: "doc", DataType: schemapb.DataType_JSON, Nullable: true},
 		{
 			FieldID: 106, Name: "reals", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Double, Nullable: true,
+			TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}},
+		},
+		{
+			FieldID: 107, Name: "floats", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, Nullable: true,
 			TypeParams: []*commonpb.KeyValuePair{{Key: "max_capacity", Value: "100"}},
 		},
 	}}
@@ -87,6 +90,15 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			realArray(1), realArray(), realArray(math.Copysign(0, -1)), realArray(1, 2, 2), realArray(math.Inf(1)), realArray(math.NaN()), realArray(), realArray(.5),
 		}}},
 	}
+	floatArray := func(values ...float32) *schemapb.ScalarField {
+		return &schemapb.ScalarField{Data: &schemapb.ScalarField_FloatData{FloatData: &schemapb.FloatArray{Data: values}}}
+	}
+	floats := &schemapb.ScalarField{
+		ValidData: []bool{true, true, true, true, true, true, false, true},
+		Data: &schemapb.ScalarField_ArrayData{ArrayData: &schemapb.ArrayArray{ElementType: schemapb.DataType_Float, Data: []*schemapb.ScalarField{
+			floatArray(1), floatArray(), floatArray(2), floatArray(1, 2), floatArray(0), floatArray(), floatArray(), floatArray(3),
+		}}},
+	}
 	ctx := context.Background()
 	_, err = segment.Insert(ctx, &segcore.InsertRequest{
 		RowIDs: []int64{0, 1, 2, 3, 4, 5, 6, 7}, Timestamps: []uint64{1, 1, 1, 1, 1, 1, 1, 1},
@@ -96,6 +108,7 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			{FieldId: 102, Type: schemapb.DataType_Double, Field: &schemapb.FieldData_Scalars{Scalars: f}},
 			{FieldId: 103, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: items}},
 			{FieldId: 106, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: reals}},
+			{FieldId: 107, Type: schemapb.DataType_Array, Field: &schemapb.FieldData_Scalars{Scalars: floats}},
 			{FieldId: 104, Type: schemapb.DataType_Float, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{
 				ValidData: []bool{true, true, true, true, true, true, true, false},
 				Data:      &schemapb.ScalarField_FloatData{FloatData: &schemapb.FloatArray{Data: []float32{-1, 0, 1, 1, 2, 3, 4, 0}}},
@@ -198,26 +211,41 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 	require.NoError(t, params.Save(serving.Key, "false"))
 	for _, tc := range []struct {
 		name, query         string
-		refused             bool
 		trueRows, falseRows []int64
 	}{
-		{"native float32 narrowing", `small == 1.00000001`, true, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
-		{"factored exists residual", `(x > 1 and exists doc["a"]) or (x > 1 and exists doc["b"])`, false, []int64{5}, []int64{0, 1, 2, 3, 4, 6}},
+		{"native float32 narrowing", `small == 1.00000001`, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
+		{"FLOAT duplicate IN", `small in [1.0, 1.00000001]`, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
+		{"FLOAT duplicate NOT IN", `small not in [1.0, 1.00000001]`, []int64{0, 1, 4, 5, 6}, []int64{2, 3}},
+		{"indexed FLOAT duplicate IN", `floats[0] in [1.0, 1.00000001]`, []int64{0, 3}, []int64{2, 4, 7}},
+		{"indexed FLOAT duplicate NOT IN", `floats[0] not in [1.0, 1.00000001]`, []int64{2, 4, 7}, []int64{0, 3}},
+		{"open FLOAT chain", `1.0 < small < 1.00000001`, nil, []int64{0, 1, 2, 3, 4, 5, 6}},
+		{"lower-inclusive FLOAT chain", `1.0 <= small < 1.00000001`, nil, []int64{0, 1, 2, 3, 4, 5, 6}},
+		{"upper-inclusive FLOAT chain", `1.0 < small <= 1.00000001`, nil, []int64{0, 1, 2, 3, 4, 5, 6}},
+		{"closed FLOAT chain", `1.0 <= small <= 1.00000001`, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
+		{"reverse FLOAT chain", `1.00000001 > small > 0.99999999`, nil, []int64{0, 1, 2, 3, 4, 5, 6}},
+		{"open DOUBLE chain", `0.99999999 < f < 1.00000001`, []int64{4}, []int64{0, 1, 2, 3, 5, 6}},
+		{"indexed FLOAT open chain", `0.99999999 < floats[0] < 1.00000001`, []int64{0, 3}, []int64{2, 4, 7}},
+		{"indexed FLOAT closed chain", `1.00000001 <= floats[0] <= 1.99999999`, nil, []int64{0, 2, 3, 4, 7}},
+		{"strict float32 bounds", `small > 1.0 && small < 1.00000001`, nil, []int64{0, 1, 2, 3, 4, 5, 6}},
+		{"inclusive float32 bounds", `small >= 1.0 && small <= 1.00000001`, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
+		{"float32 IN and equality", `small in [1.0, 2.0] && small == 1.00000001`, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
+		{"float32 IN intersection", `small in [1.0, 2.0] && small in [1.00000001, 3.0]`, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
+		{"float32 IN and strict range", `small in [1.0, 2.0] && small > 1.00000001`, []int64{4}, []int64{0, 1, 2, 3, 5, 6}},
+		{"factored exists residual", `(x > 1 and exists doc["a"]) or (x > 1 and exists doc["b"])`, []int64{5}, []int64{0, 1, 2, 3, 4, 6}},
+		{"float32 IN and inclusive range", `small in [1.0, 2.0] && small >= 1.00000001`, []int64{2, 3, 4}, []int64{0, 1, 5, 6}},
+		{"indexed FLOAT equality", `floats[0] == 1.00000001`, []int64{0, 3}, []int64{2, 4, 7}},
+		{"indexed FLOAT exclusion", `floats[0] in [1.0, 1.00000001] && floats[0] != 1.0`, nil, []int64{0, 2, 3, 4, 7}},
+		{"float32 underflow", `small == 1e-50`, []int64{1}, []int64{0, 2, 3, 4, 5, 6}},
+		{"float32 overflow", `small < 1e40`, []int64{0, 1, 2, 3, 4, 5, 6}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source, err := planparserv2.ParseExpr(helper, tc.query, nil)
 			require.NoError(t, err)
 			before := proto.Clone(source)
 			candidate, err := builtin.Optimize(source, helper, validate)
-			if tc.refused {
-				require.Nil(t, candidate)
-				require.ErrorIs(t, err, merr.ErrServiceUnimplemented)
-				candidate = builtin.Apply(source, helper, validate)
-				require.Same(t, source, candidate)
-			} else {
-				require.NoError(t, err)
-				require.False(t, proto.Equal(source, candidate))
-			}
+			require.NoError(t, err)
+			require.NotNil(t, candidate)
+			require.False(t, proto.Equal(source, candidate))
 			for _, plan := range []*planpb.Expr{source, candidate} {
 				require.Equal(t, tc.trueRows, retrieveNative(t, collection, segment, plan))
 				negated := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: plan}}}

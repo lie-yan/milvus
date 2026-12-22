@@ -386,7 +386,7 @@ func TestLegacyOmissionFactoringScopeCoverage(t *testing.T) {
 		{"exists_residual", f, or(and(f, exists("a")), and(proto.Clone(f).(*planpb.Expr), exists("b"))), 1, false},
 		{"legacy_string", eq(104, sv("a")), source(eq(104, sv("a"))), 1, false},
 		{"exact_float32", eq(105, fv(1.5)), source(eq(105, fv(1.5))), 1, false},
-		{"narrowing_float32", eq(105, fv(0.1)), source(eq(105, fv(0.1))), 2, true},
+		{"narrowing_float32", eq(105, fv(float64(float32(0.1)))), source(eq(105, fv(0.1))), 1, false},
 		{"integer_width", eq(106, iv(200)), source(eq(106, iv(200))), 2, true},
 		{"varchar_bound", eq(107, sv("long")), source(eq(107, sv("long"))), 2, true},
 		{"native_range", nativeRange, source(nativeRange), 2, false},

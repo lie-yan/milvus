@@ -274,13 +274,45 @@ func TestElementReferenceRangeAndAdmission(t *testing.T) {
 	}
 }
 
+func TestFloatElementNarrowing(t *testing.T) {
+	tr := elementTranslator(t, schemapb.DataType_Float)
+	column := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Float, ElementType: schemapb.DataType_Float, IsElementLevel: true}
+	value := &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: 0.1}}
+	for _, body := range []*planpb.Expr{
+		{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{ColumnInfo: column, Op: planpb.OpType_Equal, Value: value}}},
+		{Expr: &planpb.Expr_TermExpr{TermExpr: &planpb.TermExpr{ColumnInfo: column, Values: []*planpb.GenericValue{value}}}},
+	} {
+		for _, source := range []*planpb.Expr{
+			{Expr: &planpb.Expr_MatchExpr{MatchExpr: &planpb.MatchExpr{StructName: "items", Predicate: body}}},
+			{Expr: &planpb.Expr_ElementFilterExpr{ElementFilterExpr: &planpb.ElementFilterExpr{StructName: "items", ElementExpr: body}}},
+		} {
+			before := proto.Clone(source)
+			result, err := tr.FromExpr(source, nil)
+			require.NoError(t, err)
+			exported, err := result.ToExpr()
+			require.NoError(t, err)
+			want := proto.CloneOf(source)
+			predicate := want.GetMatchExpr().GetPredicate()
+			if predicate == nil {
+				predicate = want.GetElementFilterExpr().GetElementExpr()
+			}
+			if term := predicate.GetTermExpr(); term != nil {
+				term.Values[0].Val = &planpb.GenericValue_FloatVal{FloatVal: float64(float32(0.1))}
+			} else {
+				predicate.GetUnaryRangeExpr().Value.Val = &planpb.GenericValue_FloatVal{FloatVal: float64(float32(0.1))}
+			}
+			require.True(t, proto.Equal(want, exported), "expected %v, got %v", want, exported)
+			require.True(t, proto.Equal(before, source))
+		}
+	}
+}
+
 func TestElementReferenceRefusals(t *testing.T) {
 	for _, test := range []struct {
 		kind  schemapb.DataType
 		value *planpb.GenericValue
 	}{
 		{schemapb.DataType_Int8, &planpb.GenericValue{Val: &planpb.GenericValue_Int64Val{Int64Val: 200}}},
-		{schemapb.DataType_Float, &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: 0.1}}},
 		{schemapb.DataType_VarChar, &planpb.GenericValue{Val: &planpb.GenericValue_StringVal{StringVal: "longer than sixteen bytes"}}},
 	} {
 		t.Run(test.kind.String(), func(t *testing.T) {

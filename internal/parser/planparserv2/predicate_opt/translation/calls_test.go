@@ -64,6 +64,26 @@ func TestTranslateNamedCall(t *testing.T) {
 	}
 }
 
+// A FLOAT parameter beside a numeric literal must not narrow the literal to the field width.
+func TestNamedCallPreservesDoubleArgument(t *testing.T) {
+	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "f", DataType: schemapb.DataType_Float})
+	signature := functions.NewFunctionSignature([]*semantics.Type{semantics.Float32Type, semantics.Float64Type}, semantics.BoolType)
+	definition := functions.DeclarationFromMetadata(functionutils.NewFunctionName(NativeFunctionNamespace, "compare"),
+		functions.NewFunctionMetadata(signature, "compare", utils.Optional[functionutils.BuiltInFunctionName]{},
+			utils.Optional[functionutils.OperatorType]{}, []functionutils.NullPolicy{functionutils.PropagateNull, functionutils.PropagateNull}))
+	translator.functions = functioncontext.NewFunctionContext(functioncontext.NewFunctionCatalog([]declarations.FunctionDeclaration{definition}), nil)
+	column := &planpb.Expr{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Float}}}}
+	source := nativeCall("compare", column, arithmeticLiteral(semantics.NewFloat(semantics.Float64Type, 1.00000001)))
+	// Without an expected type, a missing overload cannot pass via opaque fallback.
+	result, err := translator.FromExpr(source, nil)
+	require.NoError(t, err)
+	require.True(t, result.Type().Equal(semantics.BoolType))
+	exported, err := result.ToExpr()
+	require.NoError(t, err)
+	require.Same(t, source, exported)
+	require.Equal(t, 1.00000001, exported.GetCallExpr().GetFunctionParameters()[1].GetValueExpr().GetValue().GetFloatVal())
+}
+
 // Use Boolean context only for unresolved calls, retaining stronger registered Types and scalar refusal.
 func TestCallContextTyping(t *testing.T) {
 	translator := referenceTranslator(t)

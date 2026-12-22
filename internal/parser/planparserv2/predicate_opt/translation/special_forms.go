@@ -25,7 +25,7 @@ func (t *Translator) translateTerm(context translatorContext, expectedType *sema
 	arguments := make([]expressions.Expression, 1, len(source.Values)+1)
 	arguments[0] = reference
 	for _, value := range source.Values {
-		literal, err := translateInlineLiteral(value, reference.Type(), source.TemplateVariableName)
+		literal, err := translateFieldLiteral(value, reference.Type(), source.TemplateVariableName)
 		if err != nil {
 			return nil, err
 		}
