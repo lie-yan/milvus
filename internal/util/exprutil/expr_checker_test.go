@@ -353,11 +353,6 @@ func TestValidatePartitionKeyIsolation(t *testing.T) {
 			expectedErrorString: "partition key isolation does not support GreaterEqual",
 		},
 		{
-			name:                "partition key isolation binary range",
-			expr:                "1 < key_field < 10",
-			expectedErrorString: "partition key isolation does not support BinaryRange",
-		},
-		{
 			name:                "partition key isolation NOT equal",
 			expr:                "not(key_field == 10)",
 			expectedErrorString: "partition key isolation does not support NotEqual",
@@ -458,6 +453,25 @@ func TestValidatePartitionKeyIsolation(t *testing.T) {
 		})
 	}
 
+	t.Run("partition key isolation rejects both range representations", func(t *testing.T) {
+		flag := &paramtable.Get().ProxyCfg.EnablePredicateOptimization
+		previous := flag.SwapTempValue("false")
+		defer flag.SwapTempValue(previous)
+		const filter = "1 < key_field < 10"
+		raw, err := planparserv2.ParseExpr(schemaHelper, filter, nil)
+		require.NoError(t, err)
+		require.NotNil(t, raw.GetBinaryRangeExpr())
+		require.ErrorContains(t, ValidatePartitionKeyIsolation(raw), "partition key isolation does not support BinaryRange")
+
+		// The typed optimizer emits two bounds. Isolation rejects the first
+		// comparison rather than the original two-sided range.
+		flag.SwapTempValue("true")
+		optimized, err := planparserv2.ParseExpr(schemaHelper, filter, nil)
+		require.NoError(t, err)
+		require.Equal(t, planpb.BinaryExpr_LogicalAnd, optimized.GetBinaryExpr().GetOp())
+		require.ErrorContains(t, ValidatePartitionKeyIsolation(optimized), "partition key isolation does not support GreaterThan")
+	})
+
 	t.Run("root AlwaysFalse accepted and constant folding preserved", func(t *testing.T) {
 		for _, exprStr := range []string{
 			"key_field == 10 && int64_field > 10 && int64_field < 5",
@@ -503,12 +517,10 @@ func TestValidatePartitionKeyIsolation(t *testing.T) {
 		require.Equal(t, int64(20), keys[0].GetInt64Val())
 	})
 
-	t.Run("single-value partition key IN passes even when EnabledOptimizeExpr is false", func(t *testing.T) {
-		pt := paramtable.Get()
-		pt.Save(pt.CommonCfg.EnabledOptimizeExpr.Key, "false")
-		t.Cleanup(func() {
-			pt.Reset(pt.CommonCfg.EnabledOptimizeExpr.Key)
-		})
+	t.Run("single-value partition key IN passes without predicate optimization", func(t *testing.T) {
+		flag := &paramtable.Get().ProxyCfg.EnablePredicateOptimization
+		previous := flag.SwapTempValue("false")
+		defer flag.SwapTempValue(previous)
 
 		for _, exprStr := range []string{
 			"key_field in [10]",
@@ -518,6 +530,7 @@ func TestValidatePartitionKeyIsolation(t *testing.T) {
 			require.NoError(t, err, exprStr)
 			planExpr, err := ParseExprFromPlan(queryPlan)
 			require.NoError(t, err, exprStr)
+			require.NotNil(t, planExpr.GetTermExpr(), exprStr)
 			require.NoError(t, ValidatePartitionKeyIsolation(planExpr), exprStr)
 			keys := ParseKeys(planExpr, PartitionKey)
 			require.NotEmpty(t, keys, exprStr)
