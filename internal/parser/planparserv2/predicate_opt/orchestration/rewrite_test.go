@@ -44,6 +44,14 @@ func (r trackingRule) RewriteLiteral(node *expressions.LiteralExpression, _ stru
 	return utils.Optional[expressions.Expression]{}, r.err
 }
 
+func scheduledPassNumbers() []int {
+	passes := make([]int, len(rewriteRules(runtime.SharedFunctionContext())))
+	for i := range passes {
+		passes[i] = i + 1
+	}
+	return passes
+}
+
 func TestRewriteSchedule(t *testing.T) {
 	rules := rewriteRules(runtime.SharedFunctionContext())
 	require.Len(t, rules, 9)
@@ -58,8 +66,9 @@ func TestRewriteSchedule(t *testing.T) {
 	require.IsType(t, &cr.ArrayContainmentGroupingRewriter{}, rules[8])
 
 	var order []int
-	tracked := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)
-	for i := 1; i <= 8; i++ {
+	want := scheduledPassNumbers()
+	tracked := make([]rewriter.ExpressionRewriter[struct{}], 0, len(want))
+	for i := 1; i <= len(want); i++ {
 		tracked = append(tracked, trackingRule{id: i, order: &order, replace: i == 1})
 	}
 	root := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, true))
@@ -67,7 +76,7 @@ func TestRewriteSchedule(t *testing.T) {
 	require.NoError(t, err)
 	require.NotSame(t, root, result)
 	require.False(t, result.(*expressions.LiteralExpression).Value().Bool())
-	require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}, order)
+	require.Equal(t, want, order)
 }
 
 func TestOptimizeRewriteFailures(t *testing.T) {
@@ -75,12 +84,13 @@ func TestOptimizeRewriteFailures(t *testing.T) {
 	require.NoError(t, err)
 	source := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
 	before := proto.Clone(source)
-	for fail := 1; fail <= 8; fail++ {
+	want := scheduledPassNumbers()
+	for fail := 1; fail <= len(want); fail++ {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
 			injected := errors.New("rewrite failure")
 			var order []int
-			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)
-			for i := 1; i <= 8; i++ {
+			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, len(want))
+			for i := 1; i <= len(want); i++ {
 				rule := trackingRule{id: i, order: &order}
 				if i == fail {
 					rule.err = injected
@@ -98,7 +108,6 @@ func TestOptimizeRewriteFailures(t *testing.T) {
 			require.ErrorIs(t, err, injected)
 			require.ErrorContains(t, err, fmt.Sprintf("pass %d", fail))
 			require.False(t, validated)
-			want := []int{1, 2, 3, 4, 5, 6, 7, 8}
 			require.Equal(t, want[:fail], order)
 			require.True(t, proto.Equal(before, source))
 		})
@@ -111,12 +120,13 @@ func TestPipelineRewriteAndExportFailureFallback(t *testing.T) {
 	helper, err := typeutil.CreateSchemaHelper(&schemapb.CollectionSchema{})
 	require.NoError(t, err)
 	source := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
-	for fail := 1; fail <= 8; fail++ {
+	want := scheduledPassNumbers()
+	for fail := 1; fail <= len(want); fail++ {
 		t.Run(fmt.Sprintf("pass_%d", fail), func(t *testing.T) {
 			injected := merr.WrapErrServiceInternalMsg("injected pass failure")
 			var order []int
-			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, 8)
-			for i := 1; i <= 8; i++ {
+			rules := make([]rewriter.ExpressionRewriter[struct{}], 0, len(want))
+			for i := 1; i <= len(want); i++ {
 				rule := trackingRule{id: i, order: &order}
 				if i == fail {
 					rule.err = injected
@@ -131,10 +141,10 @@ func TestPipelineRewriteAndExportFailureFallback(t *testing.T) {
 			require.ErrorIs(t, err, injected)
 			require.Equal(t, merr.Code(injected), merr.Code(err))
 			require.ErrorContains(t, err, fmt.Sprintf("predicate orchestration: rewrite: predicate rewrite pass %d", fail))
-			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}[:fail], order)
+			require.Equal(t, want[:fail], order)
 			order = nil
 			require.Same(t, source, Apply(source, helper, validate))
-			require.Equal(t, []int{1, 2, 3, 4, 5, 6, 7, 8}[:fail], order)
+			require.Equal(t, want[:fail], order)
 		})
 	}
 	t.Run("unsupported export shape", func(t *testing.T) {

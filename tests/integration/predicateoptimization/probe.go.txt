@@ -58,6 +58,6 @@ func probeOptimize(source *planpb.Expr, schema *typeutil.SchemaHelper, validate 
 	if err != nil {
 		outcome = "failed"
 	}
-	publish("completed.json", map[string]any{"pid": os.Getpid(), "outcome": outcome, "code": merr.Code(err), "source_unchanged": proto.Equal(before, source)})
+	publish("completed.json", map[string]any{"pid": os.Getpid(), "outcome": outcome, "code": merr.Code(err), "candidate_returned": candidate != nil, "source_unchanged": proto.Equal(before, source)})
 	return candidate, err
 }

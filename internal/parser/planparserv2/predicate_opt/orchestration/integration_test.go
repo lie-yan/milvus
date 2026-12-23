@@ -46,6 +46,7 @@ func TestApplyRetainsAndReportsFailures(t *testing.T) {
 	const failureMessage = "built-in predicate optimization failed; retaining original"
 	result, failure = partial, errors.New("sensitive predicate")
 	require.Same(t, source, Apply(source, nil, nil))
+	require.NotContains(t, logs.String(), "sensitive predicate")
 	result, failure = nil, nil
 	require.Same(t, source, Apply(source, nil, nil))
 	require.Equal(t, 1, strings.Count(logs.String(), failureMessage))

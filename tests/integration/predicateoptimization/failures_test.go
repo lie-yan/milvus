@@ -73,6 +73,8 @@ func (s *EmptyPipelineSuite) verifyFailures(ctx context.Context, name string, sc
 		dirs = s.arm(schema, "unsafe", tc.source)
 		ids, scores := tc.call()
 		done := s.receipt(dirs[0], "completed")
+		r.True(done.SourceUnchanged)
+		r.False(done.CandidateReturned)
 		r.Equal(outcomeFailed, done.Outcome, tc.name)
 		r.Equal(merr.Code(merr.ErrServiceInternal), done.Code, tc.name)
 		r.Equal(baselineIDs, ids, tc.name)
@@ -99,6 +101,8 @@ func (s *EmptyPipelineSuite) verifyFailures(ctx context.Context, name string, sc
 	r.True(os.IsNotExist(err), "translation must still be paused when the client returns")
 	r.NoError(os.WriteFile(filepath.Join(dirs[0], "release"), nil, 0o600))
 	done := s.receipt(dirs[0], "completed")
+	r.True(done.SourceUnchanged)
+	r.True(done.CandidateReturned)
 	r.Equal(outcomeTranslated, done.Outcome)
 	// The canceled attempt must not poison the next request.
 	dirs = s.arm(schema, "observe", "i > 7")

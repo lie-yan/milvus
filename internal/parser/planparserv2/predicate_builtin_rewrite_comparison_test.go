@@ -3,6 +3,7 @@ package planparserv2
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/bytedance/mockey"
@@ -11,7 +12,11 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
+	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	builtin "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/translation"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"github.com/milvus-io/milvus/pkg/v3/util/paramtable"
@@ -562,6 +567,11 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 		fault      string
 	}{
 		{"accepted", "Int64Field > 1 and Int64Field > 2", nil, ""},
+		{"import failure", "Int64Field in [7]", nil, "import"},
+		{"sanity failure", "Int64Field in [7]", nil, "sanity"},
+		{"last pass failure", "Int64Field in [7] and BoolField == true", nil, "rewrite"},
+		{"export failure after singleton lowering", "Int64Field in [7]", nil, "export"},
+		{"deep validation failure", strings.Repeat("Int64Field > 0 and ", 256) + "Int64Field in [7]", nil, "validation"},
 		{"empty array with sibling", "ArrayField == [] and Int64Field in [1]", nil, ""},
 		{"bound empty array with sibling", "ArrayField != {empty} and Int64Field in [1]", map[string]*schemapb.TemplateValue{
 			"empty": {Val: &schemapb.TemplateValue_ArrayVal{ArrayVal: &schemapb.TemplateArrayValue{}}},
@@ -597,13 +607,26 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 			require.NoError(t, params.Save(serving.Key, "true"))
 			var source, before, candidate *planpb.Expr
 			var attemptErr error
+			// Fail inside the real attempt, including after earlier passes have
+			// lowered the singleton. Only the normalized source may escape.
+			switch test.fault {
+			case "import":
+				defer mockey.Mock((*translation.Translator).FromExpr).Return(nil, merr.ErrServiceInternal).Build().UnPatch()
+			case "sanity":
+				defer mockey.Mock(expressions.CheckSanity).Return(merr.ErrServiceInternal).Build().UnPatch()
+			case "rewrite":
+				defer mockey.Mock((*cr.ArrayContainmentGroupingRewriter).RewriteLogical).Return(utils.Optional[expressions.Expression]{}, merr.ErrServiceInternal).Build().UnPatch()
+			case "export":
+				defer mockey.Mock((*expressions.CallExpression).ToExpr).Return(nil, merr.ErrServiceInternal).Build().UnPatch()
+			}
 			calls, validations := 0, 0
 			var run func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error)
 			patch := mockey.Mock(builtin.Optimize).Origin(&run).To(func(expr *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 				calls++
 				source, before = expr, proto.Clone(expr).(*planpb.Expr)
 				if test.fault == "partial" {
-					return alwaysTrueExpr(), merr.ErrServiceInternal
+					candidate = alwaysTrueExpr()
+					return candidate, merr.ErrServiceInternal
 				}
 				if test.fault == "missing" {
 					return nil, nil
@@ -633,7 +656,16 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 				require.NotSame(t, source, got)
 			} else {
 				require.Same(t, source, got)
+				if test.fault == "partial" {
+					require.NotSame(t, candidate, got)
+				} else {
+					require.Nil(t, candidate)
+				}
 				switch test.fault {
+				case "import", "sanity", "rewrite", "export":
+					require.ErrorIs(t, attemptErr, merr.ErrServiceInternal)
+					require.ErrorContains(t, attemptErr, "predicate orchestration: "+test.fault)
+					require.Zero(t, validations)
 				case "validation":
 					require.ErrorIs(t, attemptErr, merr.ErrServiceInternal)
 					require.Equal(t, 1, validations)
@@ -669,6 +701,13 @@ func TestBuiltinServingParserBypass(t *testing.T) {
 	require.Error(t, err)
 	_, err = ParseExpr(helper, "Int64Field >", nil)
 	require.Error(t, err)
+	budget := &params.ProxyCfg.MaxMembershipFilterPlanSize
+	oldBudget := budget.GetValue()
+	t.Cleanup(func() { require.NoError(t, params.Save(budget.Key, oldBudget)) })
+	require.NoError(t, params.Save(budget.Key, "128"))
+	_, err = ParseExpr(helper, "membership_match(Int64Field, {rb}, type=roaring)",
+		map[string]*schemapb.TemplateValue{"rb": bytesTemplate(make([]byte, 4096))})
+	require.ErrorIs(t, err, merr.ErrParameterTooLarge)
 	_, err = ParseExpr(helper, `not element_filter(struct_array, $[sub_int] > 1)`, nil)
 	require.Error(t, err)
 }

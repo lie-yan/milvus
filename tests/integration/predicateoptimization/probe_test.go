@@ -167,10 +167,11 @@ const (
 )
 
 type attemptReceipt struct {
-	SourceUnchanged bool `json:"source_unchanged"`
-	PID             int
-	Outcome         attemptOutcome
-	Code            int32
+	SourceUnchanged   bool `json:"source_unchanged"`
+	CandidateReturned bool `json:"candidate_returned"`
+	PID               int
+	Outcome           attemptOutcome
+	Code              int32
 }
 
 // Parses without predicate optimization so the produced expression matches the

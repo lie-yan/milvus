@@ -15,7 +15,9 @@ The suite compares switch-off/on query/count, search, hybrid and scorer results.
 
 Each test arms exact deterministic protobuf hashes computed from the same collection schema and normalized parser output. A per-attempt exclusive claim makes observations one-shot; unrelated expressions cannot consume them. Control files and atomic JSON receipts live under the suite's temporary directory until its processes stop. Only proxy processes receive the control path. There is no production configuration key, global runtime override or public diagnostic API.
 
-The observation action runs the built-in no-op round trip. The pause action blocks one selected attempt behind a bounded release barrier, allowing the real client RPC to be canceled before optimization completes. The fault action injects a validation error and checks that query/search/scorer retain the original. Fault cases do not claim that an ordinary user can produce the injected error.
+The observation action runs the built-in no-op round trip. The pause action holds a selected attempt until the client observes cancellation. After release, the server finishes the attempt and the next request must succeed. This tests RPC cancellation, not interruption of optimizer work.
+
+The `unsafe` action rejects the exported candidate at validation. For query, search and scorer filters, the test checks that the source is unchanged, no candidate is returned and results match the disabled baseline. The injected error is not evidence that an ordinary request can trigger it.
 
 The uninstrumented binary's historical parity result is recorded separately in W08. The observed fixture adds evidence that enabled requests translate instead of merely retaining their inputs. Empty-pipeline cases select zero passes through the overlay. Separate optimized cases use the same independent semantic expectations.
 
