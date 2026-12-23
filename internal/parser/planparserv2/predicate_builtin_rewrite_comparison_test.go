@@ -452,6 +452,38 @@ func TestBuiltinServingParserSwitch(t *testing.T) {
 	}
 }
 
+func TestBuiltinServingCachedMembership(t *testing.T) {
+	configureExprCache(t, "true", "2")
+	helper := newTestSchemaHelper(t)
+	params := paramtable.Get()
+	flag := &params.ProxyCfg.EnablePredicateOptimization
+	previous := flag.GetValue()
+	t.Cleanup(func() { require.NoError(t, params.Save(flag.Key, previous)) })
+
+	const query = "Int64Field in [3, 3]"
+	var cached any
+	for _, enabled := range []string{"true", "false", "true"} {
+		require.NoError(t, params.Save(flag.Key, enabled))
+		got, err := ParseExpr(helper, query, nil)
+		require.NoError(t, err)
+		ast, ok := exprCache().get(query)
+		require.True(t, ok)
+		if cached == nil {
+			cached = ast
+		} else {
+			require.Same(t, cached, ast)
+		}
+		if enabled == "true" {
+			require.Equal(t, planpb.OpType_Equal, got.GetUnaryRangeExpr().GetOp())
+			require.Equal(t, int64(3), got.GetUnaryRangeExpr().GetValue().GetInt64Val())
+		} else {
+			values := got.GetTermExpr().GetValues()
+			require.Len(t, values, 1)
+			require.Equal(t, int64(3), values[0].GetInt64Val())
+		}
+	}
+}
+
 func TestBuiltinServingActuallyRewrites(t *testing.T) {
 	params := paramtable.Get()
 	serving, native := &params.ProxyCfg.EnablePredicateOptimization, &params.CommonCfg.EnabledOptimizeExpr
@@ -530,6 +562,12 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 		fault      string
 	}{
 		{"accepted", "Int64Field > 1 and Int64Field > 2", nil, ""},
+		{"empty array with sibling", "ArrayField == [] and Int64Field in [1]", nil, ""},
+		{"bound empty array with sibling", "ArrayField != {empty} and Int64Field in [1]", map[string]*schemapb.TemplateValue{
+			"empty": {Val: &schemapb.TemplateValue_ArrayVal{ArrayVal: &schemapb.TemplateArrayValue{}}},
+		}, ""},
+		{"empty array validation failure", "ArrayField != [] and Int64Field in [1]", nil, "validation"},
+		{"nonempty array fallback", "ArrayField not in [[], [1]]", nil, "unsupported"},
 		{"duplicate strings", `VarCharField in ["b", "a", "b"]`, nil, ""},
 		{"duplicate strings validation failure", `VarCharField in ["b", "a", "b"]`, nil, "validation"},
 		{"duplicate strings fallback", `VarCharField in ["b", "a", "b"] and JSONField["key"] == [1]`, nil, "unsupported"},

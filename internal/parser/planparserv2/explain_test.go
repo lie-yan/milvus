@@ -1033,9 +1033,8 @@ func TestExplainPlan_ArrayValuesKeepSameType(t *testing.T) {
 		}{
 			{`ArrayField == [1, 2]`, `"value":{"elements":[1,2],"same_type":true,"element_type":"Int64"}`, "  unary_range Equal ArrayField [1, 2]\n"},
 			{`JSONField["a"] == [1, "x"]`, `"value":{"elements":[1,"x"],"same_type":false}`, `  unary_range Equal JSONField["a"] [1, "x"](same_type=false)` + "\n"},
-			// An empty list has no element to take a type from, so element_type
-			// is absent. On a JSON path the list survives; `ArrayField == []`
-			// is rewritten to array_length(ArrayField) == 0 before explain.
+			// A whole ARRAY supplies the element type; a JSON path does not.
+			{`ArrayField == []`, `"value":{"elements":[],"same_type":true,"element_type":"Int64"}`, "  unary_range Equal ArrayField []\n"},
 			{`JSONField["a"] == []`, `"value":{"elements":[],"same_type":true}`, `  unary_range Equal JSONField["a"] []` + "\n"},
 			// json_contains carries its own flag over the element list.
 			{`json_contains_any(JSONField["a"], [1, 2])`, `"values":[1,2],"elements_same_type":true}`, `  json_contains ContainsAny JSONField["a"] [1, 2]` + "\n"},

@@ -295,6 +295,37 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			})
 		}
 	}
+	// Rows 1 and 5 are empty, row 6 is NULL, and rows 0, 4 and 7 are [1].
+	// Exercise the served plan even when a nonempty array forces fallback.
+	t.Run("whole array empties", func(t *testing.T) {
+		bindings := map[string]*schemapb.TemplateValue{
+			"sdk": {Val: &schemapb.TemplateValue_ArrayVal{ArrayVal: &schemapb.TemplateArrayValue{}}},
+			"json": {Val: &schemapb.TemplateValue_ArrayVal{ArrayVal: &schemapb.TemplateArrayValue{
+				Data: &schemapb.TemplateArrayValue_JsonData{JsonData: &schemapb.JSONArray{}},
+			}}},
+		}
+		for _, enabled := range []bool{false, true} {
+			old := serving.SwapTempValue(fmt.Sprint(enabled))
+			t.Cleanup(func() { serving.SwapTempValue(old) })
+			for _, tc := range []struct {
+				query string
+				rows  []int64
+			}{
+				{"items == []", []int64{1, 5}},
+				{"items != []", []int64{0, 2, 3, 4, 7}},
+				{"items == {sdk}", []int64{1, 5}},
+				{"items != {sdk}", []int64{0, 2, 3, 4, 7}},
+				{"items == {json}", []int64{1, 5}},
+				{"items != {json}", []int64{0, 2, 3, 4, 7}},
+				{"items in [[], [1]]", []int64{0, 1, 4, 5, 7}},
+				{"items not in [[], [1]]", []int64{2, 3}},
+			} {
+				plan, err := planparserv2.ParseExpr(helper, tc.query, bindings)
+				require.NoError(t, err, tc.query)
+				require.Equal(t, tc.rows, retrieveNative(t, collection, segment, plan), "%s enabled=%t", tc.query, enabled)
+			}
+		}
+	})
 	// A wrong-kind branch is UNKNOWN, not false. For the mixed disjunction
 	// only the scalar and array hits are true; its negation matches no rows.
 	t.Run("mixed JSON membership", func(t *testing.T) {

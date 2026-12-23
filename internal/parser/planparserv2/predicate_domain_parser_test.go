@@ -108,8 +108,8 @@ func TestJSONNormalization(t *testing.T) {
 	configure := pt.Switches(t)
 	helper := predicateDomainSchema(t)
 	configure(true, false)
-	// Mixed JSON membership and empty ARRAY equality must still be lowered by
-	// normalization before the built-in attempt admits JSON comparisons.
+	// Split mixed JSON membership, but preserve the empty ARRAY comparison
+	// through typed import and export while optimizing its siblings.
 	query := `(x == 1 or x == 3) and j["k"] in [1, "v"] and a == []`
 	normalized, err := parser.ParseExpr(helper, query, nil)
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestJSONNormalization(t *testing.T) {
 		require.Equal(t, 1, pt.CountEqual(served, pt.ParseRaw(t, helper, `j["k"] == `+literal)))
 	}
 	for _, source := range []*planpb.Expr{normalized, observation.snapshot, served} {
-		require.Equal(t, 1, pt.CountEqual(source, pt.ParseRaw(t, helper, "array_length(a) == 0")))
+		require.Equal(t, 1, pt.CountEqual(source, pt.ParseRaw(t, helper, "a == []")))
 	}
 }
 

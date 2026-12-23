@@ -169,6 +169,9 @@ func (s *FillExpressionValueSuite) TestEmptyTermRejectsUnsupportedTargetTypes() 
 func (s *FillExpressionValueSuite) TestEmptyArrayComparisonNormalization() {
 	schemaH := newTestSchemaHelper(s.T())
 	emptyArray := generateTemplateValue(schemapb.DataType_Array, &schemapb.TemplateArrayValue{})
+	jsonEmpty := generateTemplateValue(schemapb.DataType_Array, &schemapb.TemplateArrayValue{
+		Data: &schemapb.TemplateArrayValue_JsonData{JsonData: &schemapb.JSONArray{}},
+	})
 
 	testcases := []struct {
 		expr string
@@ -184,9 +187,18 @@ func (s *FillExpressionValueSuite) TestEmptyArrayComparisonNormalization() {
 			expr, err := ParseExpr(schemaH, testcase.expr, map[string]*schemapb.TemplateValue{
 				"empty": emptyArray,
 			})
-			s.NoError(err)
+			s.Require().NoError(err)
+			comparison := expr.GetUnaryRangeExpr()
+			s.Equal(testcase.op, comparison.GetOp())
+			array := comparison.GetValue().GetArrayVal()
+			s.True(array.GetSameType())
+			s.Empty(array.GetArray())
+			s.Equal(schemapb.DataType_None, array.GetElementType())
+
+			expr, err = ParseExpr(schemaH, testcase.expr, map[string]*schemapb.TemplateValue{"empty": jsonEmpty})
+			s.Require().NoError(err)
 			arrayLength := expr.GetBinaryArithOpEvalRangeExpr()
-			s.NotNil(arrayLength)
+			s.Require().NotNil(arrayLength)
 			s.Equal(planpb.ArithOpType_ArrayLength, arrayLength.GetArithOp())
 			s.Equal(testcase.op, arrayLength.GetOp())
 			s.Equal(int64(0), arrayLength.GetValue().GetInt64Val())
@@ -210,9 +222,9 @@ func (s *FillExpressionValueSuite) TestWholeArrayTemplateMembershipNormalization
 		expectedEqualities int
 	}{
 		{
-			name:            "empty arrays",
-			arrays:          []*schemapb.TemplateArrayValue{emptyArray(), emptyArray()},
-			expectedLengths: 2,
+			name:               "empty arrays",
+			arrays:             []*schemapb.TemplateArrayValue{emptyArray(), emptyArray()},
+			expectedEqualities: 2,
 		},
 		{
 			name: "non-empty arrays",
@@ -227,6 +239,14 @@ func (s *FillExpressionValueSuite) TestWholeArrayTemplateMembershipNormalization
 			arrays: []*schemapb.TemplateArrayValue{
 				emptyArray(),
 				intArray(1, 2),
+			},
+			expectedEqualities: 2,
+		},
+		{
+			name: "only the JSON-data empty needs a length check",
+			arrays: []*schemapb.TemplateArrayValue{
+				{Data: &schemapb.TemplateArrayValue_JsonData{JsonData: &schemapb.JSONArray{}}},
+				emptyArray(),
 			},
 			expectedLengths:    1,
 			expectedEqualities: 1,

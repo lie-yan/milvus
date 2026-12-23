@@ -27,9 +27,9 @@ type ParserVisitorArgs struct {
 	// OnParsedExpr, when set, sees every expression this parse produces --
 	// the main predicate and each scorer filter -- after template values are
 	// filled in and before the rewriter runs. The rewriter changes the
-	// operators (a one-value IN becomes ==, an OR of equalities becomes IN,
-	// "arr == []" becomes array_length), so a feature count taken from the
-	// final plan would describe the rewriter's choices, not the user's.
+	// operators (a one-value IN becomes ==, an OR of equalities becomes IN),
+	// so a feature count taken from the final plan would describe the
+	// rewriter's choices, not the user's.
 	OnParsedExpr func(*planpb.Expr)
 	// DisallowApproximateMembership rejects approximate membership filters
 	// (such as MBF1 bloom blobs) before constant folding can erase them.

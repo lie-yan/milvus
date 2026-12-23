@@ -20,6 +20,19 @@ func (t *Translator) translateUnaryRange(context translatorContext, expectedType
 		return nil, err
 	}
 	assertions.True(len(source.ExtraValues) == 0, "expected an ordinary comparison without extra values")
+	// Preserve ordinary empty-array comparisons just like array length checks.
+	// They need no scalar overload, and must not block sibling rewrites.
+	column, array := source.GetColumnInfo(), source.GetValue().GetArrayVal()
+	if column.GetDataType() == schemapb.DataType_Array && !column.GetIsElementLevel() && len(column.GetNestedPath()) == 0 &&
+		(source.Op == planpb.OpType_Equal || source.Op == planpb.OpType_NotEqual) &&
+		array.GetSameType() && len(array.GetArray()) == 0 {
+		field, err := t.resolveColumn(column)
+		if err != nil {
+			return nil, err
+		}
+		typ := semantics.BoolType.WithNullability(field.Nullable)
+		return expressions.NewOpaqueExpression(context.expr, typ, "empty array comparison"), nil
+	}
 	reference, err := t.translateReference(source.ColumnInfo, nil, context)
 	if err != nil {
 		return nil, err

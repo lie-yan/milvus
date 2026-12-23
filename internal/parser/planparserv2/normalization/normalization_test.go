@@ -63,9 +63,9 @@ func TestNormalizeTraversal(t *testing.T) {
 			snapshot := proto.Clone(result)
 			require.True(t, proto.Equal(snapshot, Normalize(result)))
 
-			// Empty-array equalities created by membership lowering must reach the next pass.
+			// Generated empty equalities with same_type=false still need the workaround.
 			arrayColumn := &planpb.ColumnInfo{FieldId: 2, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true}
-			arrays := tc.wrap(newTermExpr(arrayColumn, []*planpb.GenericValue{{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{SameType: true}}}}))
+			arrays := tc.wrap(newTermExpr(arrayColumn, []*planpb.GenericValue{{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{ElementType: schemapb.DataType_JSON}}}}))
 			length := tc.body(Normalize(arrays)).GetBinaryArithOpEvalRangeExpr()
 			require.NotNil(t, length)
 			require.Equal(t, planpb.ArithOpType_ArrayLength, length.ArithOp)
@@ -74,6 +74,29 @@ func TestNormalizeTraversal(t *testing.T) {
 			require.Same(t, arrayColumn, length.ColumnInfo)
 		})
 	}
+}
+
+func TestNormalizeNestedArrayExpansion(t *testing.T) {
+	col := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true}
+	ordinary := arrayLiteral(schemapb.DataType_None)
+	mixed := arrayLiteral(schemapb.DataType_JSON)
+	mixed.GetArrayVal().SameType = false
+	one := arrayLiteral(col.ElementType, integer(1))
+	two := arrayLiteral(col.ElementType, integer(2))
+	wrap := func(left, right *planpb.Expr) *planpb.Expr {
+		return &planpb.Expr{Expr: &planpb.Expr_RandomSampleExpr{RandomSampleExpr: &planpb.RandomSampleExpr{
+			SampleFactor: 0.25, Predicate: logical(planpb.BinaryExpr_LogicalAnd, negate(left), right),
+		}}}
+	}
+	eq, ne, or := planpb.OpType_Equal, planpb.OpType_NotEqual, planpb.BinaryExpr_LogicalOr
+	input := wrap(term(col, ordinary, one, mixed, two), comparison(col, ne, mixed))
+	// Generated and direct comparisons share the workaround. Preserve the
+	// balanced OR, including the untouched empty literal under NOT.
+	want := wrap(logical(or,
+		logical(or, comparison(col, eq, ordinary), comparison(col, eq, one)),
+		logical(or, lengthZero(col, eq), comparison(col, eq, two))),
+		lengthZero(col, ne))
+	requireNormalized(t, input, want)
 }
 
 func TestNormalizeBoundaries(t *testing.T) {
@@ -126,6 +149,7 @@ func requireNormalized(t *testing.T, input, want *planpb.Expr) {
 	t.Helper()
 	got := Normalize(proto.CloneOf(input))
 	require.True(t, proto.Equal(want, got), "input: %v\nwant: %v\ngot: %v", input, want, got)
+	require.True(t, proto.Equal(want, Normalize(got)), "normalization is not idempotent: %v", input)
 }
 
 func logical(op planpb.BinaryExpr_BinaryOp, left, right *planpb.Expr) *planpb.Expr {

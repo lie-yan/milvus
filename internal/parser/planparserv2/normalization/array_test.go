@@ -19,12 +19,16 @@ func lengthZero(col *planpb.ColumnInfo, op planpb.OpType) *planpb.Expr {
 
 func TestNormalizeArrayComparison(t *testing.T) {
 	col := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: true}
+	empty := &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{ElementType: schemapb.DataType_JSON}}}
 	for _, op := range []planpb.OpType{planpb.OpType_Equal, planpb.OpType_NotEqual} {
 		t.Run(op.String(), func(t *testing.T) {
-			requireNormalized(t, comparison(col, op, arrayLiteral(schemapb.DataType_None)), lengthZero(col, op))
+			for _, kind := range []schemapb.DataType{schemapb.DataType_None, col.ElementType} {
+				ordinary := comparison(col, op, arrayLiteral(kind))
+				requireNormalized(t, ordinary, ordinary)
+			}
+			requireNormalized(t, comparison(col, op, empty), lengthZero(col, op))
 		})
 	}
-	empty := &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{}}}
 	for _, tc := range []struct {
 		name  string
 		col   *planpb.ColumnInfo
@@ -48,7 +52,10 @@ func TestNormalizeWholeArrayMembership(t *testing.T) {
 	a := arrayLiteral(col.ElementType, integer(1), integer(2))
 	b := arrayLiteral(col.ElementType, integer(3), integer(4))
 	eq, or := planpb.OpType_Equal, planpb.BinaryExpr_LogicalOr
-	requireNormalized(t, term(col, empty, a), logical(or, lengthZero(col, eq), comparison(col, eq, a)))
+	requireNormalized(t, term(col, empty, a), logical(or, comparison(col, eq, empty), comparison(col, eq, a)))
+	mixed := arrayLiteral(schemapb.DataType_JSON)
+	mixed.GetArrayVal().SameType = false
+	requireNormalized(t, negate(term(col, mixed, a)), negate(logical(or, lengthZero(col, eq), comparison(col, eq, a))))
 	requireNormalized(t, negate(term(col, a, b)), negate(logical(or, comparison(col, eq, a), comparison(col, eq, b))))
 
 	floats := &planpb.ColumnInfo{FieldId: 201, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Float, Nullable: true}

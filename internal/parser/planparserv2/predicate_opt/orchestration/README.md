@@ -17,6 +17,20 @@ Inference also visits opaque bodies: unresolved JSON uses refuse the whole
 attempt, and `Apply` retains the unchanged source. Resolved opaque contexts such
 as JSON-path EXISTS still round-trip.
 
+## Boundary with native normalization
+
+The [parser](../../plan_parser_v2.go#L261) runs the [native contract](../../normalization/README.md) before this schedule. JSON splitting, array membership expansion, numeric scan preparation and primary-key uniqueness must work even when the typed attempt is disabled or refused. The schedule does not repeat the native walk.
+
+| Responsibility | Owner | Regression coverage |
+| --- | --- | --- |
+| Select the attempt per predicate, even for a cached parse tree; retain the normalized source on refusal or failed validation. | [Parser](../../plan_parser_v2.go) and [fallback](integration.go) | [TestBuiltinServingCachedMembership and TestBuiltinServingParserOutcomes](../../predicate_builtin_rewrite_comparison_test.go#L455) |
+| Deduplicate after conversion, lower scalar singletons, fold safe Boolean domains and simplify safe negated equalities. | [Typed term rewriter](../concrete_rewriter/term_normalization_rewriter.go) | [TestParsedTermNormalization and TestRawDuplicateTerms](../tests/term_lowering_parsed_test.go), [TestNegatedEqualityServing](../../predicate_domain_parser_test.go#L23) |
+| Preserve ordinary empty-array comparisons without blocking sibling rewrites. | [Comparison import](../translation/comparisons.go) | [TestOpaqueEmptyArrayComparison](../translation/opaque_test.go) |
+
+Direct whole-array `== []` and `!= []` with `same_type=true` pass through as opaque Boolean leaves with the field's nullability. This preserves the native comparison while allowing rewrites of sibling predicates. Nonempty whole-array literals still cause import refusal. The [native compatibility check](../../normalization/normalization.go#L221) handles empty literals marked `same_type=false` before import.
+
+## Rewrite order
+
 1. Term normalization removes duplicates from homogeneous scalar lists after field conversion (including FLOAT narrowing), before singleton lowering and Boolean-domain checks. It keeps first occurrences; export orders the values. Only plain non-nullable Boolean columns can fold to constants. Safe `NOT(x == v)` → `x != v` rewrites also run here. Native normalization leaves negated equalities and scalar singleton terms intact, including those produced by splitting mixed JSON membership.
 2. Logical flattening.
 3. Scoped contextual rewriting.

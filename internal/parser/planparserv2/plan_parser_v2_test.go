@@ -3054,15 +3054,17 @@ func Test_EmptyArrayComparisonNormalization(t *testing.T) {
 		t.Run(testcase.expr, func(t *testing.T) {
 			expr, err := ParseExpr(helper, testcase.expr, nil)
 			require.NoError(t, err)
-			arrayLength := expr.GetBinaryArithOpEvalRangeExpr()
-			require.NotNil(t, arrayLength)
-			require.Equal(t, planpb.ArithOpType_ArrayLength, arrayLength.GetArithOp())
-			require.Equal(t, testcase.op, arrayLength.GetOp())
-			require.Equal(t, int64(0), arrayLength.GetValue().GetInt64Val())
-			require.Empty(t, arrayLength.GetColumnInfo().GetNestedPath())
-			require.False(t, arrayLength.GetColumnInfo().GetIsElementLevel())
+			comparison := expr.GetUnaryRangeExpr()
+			require.Equal(t, testcase.op, comparison.GetOp())
+			array := comparison.GetValue().GetArrayVal()
+			require.True(t, array.GetSameType())
+			require.Empty(t, array.GetArray())
+			column := comparison.GetColumnInfo()
+			require.Equal(t, column.GetElementType(), array.GetElementType())
+			require.Empty(t, column.GetNestedPath())
+			require.False(t, column.GetIsElementLevel())
 			if testcase.expr == `ArrayField == []` {
-				require.True(t, arrayLength.GetColumnInfo().GetNullable())
+				require.True(t, column.GetNullable())
 			}
 		})
 	}
@@ -4831,12 +4833,13 @@ func TestExpr_ElementNullableStructSubFieldRowFilter(t *testing.T) {
 	assertValidExpr(t, helper, `struct_array[sub_int] == [1, 2]`)
 	assertValidExpr(t, helper, `struct_array[sub_int] != [1, 2]`)
 
-	// A whole-column == [] is normalized to array_length == 0.
+	// Whole-column equality retains the empty array literal.
 	expr = `struct_array[en] == []`
-	emptyLength := parseSearchPredicates(t, helper, expr).GetBinaryArithOpEvalRangeExpr()
-	require.NotNil(t, emptyLength)
-	assert.Equal(t, planpb.ArithOpType_ArrayLength, emptyLength.GetArithOp())
-	assertColumn(t, expr, emptyLength.GetColumnInfo(), nil)
+	empty := parseSearchPredicates(t, helper, expr).GetUnaryRangeExpr()
+	require.Equal(t, planpb.OpType_Equal, empty.GetOp())
+	require.True(t, empty.GetValue().GetArrayVal().GetSameType())
+	require.Empty(t, empty.GetValue().GetArrayVal().GetArray())
+	assertColumn(t, expr, empty.GetColumnInfo(), nil)
 
 	for _, expr := range []string{
 		`array_contains(struct_array[en], 1)`,

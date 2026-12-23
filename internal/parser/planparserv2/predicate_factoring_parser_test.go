@@ -231,8 +231,7 @@ func TestFactoringJSONAdmission(t *testing.T) {
 }
 
 // Normalization belongs to the executable fallback in every switch mode.
-// Whole-array membership produces an empty equality, so term lowering must
-// precede empty-array lowering even when neither optimizer is enabled.
+// Both array equalities survive fallback, including the ordinary empty literal.
 func TestFactoringFallbackNormalization(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		for _, builtin := range []bool{false, true} {
@@ -252,7 +251,8 @@ func TestFactoringFallbackNormalization(t *testing.T) {
 				} else {
 					require.Zero(t, observation.attempts)
 				}
-				terms, jsonLeaves, lengths, arrays := 0, 0, 0, 0
+				terms, jsonLeaves := 0, 0
+				var arraySizes []int
 				var walk func(*planpb.Expr)
 				walk = func(e *planpb.Expr) {
 					if b := e.GetBinaryExpr(); b != nil {
@@ -281,20 +281,17 @@ func TestFactoringFallbackNormalization(t *testing.T) {
 						case schemapb.DataType_JSON:
 							jsonLeaves++
 						case schemapb.DataType_Array:
-							arrays++
 							require.Equal(t, planpb.OpType_Equal, u.Op)
-							require.Len(t, u.Value.GetArrayVal().GetArray(), 1)
+							require.True(t, u.Value.GetArrayVal().GetSameType())
+							arraySizes = append(arraySizes, len(u.Value.GetArrayVal().GetArray()))
 						}
 					}
-					if a := e.GetBinaryArithOpEvalRangeExpr(); a != nil {
-						lengths++
-						require.Equal(t, planpb.ArithOpType_ArrayLength, a.ArithOp)
-						require.Equal(t, planpb.OpType_Equal, a.Op)
-						require.Equal(t, int64(0), a.Value.GetInt64Val())
-					}
+					require.Nil(t, e.GetBinaryArithOpEvalRangeExpr())
 				}
 				walk(served)
-				require.Equal(t, []int{1, 2, 1, 1}, []int{terms, jsonLeaves, lengths, arrays})
+				require.Equal(t, 1, terms)
+				require.Equal(t, 2, jsonLeaves)
+				require.Equal(t, []int{0, 1}, arraySizes)
 			})
 		}
 	}

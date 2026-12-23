@@ -18,6 +18,8 @@ func TestNormalizeJSONMembership(t *testing.T) {
 		return &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "test", FunctionParameters: []*planpb.Expr{e}}}}
 	}
 	split := logical(or, term(col, integer(1)), term(col, text("1")))
+	missing := &planpb.GenericValue{}
+	unsupported := &planpb.GenericValue{Val: &planpb.GenericValue_BytesVal{BytesVal: []byte{1}}}
 	for _, tc := range []struct {
 		name        string
 		input, want *planpb.Expr
@@ -32,6 +34,8 @@ func TestNormalizeJSONMembership(t *testing.T) {
 		{"large integer", term(col, integer(9007199254740993), floating(1.5)), logical(or, term(col, integer(9007199254740993)), term(col, floating(1.5)))},
 		{"scalar and array", term(col, a, text("1"), integer(1)), logical(or, split, eq(a))},
 		{"arrays", term(col, a, b), logical(or, eq(a), eq(b))},
+		{"preserve missing and unsupported kinds", term(col, unsupported, missing, integer(1)),
+			logical(or, logical(or, intTerm(col, 1), term(col, missing)), term(col, unsupported))},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireNormalized(t, tc.input, tc.want) })
 	}
@@ -50,7 +54,7 @@ func TestNormalizeMixedConjunction(t *testing.T) {
 	empty, one := arrayLiteral(a.ElementType), arrayLiteral(a.ElementType, integer(1))
 	scalar := logical(or, comparison(x, eq, integer(1)), comparison(x, eq, integer(3)))
 	requireNormalized(t, conjunction(scalar, jsonTerm, comparison(a, eq, empty)),
-		conjunction(scalar, split, lengthZero(a, eq)))
+		conjunction(scalar, split, comparison(a, eq, empty)))
 	requireNormalized(t, conjunction(intTerm(x, 3, 1, 3), jsonTerm, term(a, empty, one)),
-		conjunction(intTerm(x, 1, 3), split, logical(or, lengthZero(a, eq), comparison(a, eq, one))))
+		conjunction(intTerm(x, 1, 3), split, logical(or, comparison(a, eq, empty), comparison(a, eq, one))))
 }

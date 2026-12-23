@@ -21,6 +21,29 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 )
 
+func TestOpaqueEmptyArrayComparison(t *testing.T) {
+	for _, nullable := range []bool{false, true} {
+		field := &schemapb.FieldSchema{FieldID: 100, Name: "items", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, Nullable: nullable}
+		translator := referenceTranslator(t, field)
+		for _, op := range []planpb.OpType{planpb.OpType_Equal, planpb.OpType_NotEqual} {
+			source := &planpb.Expr{Expr: &planpb.Expr_UnaryRangeExpr{UnaryRangeExpr: &planpb.UnaryRangeExpr{
+				ColumnInfo: &planpb.ColumnInfo{FieldId: field.FieldID, DataType: field.DataType, ElementType: field.ElementType, Nullable: nullable},
+				Op:         op, TemplateVariableName: "empty",
+				Value: &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{SameType: true}}},
+			}}}
+			before := proto.Clone(source)
+			root, err := translator.FromExpr(source, semantics.BoolType)
+			require.NoError(t, err)
+			require.Equal(t, expressions.OpaqueKind, root.Kind())
+			require.True(t, semantics.BoolType.WithNullability(nullable).Equal(root.Type()))
+			exported, err := root.ToExpr()
+			require.NoError(t, err)
+			require.True(t, proto.Equal(before, exported))
+			require.True(t, proto.Equal(before, source))
+		}
+	}
+}
+
 // Preserve typed regions as owned occurrence leaves, including beneath Boolean composition.
 func TestOpaqueFallback(t *testing.T) {
 	translator := referenceTranslator(t, &schemapb.FieldSchema{FieldID: 100, Name: "age", DataType: schemapb.DataType_Int64, Nullable: true})
