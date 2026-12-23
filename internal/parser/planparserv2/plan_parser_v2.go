@@ -25,11 +25,6 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-var trueLiteral = &ExprWithType{
-	dataType: schemapb.DataType_Bool,
-	expr:     alwaysTrueExpr(),
-}
-
 type ExprParams struct {
 	UseJSONStats bool
 }
@@ -165,7 +160,12 @@ func handleExprInternal(schema *typeutil.SchemaHelper, exprStr string, visitorAr
 	}()
 
 	if isEmptyExpression(exprStr) {
-		return trueLiteral
+		// Empty filters bypass the visitor. Give each parse its own wrapper:
+		// parseExprTemplateInner writes predicate.expr even when it is unchanged.
+		return &ExprWithType{
+			dataType: schemapb.DataType_Bool,
+			expr:     alwaysTrueExpr(),
+		}
 	}
 	ast, err := handleInternal(exprStr)
 	if err != nil {
