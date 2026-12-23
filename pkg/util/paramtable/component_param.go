@@ -1879,7 +1879,7 @@ If enabled, IPv6 ULA/global addresses will be prioritized ahead of IPv4.`,
 		Key:          "common.enabledOptimizeExpr",
 		Version:      "2.5.6",
 		DefaultValue: "true",
-		Doc:          "Indicates whether to enable optimize expr",
+		Doc:          "Reorder native filter expressions during compilation. Does not control the Go predicate optimizer or recompile existing expressions.",
 		Export:       true,
 	}
 	p.EnabledOptimizeExpr.Init(base.mgr)
@@ -2866,7 +2866,7 @@ func (p *proxyConfig) init(base *BaseTable) {
 		Key:          "proxy.enablePredicateOptimization",
 		Version:      "3.0.6",
 		DefaultValue: "true",
-		Doc:          "Run the built-in predicate optimizer on nonblank expressions reaching the shared parser. Failures retain the post-native predicate and emit a rate-limited warning. Refreshable; captured once per predicate parse.",
+		Doc:          "Attempt typed optimization for nonblank predicates. Disabled or failed attempts keep mandatory normalization, not legacy rewriting. Refreshable; read once per predicate. Independent of common.enabledOptimizeExpr.",
 		Export:       true,
 	}
 	p.EnablePredicateOptimization.Init(base.mgr)

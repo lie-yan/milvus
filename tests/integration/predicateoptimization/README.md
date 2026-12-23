@@ -1,10 +1,11 @@
 # Built-in optimizer execution verification
 
-Run through Milvus Dev CLI:
+From the repository root in a Milvus build environment with native libraries and integration services available, run in Bash. The environment script sets `MILVUS_WORK_DIR` for the temporary server build. Use an isolated test environment: the suite creates collections and deletes data.
 
 ```sh
-milvus-dev-cli go-integration local . -b master --allow-dirty \
-  -t tests/integration/predicateoptimization -k '^TestEmptyPipeline$'
+source scripts/setenv.sh
+go test -tags dynamic,test -gcflags="all=-N -l" -count=1 -timeout 60m \
+  -run '^TestEmptyPipeline$' ./tests/integration/predicateoptimization
 ```
 
 The suite compares switch-off/on query/count, search, hybrid and scorer results. It checks actual scalar-index/scan execution and segment pruning through existing execution-feature counters. Clustering compaction supplies disjoint segment statistics for the pruning fixture.
@@ -19,7 +20,7 @@ The observation action runs the built-in no-op round trip. The pause action hold
 
 The `unsafe` action rejects the exported candidate at validation. For query, search and scorer filters, the test checks that the source is unchanged, no candidate is returned and results match the disabled baseline. The injected error is not evidence that an ordinary request can trigger it.
 
-The uninstrumented binary's historical parity result is recorded separately in W08. The observed fixture adds evidence that enabled requests translate instead of merely retaining their inputs. Empty-pipeline cases select zero passes through the overlay. Separate optimized cases use the same independent semantic expectations.
+This is not a test of an uninstrumented release binary. The observed fixture adds evidence that enabled requests translate instead of merely retaining their inputs. Empty-pipeline cases select zero passes through the overlay. Separate optimized cases use the same independent semantic expectations.
 
 ## Complete touchstone gate
 
@@ -27,21 +28,21 @@ The uninstrumented binary's historical parity result is recorded separately in W
 `internal/parser/planparserv2/predicate_opt/tests/touchstone`. It checks the
 primary and nullable-article schemas with the switch off/on, before and after
 INVERTED scalar indexes. Queries for P and NOT P establish TRUE/FALSE/UNKNOWN
-against the recorded independent expectations. Enabled requests require an
+against the recorded independent expectations. Enabled requests require a
 translated receipt and unchanged source; an array probe confirms the
 native scan/index path. This test uses zero optimizer passes.
 
 The corresponding local built-in test, `TestTouchstoneBuiltinSemanticParity`,
-checks both native rewrite settings against independent three-valued expectations.
+checks independent three-valued expectations with both values of `common.enabledOptimizeExpr`. It does not exercise native setter delivery.
 
 ## Optimized touchstone gate
 
 `TestTouchstoneOptimizedExecutionParity` repeats the touchstone matrix after each cumulative prefix of the nine passes. The orchestration overlay selects the prefix from the exact source control and records `rewritten.json`; count 9 calls the production rewrite function. P/NOT P and UNKNOWN expectations remain independent of graph shape. `TestOptimizedExecutionParity` also runs the query/count/search/hybrid/scorer regression with all nine passes. Unmatched requests use the production optimizer; explicit observation actions select the zero-pass baseline only in this test server.
 
 ```sh
-milvus-dev-cli go-integration local . -b master --allow-dirty \
-  -t tests/integration/predicateoptimization \
-  -k '^TestEmptyPipeline$/^(TestTouchstoneOptimizedExecutionParity|TestTouchstoneExecutionParity|TestOptimizedExecutionParity|TestExecutionParity)$'
+source scripts/setenv.sh
+go test -tags dynamic,test -gcflags="all=-N -l" -count=1 -timeout 60m \
+  -run '^TestEmptyPipeline$/^(TestTouchstoneOptimizedExecutionParity|TestTouchstoneExecutionParity|TestOptimizedExecutionParity|TestExecutionParity)$' ./tests/integration/predicateoptimization
 ```
 
 ## Optimized delete parity
@@ -56,7 +57,12 @@ translation/retention and touchstone simplification. Scope is flushed/loaded dat
 without explicit scalar indexes, not concurrent or growing-segment parity.
 
 ```sh
-milvus-dev-cli go-integration local . -b master --allow-dirty \
-  -t tests/integration/predicateoptimization \
-  -k '^TestEmptyPipeline$/^TestOptimizedDeleteParity$'
+source scripts/setenv.sh
+go test -tags dynamic,test -gcflags="all=-N -l" -count=1 -timeout 60m \
+  -run '^TestEmptyPipeline$/^TestOptimizedDeleteParity$' ./tests/integration/predicateoptimization
 ```
+
+The disabled baseline is the normalized predicate, not the legacy plan.
+The healthy tautology check does not establish delete safety on fallback.
+See the [safety gates](../../../docs/design-docs/design_docs/predicate-optimization-integration.md#safety-gates)
+for the missing-key, all-row and isolation cases that require separate checks.

@@ -1,98 +1,113 @@
 # Predicate optimization in the Go expression pipeline
 
-**Historical design:** This document describes the framework adapter at `8d57a8df87` and its subsequent readiness audit, not the current implementation. The default-off serving switch now invokes the built-in optimizer, retaining the post-native source on any optimization failure. See the [cutover review](../../../internal/parser/planparserv2/predicate_opt/CUTOVER_REVIEW.md) for current rollout and rollback guidance. No legacy rewrite rule is retired.
+The shared parser produces an executable, normalized `planpb.Expr` before
+attempting typed rewrites. The built-in optimizer replaces the legacy Go
+rewriter. There is no shadow run, external framework dependency or legacy
+fallback. The [cutover review](../../../internal/parser/planparserv2/predicate_opt/CUTOVER_REVIEW.md)
+records an earlier migration stage, not the operating procedure.
 
-The current built-in schedule includes one common-factoring pass before the array
-passes, without repeated residual normalization. See the
-[current schedule](../../../internal/parser/planparserv2/predicate_opt/orchestration/README.md).
+**Rollout is on hold.** The current default is **on**. Neither setting guarantees
+equivalent request admission or delete behavior yet. See [safety gates](#safety-gates)
+before deploying this change.
 
-## Problem and selected approach
+## Parser contract
 
-Milvus currently parses and rewrites predicates in Go and exports `planpb.Expr` for native execution. Integrating a typed, reusable rewriting framework enables contextual and array simplification without moving schema interpretation or request policy into that framework.
+1. The [parser](../../../internal/parser/planparserv2/plan_parser_v2.go) reads
+   `proxy.enablePredicateOptimization` once per predicate, including cache hits.
+   It parses, binds templates with membership preflight, checks for NaN and
+   notifies the parsed-expression observer. The cache holds syntax, not an
+   optimized plan. The observer sees the bound tree before in-place changes.
+2. [Mandatory normalization](../../../internal/parser/planparserv2/normalization/README.md)
+   mutates the request's protobuf and may replace its root. It splits mixed JSON
+   membership, expands array candidates, handles incompatible empty arrays,
+   prepares ordered numeric scans and removes repeated primary keys where
+   needed. These are executor or consumer requirements, not optional speedups.
+   Placement validation follows. Errors through this point fail the parse.
+3. For enabled, nonblank input, the [typed attempt](../../../internal/parser/planparserv2/predicate_opt/orchestration/roundtrip.go)
+   infers contextual types during import, checks the graph, rewrites, exports
+   and validates placement again. Only a complete candidate can replace the
+   normalized source. On refusal, returned error or nil candidate,
+   [Apply](../../../internal/parser/planparserv2/predicate_opt/orchestration/integration.go)
+   returns that source. Disabled and blank inputs skip the attempt.
+4. Callers assemble plans and enforce their own request and size limits.
+   These checks are not retried with a different predicate. Treat returned
+   predicates as immutable: submessages may be shared. Clone before mutation.
 
-The selected approach translates the existing Go rewrite result into `predicate-optimization` expressions, runs a fixed pass sequence and translates back. Alternatives are to port the framework directly to protobuf expressions, or replace existing rewriting immediately. Translation retains the framework's typed immutable graph and reusable rules, at the cost of extra planning allocations and time. Keeping existing rewriting active permits incremental migration with a known executable fallback. Smaller expression graphs alone do not establish lower query latency.
+This applies to query/count, search and hybrid subrequests, boost filters and
+delete paths that parse expressions. Prebuilt plans and template-only parsing
+do not enter this hook. A refresh between the main filter and a scorer can
+affect just the scorer. The attempt is synchronous; client cancellation does
+not interrupt individual passes. Fallback handles returned failures, not panics
+or resource exhaustion.
 
-At that revision, the dependency was pinned to `github.com/lie-yan/predicate-optimization v0.0.0-20261126142937-e6870174d759`. No protobuf or native executor protocol extension was required.
+## Why use a typed graph?
 
-## Pipeline and activation
+Field bindings, nullability and scoped references constrain which transformations
+preserve TRUE, FALSE and UNKNOWN. For example, a missing JSON path need not make
+a comparison FALSE. Import can preserve a supported opaque Boolean leaf while
+rewriting siblings; unresolved types can instead refuse the whole attempt.
+Translation costs CPU and allocations but keeps these rules out of the native
+compatibility walk. Export uses existing protobuf nodes, not a new wire format.
 
-The shared [parser](../../../internal/parser/planparserv2/plan_parser_v2.go) performs:
+The [nine passes](../../../internal/parser/planparserv2/predicate_opt/orchestration/README.md)
+run once each: term normalization, flattening, scoped contextual rewriting,
+Boolean cleanup, common factoring, scalar domain merge, another Boolean cleanup,
+array containment normalization and array exclusion grouping. Factoring can
+expose a disjunction of equalities for domain merge. The result need not have
+the original shape. A smaller plan alone does not establish faster execution.
 
-1. Parse and bind template values, including request-scoped membership preflight.
-2. Notify the existing parsed-expression observer.
-3. Run existing Milvus Go rewriting and placement validation.
-4. When enabled and the source text is nonblank, assemble a schema view and run import → rewrite → export → candidate validation.
-5. Return either the complete accepted candidate or the unchanged legacy expression. Ordinary caller plan assembly and final serialized-size checks continue afterward.
+## Safety gates
 
-`proxy.enablePredicateOptimization` is refreshable and defaults to `false` in both paramtable and YAML. Each predicate parse captures it once. A main predicate and its scorers can capture different settings if configuration changes between those parses. This temporary switch is for rollout/comparison; it is not intended as permanent configuration after integration matures.
+Equivalent row sets do not guarantee equivalent RPCs. With a non-null primary
+key, `not (pk == 1 and pk == 2)` matches every row. When candidate validation
+was forced to fail, the retained expression bypassed both the all-row delete
+guard and the unlimited non-aggregate query guard. Disabling the optimizer also
+leaves the unsimplified form. Missing-key deletes can change reported counts
+when the plan changes between direct and query-based deletion. Partition
+isolation can reject a single-key disjunction that simplification would admit.
 
-Query/count, search/hybrid, boost scorer filters and direct retrieve/search parser APIs use this hook. Delete and C-wrapper APIs also reach it when they call these constructors; there is no Role-based exclusion. Prebuilt query/requery plans, identifier-only and template-only APIs, blank predicates and disabled parses bypass the adapter. Parse/fill/initial validation failures return before attempting optimization.
+Before rollout, make these decisions independent of optional rewrite success.
+Compare the previous release, disabled, enabled, unsupported input and injected
+failure. Check rejection codes, counts and surviving IDs on disposable data,
+bounded and aggregate query controls, and ordinary and hybrid isolation policy.
+For semantic parity check both P and NOT P, including nullable rows, scoped
+offsets, growing and sealed segments, scans and indexes. Require evidence of
+actual candidate acceptance, not just matching results after fallback.
+See the [integration tests](../../../tests/integration/predicateoptimization/README.md)
+for the current coverage and its limits.
 
-## Types, values and translation
+## Configuration and rollout
 
-The adapter binds references to Milvus field IDs and the schema helper already used for parsing. The view checks top-level membership and schema metadata, including nullability. Nested paths and element scopes require separate contracts; their existence in the helper's flattened lookup does not admit them.
+| Refreshable key | Current default | Effect on this implementation |
+| --- | --- | --- |
+| `proxy.enablePredicateOptimization` | `true` | Selects the Go attempt per predicate. False keeps mandatory normalization and placement checks. |
+| `common.enabledOptimizeExpr` | `true` | Controls native expression optimization at compilation, not the Go attempt. Existing compiled expressions are not rebuilt. |
 
-Current mappings cover supported combinations of:
+Defaults are defined in [paramtable](../../../pkg/util/paramtable/component_param.go)
+and [milvus.yaml](../../../configs/milvus.yaml). Keep the native setting fixed
+when comparing Go modes. Verify effective values per process; a configuration
+store update alone does not prove native setter delivery.
 
-| Source | Framework representation / export |
-| --- | --- |
-| Constants, AND/OR/NOT | Typed literal/logical expressions; n-ary AND/OR exports to an order-preserving balanced binary tree. |
-| Unary comparisons and field comparisons | Resolved comparison calls with exact supported operand types. Export requires operands representable by Milvus comparison nodes. |
-| Binary ranges | Two comparisons joined by AND; export need not reconstruct the original `BinaryRangeExpr`. |
-| Scalar IN | Typed membership representation; executable export can normalize candidate order and duplicates. |
-| Physical-array contains / contains-any | Typed built-in calls; `JsonContainsExpr` is admitted for physical arrays, not arbitrary JSON values. |
-| Admitted NULL checks | Opaque expressions with known Boolean result type, preserving the native payload. |
+After the safety gates pass, record the known-good image, configuration and
+baseline results. In an isolated canary, explicitly set the Go key to false,
+verify normalized execution, then enable it and repeat the same traffic.
+Check the effective setting on every parser process and allow in-flight
+requests to drain. Compare exact IDs, errors, mutation counts, search rankings,
+planning CPU and allocations, plan sizes, tail latency and throughput. Include
+large OR and IN lists as well as simplifiable filters. The rate-limited warning
+`built-in predicate optimization failed; retaining original` does not identify
+the stage, distinguish refusal from failure or measure an attempt rate.
 
-Bool, signed integer widths, Float/Double and bounded VARCHAR are supported where the relevant mapping and function declaration admit them. Physical arrays admit supported Bool/numeric non-null elements and supported container nullability. This is not blanket support for every operator/type combination. Nullability is part of effective types; values and function signatures must preserve three-valued semantics. Implicit widening, general casts, arithmetic, arbitrary function calls, JSON/dynamic paths, element scopes and Bloom/Roaring nodes are not generally translated.
+## Rollback
 
-Unsupported descendants cause retention of the whole predicate. A result of unknown type cannot be safely invented or hidden in an opaque node. A future enclosing region with independently known type may provide a safe boundary, but this is not implemented general fallback coverage.
-
-Export targets semantic equivalence and executable structure, not protobuf identity. Resolved template flags/names are discarded; ranges may become conjunctions; graph transformations may reorder or regroup supported forms. Bounds, field bindings and executable payloads remain required. No structural occurrence table is required to reconstruct the original syntax.
-
-Historical sources: adapter translation dispatch, schema view and export at revision `8d57a8df87`.
-
-## Runtime, ownership and cancellation
-
-A process-wide immutable runtime supplies shared types, Value factories, function catalog/context and exact function resolution. It publishes once; initialization failure is cached until restart. Function declarations resolve from argument types. This pass sequence uses metadata and does not require function evaluation/constant folding.
-
-Each attempt has its own translator, imported graph and field bindings. The caller's schema and legacy source are borrowed immutably. Acceptance transfers a complete executable candidate only after the real placement validator accepts it; no partial candidate is published. Immutable metadata/opaque payload sharing does not promise a deep copy of every descendant. There is no shipped optimization-result cache.
-
-The production boundary uses `context.Background()` deliberately: translation runs synchronously to completion rather than threading request cancellation through all rules. The surrounding request machinery still handles request cancellation. The generic orchestration API recognizes cancellation/deadline failures as aborts; it does not silently retain after cancellation.
-
-Historical sources: adapter integration, orchestration and runtime publication at revision `8d57a8df87`.
-
-## Passes and outcomes
-
-The fixed sequence was scoped contextual rewriting, Boolean cleanup, logical flattening, array membership normalization and array exclusion grouping. `RoundTrip` was an explicit zero-pass baseline; production used `Optimize`.
-
-| Outcome | Boundary behavior |
-| --- | --- |
-| Translated | Use the accepted candidate. |
-| Runtime unavailable | Retain the legacy source. |
-| Unsupported import/export coverage | Retain the legacy source. |
-| Classified translation defect, rule failure or candidate rejection with safe original | Retain the legacy source. |
-| Unsafe source, invalid setup, unclassified unsafe failure or cancellation | Return an adapter-marked error; do not expose a candidate. |
-
-Stages are Setup, Import, Rewrite, Export and Validate, plus Unknown for the zero/unclassified state. Diagnostic outcomes are not new public RPC error codes. Proxy error wrapping preserves adapter/system provenance and causes; ordinary parser errors keep their existing projection. No new error taxonomy, metric label or wire mapping is introduced by this design document.
-
-## Existing request guards
-
-Membership blob occurrence bytes and estimated Roaring decoded bytes are charged before both rewrite stages. Repeated blob references are charged per occurrence even when structural validation is cached or rewriting later removes the predicate. Search main/scorer filters share one budget; hybrid sub-requests share it across the request.
-
-The final guard measures the actual complete membership-bearing `PlanNode` before marshaling, including scorers and caller-populated fields. Hybrid sub-plans share an accumulated size. Plans without Bloom/Roaring membership consume none of this particular budget. This is not a general expression-size cap. Over-limit failures remain input-classified code 1102 and non-retriable.
-
-## Verification and limitations
-
-Tests require actual translated/retained outcomes where result equality could conceal fallback. They cover immutable-source ownership, unsupported expressions, runtime failure, export defects, candidate rejection, cancellation and errors at query/search/scorer boundaries. Shared rewrite-failure tests verify rule errors and cancellation independently. Native touchstone and caller parity cover query/count/search/hybrid/scorers with flushed scan/INVERTED configurations; the earlier native snapshot is not proof of every later test/documentation revision.
-
-The readiness audit corrects three parser assertions that required historical binary-range syntax. Expected bounds and inclusivity now explicitly describe the executable comparison pair; the tests are not removed. Independent translator conformance covers numeric widths, nullability, endpoint inclusivity and ownership. Arbitrary shape changes are not exempted from semantic or native performance verification.
-
-Release benchmarks on Apple M5 measure the touchstone adapter at approximately 77 µs, with ~102 KB allocated per attempt. Its parser-built serialized plan shrinks by roughly 62%; synthetic stable predicates incur extra planning cost without shrinking. These are serial local planning measurements, not query-latency speedups or retained/peak-memory measurements. A dedicated ordinary-binary native count-query run on 6,144 rows observed ~17% lower touchstone median latency without scalar indexes, no clear indexed-touchstone benefit, and ~20% higher median latency for unchanged 128-branch predicates with/without INVERTED. Each setting has 50 measured samples in off/on/on/off blocks after warmup. These workload-dependent results do not justify blanket enablement.
-
-Unrestricted full-suite success is not claimed. Exhaustive native coverage of all admitted types, growing segments, index families, delete behavior and C-wrapper error propagation remains outside the scoped evidence. No production default change follows from passing selected tests.
-
-## Rollout and migration
-
-Keep the default off and retain existing Go/native processing. Before enabling more broadly, reconcile the native latency results and exact review revision, investigate feature-specific failures, and document remaining verification exclusions. A feature PR must link this design document and its associated issue; no PR or issue is created by this document.
-
-Further migration proceeds one legacy rule family at a time: inventory its exact domain and normalization duties; complete provider/export prerequisites; verify the new rule with the old rule disabled in the comparison harness; test composition and downstream performance; only then propose explicit retirement. Mandatory normalization must remain owned throughout. Candidate work includes Boolean/logical structure, scalar IN/ranges, arrays, text-specific rules and common-factor extraction. The existing five passes do not prove those legacy responsibilities can all be removed.
+- **Optional performance regression only:** stop expansion, set
+  `proxy.enablePredicateOptimization: false` in the active configuration
+  (nested under `proxy` in YAML), verify propagation and replay controls after
+  in-flight parses finish. If the baseline does not recover, revert the release.
+- **Wrong results, unsafe admission, unexpected writes or uncertain cause:**
+  stop affected traffic, preserve evidence and restore the previously validated
+  binaries and their matching configuration across affected roles. Verify
+  versions, effective settings and baseline controls before resuming. The Go
+  switch cannot restore legacy rewriting or undo mandatory changes. A binary
+  rollback cannot recover deleted rows; reconcile writes and follow the
+  deployment's data recovery procedure separately.
