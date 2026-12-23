@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
-	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/boolean_cleanup"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/analysis/expression_fingerprint"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
@@ -228,42 +227,32 @@ func TestAdmissionMemoization(t *testing.T) {
 	one := expressions.NewLiteralExpression(semantics.NewInteger(semantics.Int64Type, 1))
 	first, same := admissionIN(ref, one), admissionIN(ref, one)
 	unsupported := admissionIN(ref, ref)
-	calls := make(map[expressions.Expression]int)
-	var original func(*factorAnalyzer, expressions.Expression) (bool, error)
-	patch := mockey.Mock((*factorAnalyzer).checkFactorEligibility).Origin(&original).To(func(a *factorAnalyzer, node expressions.Expression) (bool, error) {
-		calls[node]++
-		return original(a, node)
-	}).Build()
-	defer patch.UnPatch()
 	a := newFactorAnalyzer(ctx)
 	require.Nil(t, a.eligibility)
 	eligible, err := a.isEligibleFactor(admissionSampling())
 	require.NoError(t, err)
 	require.False(t, eligible)
 	require.Nil(t, a.eligibility)
-	for range 3 {
-		for _, node := range []expressions.Expression{first, same, unsupported} {
-			eligible, err := a.isEligibleFactor(node)
-			require.NoError(t, err)
-			require.Equal(t, node != unsupported, eligible)
-		}
+	for _, node := range []expressions.Expression{first, same, unsupported} {
+		eligible, err := a.isEligibleFactor(node)
+		require.NoError(t, err)
+		require.Equal(t, node != unsupported, eligible)
 	}
 	require.Len(t, a.eligibility, 3)
-	for _, node := range []expressions.Expression{first, same, unsupported} {
-		require.Equal(t, 1, calls[node])
-	}
+
+	// Reverse the cached answers so a fresh computation cannot pass as a hit.
+	a.eligibility[first] = false
+	a.eligibility[unsupported] = true
+	factors, err := a.admittedFactors([]expressions.Expression{first, same, unsupported})
+	require.NoError(t, err)
+	require.Equal(t, []expressions.Expression{same, unsupported}, factors)
+	require.Same(t, same, factors[0])
+
 	// A new analyzer recomputes decisions but needs no IN equality lookup.
 	other := newFactorAnalyzer(fc.NewFunctionContext(fc.NewFunctionCatalog(nil), nil))
-	for range 2 {
-		eligible, err := other.isEligibleFactor(first)
-		require.NoError(t, err)
-		require.True(t, eligible)
-	}
-	require.Equal(t, 2, calls[first])
-	factors, err := other.admittedFactors([]expressions.Expression{unsupported, first})
+	factors, err = other.admittedFactors([]expressions.Expression{unsupported, first})
 	require.NoError(t, err)
 	require.Equal(t, []expressions.Expression{first}, factors)
-	require.Equal(t, 2, calls[unsupported])
 }
 
 func TestAdmissionMemoReuseAcrossPhases(t *testing.T) {
@@ -277,34 +266,27 @@ func TestAdmissionMemoReuseAcrossPhases(t *testing.T) {
 	}
 	root := logical(expressions.Or, branches...)
 	rule := NewCommonFactoringRewriter(ctx)
-	calls, hits, omissions, lookups := 0, 0, 0, 0
-	var originalEligibility func(*factorAnalyzer, expressions.Expression) (bool, error)
-	patch := mockey.Mock((*factorAnalyzer).isEligibleFactor).Origin(&originalEligibility).To(func(a *factorAnalyzer, node expressions.Expression) (bool, error) {
-		calls++
-		if _, found := a.eligibility[node]; found {
-			hits++
-		}
-		return originalEligibility(a, node)
-	}).Build()
-	defer patch.UnPatch()
-	var omission func(*boolean_cleanup.BooleanCleanupAnalyzer, expressions.Expression) bool
-	omitPatch := mockey.Mock((*boolean_cleanup.BooleanCleanupAnalyzer).IsOmittable).Origin(&omission).To(func(a *boolean_cleanup.BooleanCleanupAnalyzer, node expressions.Expression) bool {
-		omissions++
-		return omission(a, node)
-	}).Build()
-	defer omitPatch.UnPatch()
-	var lookup func(*fc.FunctionContext, fu.OperatorType, *semantics.Type, *semantics.Type) (*fc.FunctionHandle, error)
-	lookupPatch := mockey.Mock((*fc.FunctionContext).ComparisonFunction).Origin(&lookup).To(func(c *fc.FunctionContext, op fu.OperatorType, left, right *semantics.Type) (*fc.FunctionHandle, error) {
-		lookups++
-		return lookup(c, op, left, right)
-	}).Build()
-	defer lookupPatch.UnPatch()
+	// No equality lookup is needed for literal IN predicates.
+	lookup := mockey.Mock((*fc.FunctionContext).ComparisonFunction).Return(nil, nil).Build()
+	defer lookup.UnPatch()
+
+	// Absorption admits every operand, but none of the branches subsumes another.
+	after, err := rule.absorb(root)
+	require.NoError(t, err)
+	require.Same(t, root, after)
+	require.Len(t, rule.analyzer.eligibility, 17)
+	require.True(t, rule.analyzer.eligibility[common])
+
+	// Extraction can reduce this tree only if it admits the shared factor.
+	// A cached refusal must prevent that reduction without a fresh decision.
+	rule.analyzer.eligibility[common] = false
+	unchanged, err := rule.extract(root)
+	require.NoError(t, err)
+	require.Same(t, root, unchanged)
+	rule.analyzer.eligibility[common] = true
 	result, err := rewriter.NewExpressionTreeRewriter[struct{}](rule).Rewrite(root, struct{}{})
 	require.NoError(t, err)
 	require.Less(t, predicateOccurrences(result), predicateOccurrences(root))
 	require.Len(t, rule.analyzer.eligibility, 17)
-	require.Positive(t, hits)
-	// Replacement checks reuse omission decisions populated during admission.
-	require.Zero(t, lookups)
-	t.Logf("admission calls=%d hits=%d entries=%d omission calls=%d equality lookups=%d", calls, hits, len(rule.analyzer.eligibility), omissions, lookups)
+	require.Zero(t, lookup.Times())
 }

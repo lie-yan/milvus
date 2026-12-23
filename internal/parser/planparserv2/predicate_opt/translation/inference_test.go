@@ -112,13 +112,16 @@ func TestInferencePerImport(t *testing.T) {
 	nested := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: first, Right: second}}}
 	unresolved := &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "unknown", FunctionParameters: []*planpb.Expr{{Expr: &planpb.Expr_ColumnExpr{ColumnExpr: &planpb.ColumnExpr{Info: firstColumn}}}}}}}
 	translator := referenceTranslator(t)
-	var infer func(*type_analysis.TypeInference, *planpb.Expr) error
 	var attempts []*type_analysis.TypeInference
 	var inputs []*planpb.Expr
-	patch := mockey.Mock((*type_analysis.TypeInference).Infer).Origin(&infer).To(func(analysis *type_analysis.TypeInference, source *planpb.Expr) error {
+	var patch *mockey.Mocker
+	patch = mockey.Mock((*type_analysis.TypeInference).Infer).To(func(analysis *type_analysis.TypeInference, source *planpb.Expr) error {
 		attempts = append(attempts, analysis)
 		inputs = append(inputs, source)
-		return infer(analysis, source)
+		// Avoid executing a relocated ARM64 stack check through Mockey's Origin.
+		patch.UnPatch()
+		defer patch.Patch()
+		return analysis.Infer(source)
 	}).Build()
 	defer patch.UnPatch()
 	for _, source := range []*planpb.Expr{nested, nested, unresolved, second} {

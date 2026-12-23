@@ -45,6 +45,22 @@ func enablePipeline(t *testing.T) {
 	})
 }
 
+type optimizeFunc = func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error)
+
+// Call the real entry point with the patch removed. Mockey's Origin copies
+// the ARM64 stack-growth branch without relocating its PC-relative target.
+// Restore observation before returning so duplicate parser calls still fail.
+func observeOptimization(t *testing.T, observe optimizeFunc) optimizeFunc {
+	t.Helper()
+	patch := mockey.Mock(orchestration.Optimize).To(observe).Build()
+	t.Cleanup(func() { patch.UnPatch() })
+	return func(e *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
+		patch.UnPatch()
+		defer patch.Patch()
+		return orchestration.Optimize(e, schema, validate)
+	}
+}
+
 // Observe the real Optimize call and delegate to the actual parser placement
 // validator. Parse success alone cannot distinguish optimization from fallback.
 func TestParserPipelineAcceptedCandidates(t *testing.T) {
@@ -65,8 +81,8 @@ func TestParserPipelineAcceptedCandidates(t *testing.T) {
 			t.Run(fmt.Sprintf("legacy=%s/%s", legacy, query), func(t *testing.T) {
 				calls, validations := 0, 0
 				var accepted *planpb.Expr
-				var run func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error)
-				patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
+				var run optimizeFunc
+				run = observeOptimization(t, func(source *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 					calls++
 					before := proto.Clone(source)
 					candidate, err := run(source, schema, func(e *planpb.Expr) error { validations++; return validate(e) })
@@ -75,8 +91,7 @@ func TestParserPipelineAcceptedCandidates(t *testing.T) {
 					require.True(t, proto.Equal(before, source))
 					accepted = candidate
 					return candidate, err
-				}).Build()
-				defer patch.UnPatch()
+				})
 				served, err := parser.ParseExpr(helper, query, nil)
 				require.NoError(t, err)
 				require.Equal(t, 1, calls)
@@ -88,15 +103,15 @@ func TestParserPipelineAcceptedCandidates(t *testing.T) {
 }
 
 // Fault-inject an illegal placement at validation, using the parser's real
-// validator to originate the error; Apply must return the post-legacy source.
+// validator to originate the error; Apply must return the normalized source.
 func TestParserPipelinePlacementFailureFallback(t *testing.T) {
 	enablePipeline(t)
 	helper := pipelineSchema(t)
 	var source, partial *planpb.Expr
 	var failure error
 	calls, validations := 0, 0
-	var run func(*planpb.Expr, *typeutil.SchemaHelper, func(*planpb.Expr) error) (*planpb.Expr, error)
-	patch := mockey.Mock(orchestration.Optimize).Origin(&run).To(func(e *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
+	var run optimizeFunc
+	run = observeOptimization(t, func(e *planpb.Expr, schema *typeutil.SchemaHelper, validate func(*planpb.Expr) error) (*planpb.Expr, error) {
 		calls++
 		source = e
 		before := proto.Clone(source)
@@ -111,8 +126,7 @@ func TestParserPipelinePlacementFailureFallback(t *testing.T) {
 		require.True(t, proto.Equal(before, source))
 		failure = err
 		return candidate, err
-	}).Build()
-	defer patch.UnPatch()
+	})
 	served, err := parser.ParseExpr(helper, "pk > 7 and pk > 10 and element_filter(items, $[price] > 50)", nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, calls)
