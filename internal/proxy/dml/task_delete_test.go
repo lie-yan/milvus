@@ -1151,6 +1151,73 @@ func (s *DeleteRunnerSuite) TestPredicateOptimizationPlanParity() {
 	}
 }
 
+func TestSimpleDeleteRepeatedPrimaryKeys(t *testing.T) {
+	previousWAL := streaming.WAL()
+	t.Cleanup(func() { streaming.SetWALForTest(previousWAL) })
+	queue, err := scheduler.NewTaskScheduler(t.Context(), &mockTsoAllocator{})
+	require.NoError(t, err)
+	require.NoError(t, queue.Start())
+	defer queue.Close()
+
+	for _, tc := range []struct {
+		kind schemapb.DataType
+		expr string
+	}{
+		{schemapb.DataType_Int64, "pk in [3, 1, 3]"},
+		{schemapb.DataType_VarChar, `pk in ["b", "a", "b"]`},
+	} {
+		for _, enabled := range []string{"false", "true"} {
+			t.Run(tc.kind.String()+"/optimize="+enabled, func(t *testing.T) {
+				flag := &paramtable.Get().ProxyCfg.EnablePredicateOptimization
+				old := flag.SwapTempValue(enabled)
+				t.Cleanup(func() { flag.SwapTempValue(old) })
+				schema := mustNewSchemaInfo(&schemapb.CollectionSchema{
+					Name: "delete_repeated_keys",
+					Fields: []*schemapb.FieldSchema{
+						{FieldID: 100, Name: "pk", DataType: tc.kind, IsPrimaryKey: true},
+					},
+				})
+				cache := NewMockCache(t)
+				cache.EXPECT().GetDatabaseInfo(mock.Anything, mock.Anything).Return(&databaseInfo{}, nil)
+				cache.EXPECT().GetCollectionID(mock.Anything, mock.Anything, mock.Anything).Return(int64(111), nil)
+				cache.EXPECT().GetCollectionInfo(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(deleteCollectionInfo(schema), nil)
+
+				// Capture the actual packed message at the WAL boundary. The runner
+				// waits for the scheduled task before publishing the delete count.
+				var packed message.MutableMessage
+				wal := mock_streaming.NewMockWALAccesser(t)
+				streaming.SetWALForTest(wal)
+				wal.EXPECT().AppendMessages(mock.Anything, mock.Anything).RunAndReturn(
+					func(_ context.Context, msgs ...message.MutableMessage) streaming.AppendResponses {
+						packed = msgs[0]
+						responses := streamingtypes.NewAppendResponseN(1)
+						responses.FillResponseAtIdx(streamingtypes.AppendResponse{AppendResult: &streamingtypes.AppendResult{TimeTick: 100}}, 0)
+						return responses
+					}).Once()
+				dr := &DeleteRunner{
+					req:       &milvuspb.DeleteRequest{CollectionName: schema.Name, Expr: tc.expr},
+					metaCache: cache, queue: queue.DmQueue, idAllocator: allocator.NewLocalAllocator(100, 200),
+				}
+				require.NoError(t, dr.Init(t.Context()))
+				require.True(t, isSimpleDeletePlan(dr.plan))
+				require.NoError(t, dr.Run(t.Context()))
+				require.Equal(t, int64(2), dr.Result().GetDeleteCnt())
+				require.NotNil(t, packed)
+				deletion := message.MustAsMutableDeleteMessageV1(packed)
+				body, err := deletion.Body(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, uint64(2), deletion.Header().Rows)
+				require.Equal(t, int64(2), body.GetNumRows())
+				if tc.kind == schemapb.DataType_Int64 {
+					require.ElementsMatch(t, []int64{1, 3}, body.GetPrimaryKeys().GetIntId().GetData())
+				} else {
+					require.ElementsMatch(t, []string{"a", "b"}, body.GetPrimaryKeys().GetStrId().GetData())
+				}
+			})
+		}
+	}
+}
+
 // Exercises Init's post-rewrite guards and Run's dispatch without issuing mutations.
 func TestPredicateOptimizationDeleteRoutingAndSafety(t *testing.T) {
 	params := paramtable.Get()

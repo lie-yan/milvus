@@ -11,23 +11,26 @@ func TestNormalizeJSONMembership(t *testing.T) {
 	col := &planpb.ColumnInfo{FieldId: 102, DataType: schemapb.DataType_JSON, NestedPath: []string{"v"}}
 	eq := func(v *planpb.GenericValue) *planpb.Expr { return comparison(col, planpb.OpType_Equal, v) }
 	or := planpb.BinaryExpr_LogicalOr
-	mixed := logical(or, logical(or, eq(boolean(true)), intTerm(col, 1, 2)), logical(or, eq(floating(2.5)), term(col, text("3"), text("4"))))
+	mixed := logical(or, logical(or, term(col, boolean(true)), intTerm(col, 1, 2)), logical(or, term(col, floating(2.5)), term(col, text("3"), text("4"))))
 	a := arrayLiteral(schemapb.DataType_Int64, integer(1), integer(2))
 	b := arrayLiteral(schemapb.DataType_Int64, integer(3), integer(4))
 	call := func(e *planpb.Expr) *planpb.Expr {
 		return &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "test", FunctionParameters: []*planpb.Expr{e}}}}
 	}
-	split := logical(or, eq(integer(1)), eq(text("1")))
+	split := logical(or, term(col, integer(1)), term(col, text("1")))
 	for _, tc := range []struct {
 		name        string
 		input, want *planpb.Expr
 	}{
 		{"mixed", term(col, integer(1), integer(2), text("3"), text("4"), boolean(true), floating(2.5)), mixed},
-		{"permuted", term(col, text("4"), floating(2.5), boolean(true), text("3"), integer(2), integer(1)), mixed},
-		{"not", negate(term(col, integer(1), integer(2), text("3"))), negate(logical(or, intTerm(col, 1, 2), eq(text("3"))))},
+		{"homogeneous", intTerm(col, 3, 1, 3), intTerm(col, 3, 1, 3)},
+		{"preserve bucket order and duplicates", term(col, text("4"), integer(2), text("3"), integer(1), text("4"), integer(2)),
+			logical(or, intTerm(col, 2, 1, 2), term(col, text("4"), text("3"), text("4")))},
+		{"not", negate(term(col, integer(1), integer(2), text("3"))), negate(logical(or, intTerm(col, 1, 2), term(col, text("3"))))},
 		{"distinct kinds", term(col, integer(1), text("1")), split},
 		{"call", call(term(col, integer(1), text("1"))), call(split)},
-		{"large integer", term(col, integer(9007199254740993), floating(1.5)), logical(or, eq(integer(9007199254740993)), eq(floating(1.5)))},
+		{"large integer", term(col, integer(9007199254740993), floating(1.5)), logical(or, term(col, integer(9007199254740993)), term(col, floating(1.5)))},
+		{"scalar and array", term(col, a, text("1"), integer(1)), logical(or, split, eq(a))},
 		{"arrays", term(col, a, b), logical(or, eq(a), eq(b))},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireNormalized(t, tc.input, tc.want) })
@@ -43,7 +46,7 @@ func TestNormalizeMixedConjunction(t *testing.T) {
 		return logical(planpb.BinaryExpr_LogicalAnd, logical(planpb.BinaryExpr_LogicalAnd, l, m), r)
 	}
 	jsonTerm := term(j, integer(1), text("v"))
-	split := logical(or, comparison(j, eq, integer(1)), comparison(j, eq, text("v")))
+	split := logical(or, intTerm(j, 1), term(j, text("v")))
 	empty, one := arrayLiteral(a.ElementType), arrayLiteral(a.ElementType, integer(1))
 	scalar := logical(or, comparison(x, eq, integer(1)), comparison(x, eq, integer(3)))
 	requireNormalized(t, conjunction(scalar, jsonTerm, comparison(a, eq, empty)),

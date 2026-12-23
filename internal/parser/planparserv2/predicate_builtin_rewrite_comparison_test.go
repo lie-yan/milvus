@@ -476,6 +476,48 @@ func TestBuiltinServingActuallyRewrites(t *testing.T) {
 	require.Equal(t, int64(1), equal.GetValue().GetInt64Val())
 }
 
+func TestOptionalMembershipPreparation(t *testing.T) {
+	helper := newTestSchemaHelper(t)
+	flag := &paramtable.Get().ProxyCfg.EnablePredicateOptimization
+	ints := &schemapb.TemplateArrayValue{Data: &schemapb.TemplateArrayValue_LongData{LongData: &schemapb.LongArray{Data: []int64{3, 1, 3}}}}
+	strs := &schemapb.TemplateArrayValue{Data: &schemapb.TemplateArrayValue_StringData{StringData: &schemapb.StringArray{Data: []string{"b", "a", "b"}}}}
+	bools := &schemapb.TemplateArrayValue{Data: &schemapb.TemplateArrayValue_BoolData{BoolData: &schemapb.BoolArray{Data: []bool{true, false, true}}}}
+	for _, tc := range []struct {
+		field, list, optimized string
+		bound                  *schemapb.TemplateArrayValue
+	}{
+		{"VarCharField", `["b", "a", "b"]`, `VarCharField in ["a", "b"]`, strs},
+		{"BoolField", "[true, false, true]", "true", bools},
+		{`JSONField["key"]`, "[3, 1, 3]", `JSONField["key"] in [1, 3]`, ints},
+		{"ArrayField[0]", "[3, 1, 3]", "ArrayField[0] in [1, 3]", ints},
+	} {
+		for _, list := range []string{tc.list, "{values}"} {
+			query := tc.field + " in " + list
+			t.Run(query, func(t *testing.T) {
+				bindings := map[string]*schemapb.TemplateValue{
+					"values": {Val: &schemapb.TemplateValue_ArrayVal{ArrayVal: tc.bound}},
+				}
+				old := flag.SwapTempValue("false")
+				t.Cleanup(func() { flag.SwapTempValue(old) })
+				var bound *planpb.Expr
+				source, err := parseExprInner(helper, query, bindings, &ParserVisitorArgs{OnParsedExpr: func(e *planpb.Expr) {
+					bound = proto.CloneOf(e)
+				}})
+				require.NoError(t, err)
+				require.Len(t, bound.GetTermExpr().GetValues(), 3)
+				require.True(t, proto.Equal(bound, source), "bound %s, got %s", bound, source)
+
+				flag.SwapTempValue("true")
+				got, err := ParseExpr(helper, query, bindings)
+				require.NoError(t, err)
+				want, err := ParseExprTemplate(helper, tc.optimized, nil)
+				require.NoError(t, err)
+				require.True(t, proto.Equal(want, got), "want %s, got %s", want, got)
+			})
+		}
+	}
+}
+
 func TestBuiltinServingParserOutcomes(t *testing.T) {
 	params := paramtable.Get()
 	serving := &params.ProxyCfg.EnablePredicateOptimization
@@ -488,8 +530,21 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 		fault      string
 	}{
 		{"accepted", "Int64Field > 1 and Int64Field > 2", nil, ""},
+		{"duplicate strings", `VarCharField in ["b", "a", "b"]`, nil, ""},
+		{"duplicate strings validation failure", `VarCharField in ["b", "a", "b"]`, nil, "validation"},
+		{"duplicate strings fallback", `VarCharField in ["b", "a", "b"] and JSONField["key"] == [1]`, nil, "unsupported"},
+		{"duplicate booleans", "BoolField in [true, false, true]", nil, ""},
+		{"duplicate JSON integers", `JSONField["key"] in [3, 1, 3]`, nil, ""},
+		{"duplicate subscript integers", "ArrayField[0] in [3, 1, 3]", nil, ""},
+		{"JSON singleton", `JSONField["key"] in [1]`, nil, ""},
+		{"mixed JSON with array", `JSONField["key"] not in [1, "v", [2]]`, nil, "unsupported"},
+		{"mixed JSON validation failure", `JSONField["key"] in [1, "v"]`, nil, "validation"},
 		{"json comparison", `JSONField["key"] == 1`, nil, ""},
-		{"unsupported", `JSONField["key"] == [1]`, nil, ""},
+		{"unsupported", `JSONField["key"] == [1]`, nil, "unsupported"},
+		{"negated array fallback", `not (JSONField["key"] == [1])`, nil, "unsupported"},
+		{"constant fallback", `(true or Int64Field > 0) and JSONField["key"] == [1]`, nil, "unsupported"},
+		{"constant validation failure", "(false and Int64Field > 0) and Int64Field > 5", nil, "validation"},
+		{"negated equality validation failure", "not (Int64Field == 7)", nil, "validation"},
 		{"bound template", "Int64Field > {threshold}", map[string]*schemapb.TemplateValue{
 			"threshold": {Val: &schemapb.TemplateValue_Int64Val{Int64Val: 7}},
 		}, ""},
@@ -533,7 +588,7 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 			require.Equal(t, 1, calls)
 			require.True(t, proto.Equal(baseline, source))
 			require.True(t, proto.Equal(before, source))
-			if test.name == "accepted" || test.name == "json comparison" || test.name == "bound template" {
+			if test.fault == "" {
 				require.NoError(t, attemptErr)
 				require.Equal(t, 1, validations)
 				require.Same(t, candidate, got)
@@ -544,7 +599,7 @@ func TestBuiltinServingParserOutcomes(t *testing.T) {
 				case "validation":
 					require.ErrorIs(t, attemptErr, merr.ErrServiceInternal)
 					require.Equal(t, 1, validations)
-				case "":
+				case "unsupported":
 					require.ErrorIs(t, attemptErr, merr.ErrServiceUnimplemented)
 					require.Zero(t, validations)
 				}

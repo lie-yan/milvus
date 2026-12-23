@@ -193,15 +193,61 @@ func TestParseLogicalChainTemplates(t *testing.T) {
 	}
 }
 
+func TestBooleanPredicateConstruction(t *testing.T) {
+	helper := newTestSchemaHelper(t)
+	serving := &paramtable.Get().ProxyCfg.EnablePredicateOptimization
+	old := serving.SwapTempValue("false")
+	t.Cleanup(func() { serving.SwapTempValue(old) })
+	parseBound := func(t *testing.T, query string) *planpb.Expr {
+		t.Helper()
+		var bound *planpb.Expr
+		got, err := parseExprInner(helper, query, nil, &ParserVisitorArgs{
+			OnParsedExpr: func(expr *planpb.Expr) { bound = proto.CloneOf(expr) },
+		})
+		require.NoError(t, err)
+		require.NotNil(t, bound)
+		require.True(t, proto.Equal(bound, got))
+		return bound
+	}
+	for _, tc := range []struct {
+		query string
+		want  bool
+	}{
+		{"true", true},
+		{"false", false},
+		{"not true", false},
+		{"not (false and Int64Field > 0)", true},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			value, constant := executableLogicalConstant(t, parseBound(t, tc.query))
+			require.True(t, constant)
+			require.Equal(t, tc.want, value)
+		})
+	}
+	t.Run("scalar call arguments", func(t *testing.T) {
+		args := parseBound(t, "my_func(true, false)").GetCallExpr().GetFunctionParameters()
+		require.Len(t, args, 2)
+		for i, arg := range args {
+			require.Equal(t, &planpb.GenericValue_BoolVal{BoolVal: i == 0}, arg.GetValueExpr().GetValue().GetVal())
+		}
+	})
+}
+
 func TestParseLogicalChainDeferredBoolean(t *testing.T) {
 	helper := newTestSchemaHelper(t)
 	for _, op := range []string{"OR", "AND"} {
 		want := op == "OR"
 		// Balancing groups the literal with the last non-template predicate.
 		chain := fmt.Sprintf("Int64Field == {value} %s Int64Field == 2 %s %t %s Int64Field == 3", op, op, want, op)
-		for _, wrapper := range []string{"plain", "random_sample", "element_predicate", "element_body"} {
+		for _, wrapper := range []string{"plain", "not", "random_sample", "element_predicate", "element_body", "match"} {
 			filter := chain
+			expected := want
 			switch wrapper {
+			case "not":
+				filter = "not (" + chain + ")"
+				expected = !want
+			case "match":
+				filter = "match_any(struct_array, " + strings.ReplaceAll(chain, "Int64Field", "$[sub_int]") + ")"
 			case "random_sample":
 				filter = "(" + chain + ") AND random_sample(0.5)"
 			case "element_predicate":
@@ -213,30 +259,40 @@ func TestParseLogicalChainDeferredBoolean(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/optimize=%t", op, wrapper, optimize), func(t *testing.T) {
 					old := paramtable.Get().CommonCfg.EnabledOptimizeExpr.SwapTempValue(strconv.FormatBool(optimize))
 					t.Cleanup(func() { paramtable.Get().CommonCfg.EnabledOptimizeExpr.SwapTempValue(old) })
-					_, err := ParseExpr(helper, filter, nil)
+					serving := &paramtable.Get().ProxyCfg.EnablePredicateOptimization
+					previous := serving.SwapTempValue(strconv.FormatBool(optimize))
+					t.Cleanup(func() { serving.SwapTempValue(previous) })
+					var bound *planpb.Expr
+					args := &ParserVisitorArgs{OnParsedExpr: func(e *planpb.Expr) { bound = proto.CloneOf(e) }}
+					_, err := parseExprInner(helper, filter, nil, args)
 					require.Error(t, err, "the literal must not hide a missing template value")
-					_, err = ParseExpr(helper, filter, map[string]*schemapb.TemplateValue{
+					_, err = parseExprInner(helper, filter, map[string]*schemapb.TemplateValue{
 						"value": {Val: &schemapb.TemplateValue_StringVal{StringVal: "invalid integer"}},
-					})
+					}, args)
 					require.Error(t, err, "the literal must not hide an invalid template value")
-					expr, err := ParseExpr(helper, filter, map[string]*schemapb.TemplateValue{
+					require.Nil(t, bound)
+					served, err := parseExprInner(helper, filter, map[string]*schemapb.TemplateValue{
 						"value": {Val: &schemapb.TemplateValue_Int64Val{Int64Val: 1}},
-					})
+					}, args)
 					require.NoError(t, err)
-					switch wrapper {
-					case "random_sample":
-						require.NotNil(t, expr.GetRandomSampleExpr())
-						expr = expr.GetRandomSampleExpr().GetPredicate()
-					case "element_predicate":
-						require.NotNil(t, expr.GetElementFilterExpr())
-						expr = expr.GetElementFilterExpr().GetPredicate()
-					case "element_body":
-						require.NotNil(t, expr.GetElementFilterExpr())
-						expr = expr.GetElementFilterExpr().GetElementExpr()
+					for _, expr := range []*planpb.Expr{bound, served} {
+						switch wrapper {
+						case "match":
+							expr = expr.GetMatchExpr().GetPredicate()
+						case "random_sample":
+							require.NotNil(t, expr.GetRandomSampleExpr())
+							expr = expr.GetRandomSampleExpr().GetPredicate()
+						case "element_predicate":
+							require.NotNil(t, expr.GetElementFilterExpr())
+							expr = expr.GetElementFilterExpr().GetPredicate()
+						case "element_body":
+							require.NotNil(t, expr.GetElementFilterExpr())
+							expr = expr.GetElementFilterExpr().GetElementExpr()
+						}
+						value, constant := executableLogicalConstant(t, expr)
+						require.True(t, constant, "literal must determine the result for every row")
+						require.Equal(t, expected, value)
 					}
-					value, constant := executableLogicalConstant(t, expr)
-					require.True(t, constant, "literal must determine the result for every row")
-					require.Equal(t, want, value)
 				})
 			}
 		}

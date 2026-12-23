@@ -17,7 +17,7 @@ Inference also visits opaque bodies: unresolved JSON uses refuse the whole
 attempt, and `Apply` retains the unchanged source. Resolved opaque contexts such
 as JSON-path EXISTS still round-trip.
 
-1. Term normalization, including FLOAT deduplication before singleton lowering.
+1. Term normalization removes duplicates from homogeneous scalar lists after field conversion (including FLOAT narrowing), before singleton lowering and Boolean-domain checks. It keeps first occurrences; export orders the values. Only plain non-nullable Boolean columns can fold to constants. Safe `NOT(x == v)` → `x != v` rewrites also run here. Native normalization leaves negated equalities and scalar singleton terms intact, including those produced by splitting mixed JSON membership.
 2. Logical flattening.
 3. Scoped contextual rewriting.
 4. Boolean cleanup.

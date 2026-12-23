@@ -106,8 +106,8 @@ helper is deleted by the pending retirement; recover its source with
 ## Shared native pointers and conflict handling
 
 `normalizeTermExpr` reuses the original `ColumnInfo` pointer when it partitions
-heterogeneous JSON membership into scalar terms/equalities. For example,
-`j["p"] IN [1, "a"]` can produce numeric and string equality branches that share
+heterogeneous JSON membership into scalar terms and array equalities. For example,
+`j["p"] IN [1, "a"]` produces numeric and string singleton terms that share
 one column pointer.
 
 Those branches contribute to the same bucket, but each constraint retains its

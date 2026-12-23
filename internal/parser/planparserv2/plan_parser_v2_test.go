@@ -126,6 +126,57 @@ func assertInvalidExpr(t *testing.T, helper *typeutil.SchemaHelper, exprStr stri
 	assert.Error(t, err, exprStr)
 }
 
+func TestNumericMembershipPreparation(t *testing.T) {
+	helper := newTestSchemaHelper(t)
+	bindings := map[string]*schemapb.TemplateValue{
+		"values": {Val: &schemapb.TemplateValue_ArrayVal{ArrayVal: &schemapb.TemplateArrayValue{
+			Data: &schemapb.TemplateArrayValue_LongData{LongData: &schemapb.LongArray{Data: []int64{3, 1, 3}}},
+		}}},
+	}
+	for _, enabled := range []string{"false", "true"} {
+		t.Run("optimize="+enabled, func(t *testing.T) {
+			flag := &paramtable.Get().ProxyCfg.EnablePredicateOptimization
+			old := flag.SwapTempValue(enabled)
+			t.Cleanup(func() { flag.SwapTempValue(old) })
+			for _, list := range []string{"[3, 1, 3]", "{values}"} {
+				for _, tc := range []struct {
+					query   string
+					kind    schemapb.DataType
+					element bool
+				}{
+					{"Int64Field in " + list, schemapb.DataType_Int64, false},
+					{"FloatField in " + list, schemapb.DataType_Float, false},
+					{"TimestamptzField in " + list, schemapb.DataType_Timestamptz, false},
+					{"match_any(struct_array, $[sub_int] in " + list + ")", schemapb.DataType_Int32, true},
+				} {
+					got, err := ParseExpr(helper, tc.query, bindings)
+					require.NoError(t, err, tc.query)
+					if tc.element {
+						got = got.GetMatchExpr().GetPredicate()
+					}
+					term := got.GetTermExpr()
+					column := term.GetColumnInfo()
+					require.Equal(t, tc.element, column.GetIsElementLevel(), tc.query)
+					if tc.element {
+						require.Equal(t, schemapb.DataType_Array, column.GetDataType(), tc.query)
+						require.Equal(t, tc.kind, column.GetElementType(), tc.query)
+					} else {
+						require.Equal(t, tc.kind, column.GetDataType(), tc.query)
+					}
+					want := []*planpb.GenericValue{NewInt(1), NewInt(3)}
+					if tc.kind == schemapb.DataType_Float {
+						want = []*planpb.GenericValue{NewFloat(1), NewFloat(3)}
+					}
+					require.Len(t, term.GetValues(), len(want), tc.query)
+					for i, value := range want {
+						require.True(t, proto.Equal(value, term.Values[i]), "%s: %v", tc.query, term)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestExpr_Term(t *testing.T) {
 	schema := newTestSchema(true)
 	helper, err := typeutil.CreateSchemaHelper(schema)

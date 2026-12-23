@@ -1,7 +1,6 @@
 package normalization
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -56,10 +55,11 @@ func TestNormalizeTraversal(t *testing.T) {
 			require.Equal(t, planpb.BinaryExpr_LogicalOr, split.Op)
 			term := split.Left.GetTermExpr()
 			require.NotNil(t, term)
-			expected := []*planpb.GenericValue{integer(1), integer(3)}
+			expected := []*planpb.GenericValue{integer(3), integer(1), integer(3)}
 			require.True(t, proto.Equal(&planpb.TermExpr{ColumnInfo: column, Values: expected}, term))
-			require.Equal(t, "a", split.Right.GetUnaryRangeExpr().Value.GetStringVal())
-			require.Same(t, column, split.Right.GetUnaryRangeExpr().ColumnInfo)
+			require.Len(t, split.Right.GetTermExpr().GetValues(), 1)
+			require.Equal(t, "a", split.Right.GetTermExpr().Values[0].GetStringVal())
+			require.Same(t, column, split.Right.GetTermExpr().ColumnInfo)
 			snapshot := proto.Clone(result)
 			require.True(t, proto.Equal(snapshot, Normalize(result)))
 
@@ -87,59 +87,22 @@ func TestNormalizeBoundaries(t *testing.T) {
 	}
 }
 
-func TestNormalizeNegatedEqualities(t *testing.T) {
-	notEqual := func(col *planpb.ColumnInfo, value *planpb.GenericValue) *planpb.Expr {
-		return &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{
-			Op:    planpb.UnaryExpr_Not,
-			Child: newUnaryRangeExpr(col, planpb.OpType_Equal, value),
-		}}}
+func TestNormalizePreservesNegatedEqualities(t *testing.T) {
+	scalar := &planpb.ColumnInfo{DataType: schemapb.DataType_Int64, Nullable: true}
+	json := &planpb.ColumnInfo{DataType: schemapb.DataType_JSON, NestedPath: []string{"a"}, Nullable: true}
+	element := &planpb.ColumnInfo{DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, NestedPath: []string{"0"}}
+	for _, eq := range []*planpb.Expr{
+		comparison(scalar, planpb.OpType_Equal, integer(5)),
+		comparison(json, planpb.OpType_Equal, integer(1)),
+		comparison(json, planpb.OpType_Equal, arrayLiteral(schemapb.DataType_Int64, integer(1))),
+		comparison(element, planpb.OpType_Equal, integer(1)),
+		comparison(scalar, planpb.OpType_Equal, &planpb.GenericValue{}),
+	} {
+		source := negate(eq)
+		before := proto.Clone(source)
+		require.Same(t, source, Normalize(source))
+		require.True(t, proto.Equal(before, source), "changed %v", before)
 	}
-	jsonColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_JSON, NestedPath: []string{"arr"}, Nullable: true}
-	jsonArray := &planpb.GenericValue{Val: &planpb.GenericValue_ArrayVal{ArrayVal: &planpb.Array{SameType: true, Array: []*planpb.GenericValue{integer(1), integer(2)}}}}
-
-	t.Run("json array equality flips to not-equal", func(t *testing.T) {
-		result := Normalize(notEqual(jsonColumn, jsonArray))
-		unaryRange := result.GetUnaryRangeExpr()
-		require.NotNil(t, unaryRange)
-		require.Equal(t, planpb.OpType_NotEqual, unaryRange.GetOp())
-		require.Same(t, jsonColumn, unaryRange.GetColumnInfo())
-		require.True(t, proto.Equal(jsonArray, unaryRange.GetValue()))
-		snapshot := proto.Clone(result)
-		require.True(t, proto.Equal(snapshot, Normalize(result)))
-	})
-
-	t.Run("json scalar equality flips to not-equal", func(t *testing.T) {
-		scalarColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_JSON, NestedPath: []string{"age"}, Nullable: true}
-		result := Normalize(notEqual(scalarColumn, integer(1)))
-		unaryRange := result.GetUnaryRangeExpr()
-		require.NotNil(t, unaryRange)
-		require.Equal(t, planpb.OpType_NotEqual, unaryRange.GetOp())
-	})
-
-	t.Run("plain scalar equality flips to not-equal", func(t *testing.T) {
-		intColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_Int64, Nullable: true}
-		result := Normalize(notEqual(intColumn, integer(5)))
-		unaryRange := result.GetUnaryRangeExpr()
-		require.NotNil(t, unaryRange)
-		require.Equal(t, planpb.OpType_NotEqual, unaryRange.GetOp())
-	})
-
-	t.Run("indexed array element keeps negation", func(t *testing.T) {
-		elementColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, NestedPath: []string{"0"}}
-		result := Normalize(notEqual(elementColumn, integer(1)))
-		unary := result.GetUnaryExpr()
-		require.NotNil(t, unary)
-		require.Equal(t, planpb.UnaryExpr_Not, unary.GetOp())
-		require.NotNil(t, unary.GetChild().GetUnaryRangeExpr())
-	})
-
-	t.Run("nil value keeps negation", func(t *testing.T) {
-		intColumn := &planpb.ColumnInfo{FieldId: 1, DataType: schemapb.DataType_Int64}
-		result := Normalize(notEqual(intColumn, &planpb.GenericValue{}))
-		unary := result.GetUnaryExpr()
-		require.NotNil(t, unary)
-		require.Equal(t, planpb.UnaryExpr_Not, unary.GetOp())
-	})
 }
 
 func TestNormalizePreservesInFieldValues(t *testing.T) {
@@ -148,15 +111,14 @@ func TestNormalizePreservesInFieldValues(t *testing.T) {
 	before := proto.Clone(term)
 	require.True(t, proto.Equal(before, Normalize(term)))
 
-	// Whole-array lowering also skips scalar values. Use a JSON path to isolate
-	// the IsInField guard from that independent early return.
+	// Ordinary mixed JSON membership must split; reverse membership must not.
 	column := &planpb.ColumnInfo{DataType: schemapb.DataType_JSON, NestedPath: []string{"items"}}
-	ordinary := newTermExpr(column, []*planpb.GenericValue{integer(3), integer(1), integer(3)})
+	ordinary := newTermExpr(column, []*planpb.GenericValue{integer(3), text("a"), integer(3)})
 	inField := proto.Clone(ordinary).(*planpb.Expr)
 	inField.GetTermExpr().IsInField = true
 	snapshot := proto.Clone(inField)
-	want := newTermExpr(column, []*planpb.GenericValue{integer(1), integer(3)})
-	require.True(t, proto.Equal(want, Normalize(ordinary)), "ordinary membership must sort and deduplicate")
+	want := logical(planpb.BinaryExpr_LogicalOr, intTerm(column, 3, 3), newTermExpr(column, []*planpb.GenericValue{text("a")}))
+	require.True(t, proto.Equal(want, Normalize(ordinary)), "ordinary membership must split by kind")
 	require.True(t, proto.Equal(snapshot, Normalize(inField)), "IsInField must preserve order and duplicates")
 }
 
@@ -182,37 +144,6 @@ func predicateConstant(v bool) *planpb.Expr {
 	return truth
 }
 
-func boolLiteral(v bool) *planpb.Expr {
-	return &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: boolean(v)}}}
-}
-
-func TestNormalizeLogicalConstants(t *testing.T) {
-	x := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64}
-	gt := comparison(x, planpb.OpType_GreaterThan, integer(10))
-	nullable := comparison(&planpb.ColumnInfo{FieldId: 102, DataType: schemapb.DataType_Int64, Nullable: true}, planpb.OpType_GreaterThan, integer(5))
-	exists := &planpb.Expr{Expr: &planpb.Expr_ExistsExpr{ExistsExpr: &planpb.ExistsExpr{Info: &planpb.ColumnInfo{FieldId: 103, DataType: schemapb.DataType_JSON, NestedPath: []string{"k"}}}}}
-	for _, v := range []bool{false, true} {
-		c := predicateConstant(v)
-		requireNormalized(t, boolLiteral(v), c)
-		for _, op := range []planpb.BinaryExpr_BinaryOp{planpb.BinaryExpr_LogicalAnd, planpb.BinaryExpr_LogicalOr} {
-			t.Run(fmt.Sprintf("%s/%t", op, v), func(t *testing.T) {
-				requireNormalized(t, logical(op, gt, boolLiteral(v)), logical(op, gt, c))
-				// Folding nullable or opaque operands belongs to optional optimization.
-				for _, input := range []*planpb.Expr{logical(op, c, nullable), logical(op, nullable, c), logical(op, c, exists)} {
-					requireNormalized(t, input, input)
-				}
-			})
-		}
-		atom := comparison(x, planpb.OpType_GreaterThan, integer(5))
-		for _, left := range []*planpb.Expr{boolLiteral(v), c} {
-			requireNormalized(t, logical(planpb.BinaryExpr_LogicalAnd, left, atom), logical(planpb.BinaryExpr_LogicalAnd, c, atom))
-		}
-	}
-	requireNormalized(t, negate(boolLiteral(true)), predicateConstant(false))
-	call := &planpb.Expr{Expr: &planpb.Expr_CallExpr{CallExpr: &planpb.CallExpr{FunctionName: "dummy_fn", FunctionParameters: []*planpb.Expr{boolLiteral(true)}}}}
-	requireNormalized(t, call, call)
-}
-
 func TestNormalizeWrappedPredicates(t *testing.T) {
 	col := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64}
 	sample := func(e *planpb.Expr) *planpb.Expr {
@@ -226,7 +157,7 @@ func TestNormalizeWrappedPredicates(t *testing.T) {
 	}
 	requireNormalized(t, sample(intTerm(col, 3, 1, 2, 2)), sample(intTerm(col, 1, 2, 3)))
 	requireNormalized(t, filter(intTerm(col, 6, 4, 5), intTerm(col, 9, 7, 8)), filter(intTerm(col, 4, 5, 6), intTerm(col, 7, 8, 9)))
-	element := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Int64, IsElementLevel: true}
-	requireNormalized(t, match(logical(planpb.BinaryExpr_LogicalAnd, intTerm(element, 3, 1, 2), boolLiteral(true))),
+	element := &planpb.ColumnInfo{FieldId: 101, DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, IsElementLevel: true}
+	requireNormalized(t, match(logical(planpb.BinaryExpr_LogicalAnd, intTerm(element, 3, 1, 2), predicateConstant(true))),
 		match(logical(planpb.BinaryExpr_LogicalAnd, intTerm(element, 1, 2, 3), predicateConstant(true))))
 }

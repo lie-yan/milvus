@@ -20,6 +20,53 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
+func TestNegatedEqualityServing(t *testing.T) {
+	helper := predicateDomainSchema(t)
+	for _, tc := range []struct {
+		query    string
+		bindings map[string]*schemapb.TemplateValue
+		sampled  bool
+	}{
+		{"not (n == 7)", nil, false},
+		{"not (n == {v})", map[string]*schemapb.TemplateValue{"v": {Val: &schemapb.TemplateValue_Int64Val{Int64Val: 7}}}, false},
+		{"not (n == 7) and random_sample(0.5)", nil, true},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			configure := pt.Switches(t)
+			configure(false, false)
+			attempt := observeParserAttempt(t)
+			source, err := parser.ParseExpr(helper, tc.query, tc.bindings)
+			require.NoError(t, err)
+			require.Zero(t, attempt.attempts)
+			body := source
+			if tc.sampled {
+				body = source.GetRandomSampleExpr().GetPredicate()
+			}
+			require.Equal(t, planpb.UnaryExpr_Not, body.GetUnaryExpr().GetOp())
+			eq := body.GetUnaryExpr().GetChild().GetUnaryRangeExpr()
+			require.Equal(t, planpb.OpType_Equal, eq.GetOp())
+			require.Equal(t, int64(7), eq.GetValue().GetInt64Val())
+
+			configure(false, true)
+			got, err := parser.ParseExpr(helper, tc.query, tc.bindings)
+			require.NoError(t, err)
+			require.Equal(t, 1, attempt.attempts)
+			require.NoError(t, attempt.err)
+			require.Same(t, attempt.candidate, got)
+			require.True(t, proto.Equal(source, attempt.source))
+			require.True(t, proto.Equal(attempt.snapshot, attempt.source))
+			if tc.sampled {
+				require.Same(t, attempt.source, got, "sampling keeps its opaque predicate")
+				return
+			}
+			ne := got.GetUnaryRangeExpr()
+			require.Equal(t, planpb.OpType_NotEqual, ne.GetOp())
+			require.Equal(t, eq.GetValue().GetInt64Val(), ne.GetValue().GetInt64Val())
+			require.True(t, proto.Equal(eq.GetColumnInfo(), ne.GetColumnInfo()))
+		})
+	}
+}
+
 func TestScalarBoundary(t *testing.T) {
 	// Each oracle is independent of both rewrite implementations. This corpus
 	// establishes harness sensitivity, not exhaustive domain/native parity.
@@ -81,77 +128,53 @@ func TestJSONNormalization(t *testing.T) {
 	require.Equal(t, 1, pt.CountEqual(normalized, scalar))
 	require.Equal(t, 1, pt.CountEqual(observation.snapshot, scalar))
 	require.Equal(t, 1, pt.CountEqual(served, pt.ParseRaw(t, helper, "x in [1,3]")))
+	for _, literal := range []string{"1", `"v"`} {
+		term := pt.ParseRaw(t, helper, `j["k"] in [`+literal+"]")
+		require.Equal(t, 1, pt.CountEqual(normalized, term))
+		require.Equal(t, 1, pt.CountEqual(observation.snapshot, term))
+		require.Equal(t, 1, pt.CountEqual(served, pt.ParseRaw(t, helper, `j["k"] == `+literal)))
+	}
 	for _, source := range []*planpb.Expr{normalized, observation.snapshot, served} {
-		jsonLeaves, lengths := 0, 0
-		var walk func(*planpb.Expr)
-		walk = func(e *planpb.Expr) {
-			if b := e.GetBinaryExpr(); b != nil {
-				walk(b.Left)
-				walk(b.Right)
-			}
-			if u := e.GetUnaryExpr(); u != nil {
-				walk(u.Child)
-			}
-			if u := e.GetUnaryRangeExpr(); u != nil && u.ColumnInfo.GetDataType() == schemapb.DataType_JSON {
-				jsonLeaves++
-			}
-			if a := e.GetBinaryArithOpEvalRangeExpr(); a != nil && a.ArithOp == planpb.ArithOpType_ArrayLength {
-				lengths++
-				require.Equal(t, int64(0), a.Value.GetInt64Val())
-			}
-		}
-		walk(source)
-		require.Equal(t, 2, jsonLeaves)
-		require.Equal(t, 1, lengths)
+		require.Equal(t, 1, pt.CountEqual(source, pt.ParseRaw(t, helper, "array_length(a) == 0")))
 	}
 }
 
 func TestTailConstantChildCutover(t *testing.T) {
-	// The parser folds literal combinations before normalization. Use
-	// synthetic bound trees to isolate the built-in constant cleanup for every
-	// constant shape the parser can emit; this does not establish parser
-	// reachability or native execution coverage.
 	for _, tc := range []struct {
-		name    string
-		value   bool
-		literal bool
+		query string
+		value bool
 	}{
-		{"value_expr_true", true, true},
-		{"value_expr_false", false, true},
-		{"always_true", true, false},
-		{"always_false", false, false},
+		{"(true or x > 0) and x > 5", true},
+		{"(false and x > 0) and x > 5", false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.query, func(t *testing.T) {
 			configure := pt.Switches(t)
-			configure(true, false)
+			configure(false, false)
 			helper := predicateDomainSchema(t)
 			comparison, err := parser.ParseExpr(helper, "x > 5", nil)
 			require.NoError(t, err)
-			constant := &planpb.Expr{Expr: &planpb.Expr_AlwaysTrueExpr{AlwaysTrueExpr: &planpb.AlwaysTrueExpr{}}}
-			if tc.literal {
-				constant = &planpb.Expr{Expr: &planpb.Expr_ValueExpr{ValueExpr: &planpb.ValueExpr{Value: &planpb.GenericValue{Val: &planpb.GenericValue_BoolVal{BoolVal: tc.value}}}}}
-			} else if !tc.value {
-				constant = &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: constant}}}
-			}
-			source := &planpb.Expr{Expr: &planpb.Expr_BinaryExpr{BinaryExpr: &planpb.BinaryExpr{Op: planpb.BinaryExpr_LogicalAnd, Left: constant, Right: comparison}}}
-			omitted := normalization.Normalize(proto.CloneOf(source))
-			// Only literal constants change representation. The AND and its metadata must survive.
-			want := tailLogical(planpb.BinaryExpr_LogicalAnd, tailConstant(tc.value), comparison)
-			require.True(t, proto.Equal(want, omitted), "want normalized tree %v, got %v", want, omitted)
 			observation := observeParserAttempt(t)
-			served := builtin.Apply(omitted, helper, func(*planpb.Expr) error { return nil })
+			source, err := parser.ParseExpr(helper, tc.query, nil)
+			require.NoError(t, err)
+			require.Zero(t, observation.attempts)
+			want := tailLogical(planpb.BinaryExpr_LogicalAnd, tailConstant(tc.value), comparison)
+			require.True(t, proto.Equal(want, source), "got %v", source)
+
+			configure(false, true)
+			served, err := parser.ParseExpr(helper, tc.query, nil)
+			require.NoError(t, err)
 			require.NoError(t, observation.err)
 			require.Equal(t, 1, observation.attempts)
 			require.Equal(t, 1, observation.validations)
 			require.Same(t, observation.candidate, served)
-			require.True(t, proto.Equal(observation.snapshot, omitted))
+			require.True(t, proto.Equal(observation.snapshot, source))
 			wantServed := comparison
 			if !tc.value {
 				wantServed = tailConstant(false)
 			}
-			require.True(t, proto.Equal(wantServed, served), "want folded tree %v, got %v", wantServed, served)
+			require.True(t, proto.Equal(wantServed, served), "got %v", served)
 			for x := int64(4); x <= 6; x++ {
-				for _, expr := range []*planpb.Expr{omitted, served} {
+				for _, expr := range []*planpb.Expr{source, served} {
 					require.Equal(t, pt.Bool(tc.value && x > 5), pt.Eval(t, expr, pt.Row{101: x}, nil))
 				}
 			}

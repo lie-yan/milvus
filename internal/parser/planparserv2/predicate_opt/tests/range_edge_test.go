@@ -330,8 +330,8 @@ func TestRewrite_NaNInWithRangeSkipsOptimization(t *testing.T) {
 
 			source := edgeTestLogical(planpb.BinaryExpr_LogicalAnd, term, rangeExpr)
 			want := source
-			if testcase.nanInTerm {
-				// Mandatory preparation sorts NaN last but cannot remove it.
+			if testcase.nanInTerm && testcase.dataType == schemapb.DataType_Double {
+				// Numeric scans sort NaN last; JSON retains the original order.
 				want = edgeTestLogical(planpb.BinaryExpr_LogicalAnd, edgeTestTerm(column, edgeTestFloatValue(2), edgeTestFloatValue(math.NaN())), rangeExpr)
 			}
 			prepared := normalization.Normalize(proto.CloneOf(source))

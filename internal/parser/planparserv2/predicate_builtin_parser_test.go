@@ -417,8 +417,8 @@ func TestDisabledParserMandatoryNormalization(t *testing.T) {
 	}
 	e, err := ParseExpr(helper, "flag in [true,false,true]", nil)
 	require.NoError(t, err)
-	require.Len(t, e.GetTermExpr().GetValues(), 2)
-	for i, v := range []bool{false, true} {
+	require.Len(t, e.GetTermExpr().GetValues(), 3)
+	for i, v := range []bool{true, false, true} {
 		require.Equal(t, &planpb.GenericValue_BoolVal{BoolVal: v}, e.GetTermExpr().Values[i].GetVal())
 	}
 	for _, q := range []string{"1 == 1", "not (1 == 1)"} {

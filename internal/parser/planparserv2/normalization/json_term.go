@@ -4,6 +4,7 @@ import (
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/exprutil"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
+	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
 var jsonTermKindOrder = []string{"bool", "int64", "float", "string", "array"}
@@ -69,7 +70,22 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 	}
 
 	if columnInfo.GetDataType() != schemapb.DataType_JSON {
-		term.Values = sortValues(term.Values)
+		// Match segcore dispatch: struct elements use scalar scans, but
+		// subscripts such as arr[0] use the array executor.
+		kind := columnInfo.GetDataType()
+		if columnInfo.GetIsElementLevel() {
+			kind = columnInfo.GetElementType()
+		}
+		// SIMD tails and offset reads require sorted, unique numeric inputs.
+		switch {
+		case typeutil.IsIntegerType(kind) || kind == schemapb.DataType_Timestamptz:
+			term.Values = sortAndDeduplicateNumericValues(term.Values, (*planpb.GenericValue).GetInt64Val)
+		case typeutil.IsFloatingType(kind):
+			term.Values = sortAndDeduplicateNumericValues(term.Values, (*planpb.GenericValue).GetFloatVal)
+		case kind == schemapb.DataType_VarChar && columnInfo.GetIsPrimaryKey():
+			// Simple deletes count every supplied ID, but do not require order.
+			term.Values = uniqueStringKeys(term.Values)
+		}
 		return original
 	}
 
@@ -84,7 +100,6 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 	// executor.
 	if len(buckets) == 1 {
 		if _, hasArrays := buckets["array"]; !hasArrays {
-			term.Values = sortValues(term.Values)
 			return original
 		}
 	}
@@ -102,12 +117,9 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 			}
 			continue
 		}
-		if len(values) == 1 {
-			parts = append(parts, newUnaryRangeExpr(
-				term.GetColumnInfo(), planpb.OpType_Equal, values[0]))
-		} else {
-			parts = append(parts, newTermExpr(term.GetColumnInfo(), sortValues(values)))
-		}
+		// Scalar buckets are executable even as singletons. Only the typed
+		// optimizer decides whether to replace membership with equality.
+		parts = append(parts, newTermExpr(columnInfo, values))
 	}
 
 	// Preserve an unexpected kind instead of dropping user values. The final
@@ -122,7 +134,7 @@ func normalizeTermExpr(original *planpb.Expr, term *planpb.TermExpr) *planpb.Exp
 			}
 		}
 		if !known && len(values) > 0 {
-			parts = append(parts, newTermExpr(term.GetColumnInfo(), sortValues(values)))
+			parts = append(parts, newTermExpr(term.GetColumnInfo(), values))
 		}
 	}
 

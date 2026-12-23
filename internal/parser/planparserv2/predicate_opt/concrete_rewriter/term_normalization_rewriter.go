@@ -1,6 +1,8 @@
 package concrete_rewriter
 
 import (
+	"cmp"
+
 	"github.com/cockroachdb/errors"
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -12,12 +14,10 @@ import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
 )
 
-// TermNormalizationRewriter lowers singleton membership and Boolean-domain
-// membership to the native comparisons and constants the legacy term visitor
-// produced, so the remaining passes operate on the reduced forms.
+// Simplify membership and negated equality before later passes run.
 //
 // Simplifications:
-//   - Remove FLOAT candidates that compare equal after field conversion
+//   - Remove equal scalar candidates after field conversion
 //   - IN [a] → == a (all scalar targets, including indexed array elements)
 //   - IN [true, false] → true on a foldable Boolean column
 //   - NOT IN [a] → != a where the negation is equivalently rewritable
@@ -30,19 +30,18 @@ type TermNormalizationRewriter struct {
 
 var _ rewriter.ExpressionRewriter[struct{}] = (*TermNormalizationRewriter)(nil)
 
-// NewTermNormalizationRewriter borrows the shared function context for comparison lookups.
+// Borrow the shared function context for comparison lookups.
 func NewTermNormalizationRewriter(context *functioncontext.FunctionContext) *TermNormalizationRewriter {
 	return &TermNormalizationRewriter{context: context}
 }
 
-// RewriteSpecialForm lowers a positive IN predicate without recursing into its leaf operands.
+// Lower a positive IN predicate without revisiting its leaf operands.
 func (r *TermNormalizationRewriter) RewriteSpecialForm(node *expressions.SpecialFormExpression, _ struct{}, _ *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
 	return r.rewriteIn(node, nil)
 }
 
-// RewriteLogical lowers negated IN and negated equality predicates before their
-// child is independently rewritten, so a non-rewritable negation keeps its
-// native NOT(...) shape.
+// Handle NOT before rewriting its child so unsafe negations retain their
+// original NOT(...) shape.
 func (r *TermNormalizationRewriter) RewriteLogical(node *expressions.LogicalExpression, _ struct{}, _ *rewriter.ExpressionTreeRewriter[struct{}]) (utils.Optional[expressions.Expression], error) {
 	if node.Operator() != expressions.Not || node.ChildCount() != 1 {
 		return utils.Optional[expressions.Expression]{}, nil
@@ -70,9 +69,7 @@ func (r *TermNormalizationRewriter) rewriteIn(in *expressions.SpecialFormExpress
 	if !ok {
 		return unchanged, nil
 	}
-	if reference.Type().Kind() == schemapb.DataType_Float && len(literals) > 1 {
-		literals = uniqueFloatLiterals(literals)
-	}
+	literals = uniqueTermLiterals(literals)
 	if len(literals) == 1 && (negation == nil || canRewriteNotEqual(reference)) {
 		op := functionutils.Equal
 		if negation != nil {
@@ -86,7 +83,7 @@ func (r *TermNormalizationRewriter) rewriteIn(in *expressions.SpecialFormExpress
 			return utils.Some[expressions.Expression](comparison), nil
 		}
 	}
-	if len(literals) == 2 && reference.Type().Kind() == schemapb.DataType_Bool && literalsCoverBoolDomain(literals) && foldableBoolReference(reference) {
+	if reference.Type().Kind() == schemapb.DataType_Bool && literalsCoverBoolDomain(literals) && foldableBoolReference(reference) {
 		constant := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolType, negation == nil))
 		if constant.Type().Equal(in.Type()) {
 			return utils.Some[expressions.Expression](constant), nil
@@ -107,8 +104,7 @@ func (r *TermNormalizationRewriter) rewriteIn(in *expressions.SpecialFormExpress
 	return utils.Some(result), nil
 }
 
-// rewriteNegatedEqual lowers NOT(col == a) to col != a where the negation is
-// equivalently rewritable.
+// Replace NOT(col == a) with col != a only when the two are equivalent.
 func (r *TermNormalizationRewriter) rewriteNegatedEqual(node *expressions.LogicalExpression, call *expressions.CallExpression) (utils.Optional[expressions.Expression], error) {
 	operator, present := call.Operator()
 	if !present || operator != functionutils.Equal || call.ChildCount() != 2 {
@@ -129,43 +125,7 @@ func (r *TermNormalizationRewriter) rewriteNegatedEqual(node *expressions.Logica
 	return utils.Some[expressions.Expression](node), nil
 }
 
-// Compact the private operand slice in first-seen order. Numeric equality
-// coalesces signed zeros, unlike bitwise Value.Equal.
-func uniqueFloatLiterals(literals []*expressions.LiteralExpression) []*expressions.LiteralExpression {
-	seen := make(map[float64]struct{}, len(literals))
-	unique := literals[:0]
-	for _, literal := range literals {
-		value := literal.Value().Float()
-		if _, found := seen[value]; !found {
-			seen[value] = struct{}{}
-			unique = append(unique, literal)
-		}
-	}
-	return unique
-}
-
-// termOperands splits an IN predicate into its scalar reference and literal candidates.
-func termOperands(node *expressions.SpecialFormExpression) (*expressions.ReferenceExpression, []*expressions.LiteralExpression, bool) {
-	if node.ChildCount() < 2 {
-		return nil, nil, false
-	}
-	reference, ok := node.ChildAt(0).(*expressions.ReferenceExpression)
-	if !ok {
-		return nil, nil, false
-	}
-	literals := make([]*expressions.LiteralExpression, node.ChildCount()-1)
-	for i := 1; i < node.ChildCount(); i++ {
-		literal, ok := node.ChildAt(i).(*expressions.LiteralExpression)
-		if !ok || literal.Value().IsNull() {
-			return nil, nil, false
-		}
-		literals[i-1] = literal
-	}
-	return reference, literals, true
-}
-
-// comparison resolves and builds a scalar comparison, treating only a missing
-// catalog entry as an inapplicable simplification.
+// Skip the rewrite if the catalog lacks the operator. Propagate other errors.
 func (r *TermNormalizationRewriter) comparison(operator functionutils.OperatorType, reference *expressions.ReferenceExpression, literal *expressions.LiteralExpression) (expressions.Expression, bool, error) {
 	handle, err := r.context.ComparisonFunction(operator, reference.Type(), literal.Type())
 	if err != nil {
@@ -190,15 +150,8 @@ func executionLiteral(literal *expressions.LiteralExpression) *expressions.Liter
 	return expressions.NewLiteralExpression(literal.Value())
 }
 
-// foldableBoolReference reports whether a Boolean target cannot carry NULL or a missing path.
-func foldableBoolReference(reference *expressions.ReferenceExpression) bool {
-	column := reference.GetExpr().GetColumnExpr().Info
-	return column.DataType != schemapb.DataType_JSON && !column.Nullable && len(column.NestedPath) == 0
-}
-
-// canRewriteNotEqual reports whether NOT(IN [a]) is equivalent to != a.
-// JSON scalar access preserves missing paths, nulls and type mismatches; keep the
-// conservative non-JSON nested behavior.
+// For JSON scalars, != preserves the behavior of NOT IN [a] on missing paths,
+// nulls and type mismatches. Keep NOT for other nested accesses.
 func canRewriteNotEqual(reference *expressions.ReferenceExpression) bool {
 	column := reference.GetExpr().GetColumnExpr().Info
 	if column.DataType == schemapb.DataType_JSON {
@@ -207,15 +160,100 @@ func canRewriteNotEqual(reference *expressions.ReferenceExpression) bool {
 	return len(column.NestedPath) == 0
 }
 
-// literalsCoverBoolDomain reports whether the Boolean candidates include both TRUE and FALSE.
+// Check for both Boolean values after deduplication.
 func literalsCoverBoolDomain(literals []*expressions.LiteralExpression) bool {
-	hasTrue, hasFalse := false, false
-	for _, literal := range literals {
-		if literal.Value().Bool() {
-			hasTrue = true
-		} else {
-			hasFalse = true
+	return len(literals) == 2 && literals[0].Value().Bool() != literals[1].Value().Bool()
+}
+
+// Only plain, non-nullable Boolean columns can fold to constants.
+func foldableBoolReference(reference *expressions.ReferenceExpression) bool {
+	column := reference.GetExpr().GetColumnExpr().Info
+	return column.DataType != schemapb.DataType_JSON && !column.Nullable && len(column.NestedPath) == 0
+}
+
+// Collect non-null literals in a private slice for in-place compaction.
+func termOperands(node *expressions.SpecialFormExpression) (*expressions.ReferenceExpression, []*expressions.LiteralExpression, bool) {
+	if node.ChildCount() < 2 {
+		return nil, nil, false
+	}
+	reference, ok := node.ChildAt(0).(*expressions.ReferenceExpression)
+	if !ok {
+		return nil, nil, false
+	}
+	literals := make([]*expressions.LiteralExpression, node.ChildCount()-1)
+	for i := 1; i < node.ChildCount(); i++ {
+		literal, ok := node.ChildAt(i).(*expressions.LiteralExpression)
+		if !ok || literal.Value().IsNull() {
+			return nil, nil, false
+		}
+		literals[i-1] = literal
+	}
+	return reference, literals, true
+}
+
+// Compact only homogeneous lists. A JSON reference can admit several literal
+// types; coercing an integer to double for comparison could lose precision.
+func uniqueTermLiterals(literals []*expressions.LiteralExpression) []*expressions.LiteralExpression {
+	if len(literals) < 2 {
+		return literals
+	}
+	typ := literals[0].Type()
+	for _, literal := range literals[1:] {
+		if !typ.Equal(literal.Type()) {
+			return literals
 		}
 	}
-	return hasTrue && hasFalse
+	switch typ.Kind() {
+	case schemapb.DataType_Bool:
+		first := literals[0].Value().Bool()
+		for _, literal := range literals[1:] {
+			if literal.Value().Bool() != first {
+				literals[1] = literal
+				return literals[:2]
+			}
+		}
+		return literals[:1]
+	case schemapb.DataType_VarChar:
+		return uniqueBy(literals, (*semantics.Value).VarChar)
+	case schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32, schemapb.DataType_Int64:
+		return uniqueBy(literals, (*semantics.Value).Integer)
+	case schemapb.DataType_Timestamptz:
+		return uniqueBy(literals, (*semantics.Value).UnixMicros)
+	case schemapb.DataType_Float, schemapb.DataType_Double:
+		// Numeric equality treats signed zeros as equal; bitwise equality does not.
+		return uniqueBy(literals, (*semantics.Value).Float)
+	default:
+		return literals
+	}
+}
+
+// Avoid a hash table for already prepared numeric scans. Otherwise compact
+// the private operand slice in first-seen order; export owns sorting.
+func uniqueBy[K cmp.Ordered](literals []*expressions.LiteralExpression, key func(*semantics.Value) K) []*expressions.LiteralExpression {
+	if isOrderedLiterals(literals, key) {
+		return literals
+	}
+	seen := make(map[K]struct{}, len(literals))
+	unique := literals[:0]
+	for _, literal := range literals {
+		value := key(literal.Value())
+		if _, found := seen[value]; !found {
+			seen[value] = struct{}{}
+			unique = append(unique, literal)
+		}
+	}
+	return unique
+}
+
+// Require strictly increasing keys to rule out duplicates.
+func isOrderedLiterals[K cmp.Ordered](literals []*expressions.LiteralExpression, key func(*semantics.Value) K) bool {
+	var prev K
+	for i, literal := range literals {
+		current := key(literal.Value())
+		if i > 0 && !(prev < current) {
+			return false
+		}
+		prev = current
+	}
+	return true
 }

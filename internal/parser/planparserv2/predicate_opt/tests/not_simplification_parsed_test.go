@@ -14,9 +14,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-// Negation simplification is owned by normalization (native NOT(==) → !=) and
-// the built-in TermNormalizationRewriter (NOT(IN) singleton lowering), now that
-// the legacy visitor no longer rewrites NOT branches.
+// Only the typed optimizer may lower NOT(==) and singleton NOT IN to !=.
 func TestParsedNotSimplification(t *testing.T) {
 	paramtable.Init()
 	params := paramtable.Get()
@@ -44,6 +42,8 @@ func TestParsedNotSimplification(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			source, err := planparserv2.ParseExpr(helper, tc.query, nil)
 			require.NoError(t, err)
+			require.NotNil(t, source.GetUnaryExpr())
+			require.Equal(t, planpb.UnaryExpr_Not, source.GetUnaryExpr().GetOp())
 			before := proto.Clone(source)
 			candidate, err := orchestration.Optimize(source, helper, func(*planpb.Expr) error { return nil })
 			require.NoError(t, err)

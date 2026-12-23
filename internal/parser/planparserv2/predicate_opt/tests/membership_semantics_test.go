@@ -13,6 +13,7 @@ import (
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
 	pt "github.com/milvus-io/milvus/internal/parser/planparserv2/internal/predicatetest"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/normalization"
+	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/orchestration"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
@@ -246,7 +247,10 @@ func TestRewriteInWithNotInKeepsSeparatePredicates(t *testing.T) {
 		t.Run(filter, func(t *testing.T) {
 			input, err := parser.ParseExprTemplate(helper, filter, nil)
 			require.NoError(t, err)
-			want := normalization.Normalize(proto.CloneOf(input))
+			// Compare against typed export without rewrites: it orders string
+			// candidates even though native normalization preserves their order.
+			want, err := orchestration.RoundTrip(input, helper, func(*planpb.Expr) error { return nil })
+			require.NoError(t, err)
 			got, err := parser.ParseExpr(helper, filter, nil)
 			require.NoError(t, err)
 			op := want.GetBinaryExpr().GetOp()

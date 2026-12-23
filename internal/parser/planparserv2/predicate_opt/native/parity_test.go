@@ -119,7 +119,12 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			}}},
 			{FieldId: 105, Type: schemapb.DataType_JSON, Field: &schemapb.FieldData_Scalars{Scalars: &schemapb.ScalarField{
 				ValidData: []bool{true, true, true, true, true, true, false, true},
-				Data:      &schemapb.ScalarField_JsonData{JsonData: &schemapb.JSONArray{Data: [][]byte{[]byte(`{"a":1}`), []byte(`{}`), []byte(`{"a":null}`), []byte(`{"a":[]}`), []byte(`{"a":{}}`), []byte(`{"a":[1]}`), []byte(`{}`), []byte(`{"b":1}`)}}},
+				Data: &schemapb.ScalarField_JsonData{JsonData: &schemapb.JSONArray{Data: [][]byte{
+					[]byte(`{"a":1,"v":9007199254740993}`), []byte(`{"v":9007199254740992}`),
+					[]byte(`{"a":null,"v":1.5}`), []byte(`{"a":[],"v":"v"}`),
+					[]byte(`{"a":{},"v":true}`), []byte(`{"a":[1],"v":null}`),
+					[]byte(`{}`), []byte(`{"b":1}`),
+				}}},
 			}}},
 		}},
 	})
@@ -158,11 +163,60 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			require.Equal(t, tc.rows, retrieveNative(t, collection, segment, served))
 		})
 	}
+	// Feed unprepared lists directly to the optimizer. Missing paths, nulls
+	// and other JSON types must match neither polarity.
+	for _, tc := range []struct {
+		query string
+		rows  []int64
+	}{
+		{`doc["v"] in ["v", "v"]`, []int64{3}},
+		{`doc["v"] in [true, false, true]`, []int64{4}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			for _, negated := range []bool{false, true} {
+				query := tc.query
+				if negated {
+					query = "not (" + query + ")"
+				}
+				source, err := planparserv2.ParseExprTemplate(helper, query, nil)
+				require.NoError(t, err)
+				candidate, err := builtin.Optimize(source, helper, validate)
+				require.NoError(t, err)
+				require.NotNil(t, candidate)
+				require.False(t, proto.Equal(source, candidate))
+				for _, plan := range []*planpb.Expr{source, candidate} {
+					rows := retrieveNative(t, collection, segment, plan)
+					if negated {
+						require.Empty(t, rows, query)
+					} else {
+						require.Equal(t, tc.rows, rows, query)
+					}
+				}
+			}
+		})
+	}
 	// Expected offsets are computed from the inserted rows, independently of either optimizer.
 	tests := []struct {
 		name, text          string
 		trueRows, falseRows []int64
 	}{
+		{"constant true", "true", []int64{0, 1, 2, 3, 4, 5, 6, 7}, nil},
+		{"deferred false", "x == {candidate} and x == 2 and false and x == 3", nil, []int64{0, 1, 2, 3, 4, 5, 6, 7}},
+		{"negated equality", "not (x == 1)", []int64{0, 1, 3, 4, 5, 6}, []int64{2}},
+		{"bound negated equality", "not (x == {candidate})", []int64{0, 1, 3, 4, 5, 6}, []int64{2}},
+		{"JSON singleton", `doc["a"] in [1]`, []int64{0}, nil},
+		{"JSON singleton miss", `doc["a"] in [2]`, nil, []int64{0}},
+		{"JSON precise integer", `doc["v"] in [9007199254740993]`, []int64{0}, []int64{1, 2}},
+		{"JSON precise equality", `doc["v"] == 9007199254740993`, []int64{0}, []int64{1, 2}},
+		{"JSON numeric buckets", `doc["v"] in [9007199254740993, 1.5]`, []int64{0, 2}, []int64{1}},
+		{"repeated JSON integers", `doc["v"] in [9007199254740993, 1, 9007199254740993]`, []int64{0}, []int64{1, 2}},
+		{"repeated JSON buckets", `doc["v"] in [9007199254740993, "v", 1, "a", 9007199254740993, "v"]`, []int64{0, 3}, nil},
+		{"JSON scalar buckets", `doc["v"] in [true, 9007199254740993, 1.5, "v"]`, []int64{0, 2, 3, 4}, nil},
+		{"JSON string", `doc["v"] in ["v"]`, []int64{3}, nil},
+		{"JSON bool", `doc["v"] in [true]`, []int64{4}, nil},
+		{"negated JSON equality", `not (doc["a"] == 1)`, nil, []int64{0}},
+		{"negated JSON nonmatch", `not (doc["a"] == 2)`, []int64{0}, nil},
+		{"negated subscript equality", "not (items[0] == 1)", []int64{2}, []int64{0, 3, 4, 7}},
 		{"factoring or", "(x > 1 and pk == 3) or (x > 1 and pk == 4)", []int64{3, 4}, []int64{0, 1, 2, 5, 6, 7}},
 		{"factoring and", "(x > 1 or pk == 1) and (x > 1 or pk == 2)", []int64{3, 4, 5, 6}, []int64{0, 1, 2}},
 		{"factoring absorption", "x > 1 or (x > 1 and pk == 3)", []int64{3, 4, 5, 6}, []int64{0, 1, 2}},
@@ -175,6 +229,9 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		{"integer subtraction", "pk - 1 > 2", []int64{4, 5, 6, 7}, []int64{0, 1, 2, 3}},
 		{"floating addition", "f + 1 > 1.0", []int64{4, 5}, []int64{0, 1, 2, 3, 6}},
 		{"in_predicate", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
+		{"repeated numeric membership", "x in [3, 1, 3]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
+		{"repeated float membership", "small in [3, 1, 3]", []int64{2, 3, 5}, []int64{0, 1, 4, 6}},
+		{"repeated PK membership", "pk in [3, 1, 3]", []int64{1, 3}, []int64{0, 2, 4, 5, 6, 7}},
 		{"nullable guard", "x is null or x > 1", []int64{3, 4, 5, 6, 7}, []int64{0, 1, 2}},
 		{"nullable array", "array_contains_any(items, [1, 2]) and x > 1", []int64{3, 4}, []int64{0, 1, 2, 5}},
 		{"nullable contains all", "array_contains_all(items, [1, 2]) and x > 1", []int64{3}, []int64{0, 1, 2, 4, 5, 7}},
@@ -192,6 +249,7 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		{"positive and absorbs all", "array_contains(items, 1) and array_contains_all(items, [2])", []int64{3}, []int64{0, 1, 2, 4, 5, 7}},
 		{"indexed array stronger bound", "items[0] > 0 and items[0] > 1", []int64{2}, []int64{0, 3, 4, 7}},
 		{"indexed array membership", "items[0] == 1 or items[0] == 3", []int64{0, 3, 4, 7}, []int64{2}},
+		{"repeated array subscript", "items[0] in [3, 1, 3]", []int64{0, 3, 4, 7}, []int64{2}},
 		{"indexed array contradiction", "items[0] > 2 and items[0] < 1", nil, []int64{0, 2, 3, 4, 7}},
 		{"indexed array different indexes", "items[0] == 1 and items[1] == 2", []int64{3}, []int64{2}},
 		{"indexed array compact union", "(4 <= items[0] <= 6) or (0 <= items[0] <= 3) or (8 <= items[0] <= 9)", []int64{0, 2, 3, 4, 7}, nil},
@@ -237,6 +295,39 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 			})
 		}
 	}
+	// A wrong-kind branch is UNKNOWN, not false. For the mixed disjunction
+	// only the scalar and array hits are true; its negation matches no rows.
+	t.Run("mixed JSON membership", func(t *testing.T) {
+		for _, enabled := range []bool{false, true} {
+			old := serving.SwapTempValue(fmt.Sprint(enabled))
+			t.Cleanup(func() { serving.SwapTempValue(old) })
+			for _, query := range []string{
+				`doc["a"] in [1, "v", [1]]`,
+				`doc["a"] == 1 or doc["a"] == "v" or doc["a"] == [1]`,
+			} {
+				plan, err := planparserv2.ParseExpr(helper, query, nil)
+				require.NoError(t, err)
+				require.Equal(t, []int64{0, 5}, retrieveNative(t, collection, segment, plan), query)
+				negated, err := planparserv2.ParseExpr(helper, "not ("+query+")", nil)
+				require.NoError(t, err)
+				require.Empty(t, retrieveNative(t, collection, segment, negated), query)
+			}
+		}
+	})
+	// Array-valued JSON comparisons refuse typed import. Both serving modes
+	// must execute the original NOT: only rows 3 and 5 hold arrays.
+	t.Run("negated JSON array fallback", func(t *testing.T) {
+		old := serving.GetValue()
+		t.Cleanup(func() { require.NoError(t, params.Save(serving.Key, old)) })
+		for _, enabled := range []bool{false, true} {
+			require.NoError(t, params.Save(serving.Key, fmt.Sprint(enabled)))
+			plan, err := planparserv2.ParseExpr(helper, `not (doc["a"] == [1])`, nil)
+			require.NoError(t, err)
+			require.Equal(t, planpb.OpType_Equal, plan.GetUnaryExpr().GetChild().GetUnaryRangeExpr().GetOp())
+			require.Equal(t, []int64{3}, retrieveNative(t, collection, segment, plan))
+			require.Equal(t, []int64{5}, retrieveNative(t, collection, segment, plan.GetUnaryExpr().GetChild()))
+		}
+	})
 	// Isolate typed rewrites from legacy rewriting.
 	require.NoError(t, params.Save(native.Key, "false"))
 	require.NoError(t, params.Save(serving.Key, "false"))

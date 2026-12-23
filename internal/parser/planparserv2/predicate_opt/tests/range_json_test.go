@@ -137,7 +137,7 @@ func TestRewrite_JSON_NestedPath_ScalarNotEqualRewriteAllowed(t *testing.T) {
 	}
 }
 
-func TestRewrite_JSON_NestedPath_ArrayNotEqualRewriteAllowed(t *testing.T) {
+func TestRewrite_JSON_NestedPath_ArrayKeepsNegatedEquality(t *testing.T) {
 	helper := buildSchemaHelperWithJSON(t)
 
 	for _, exprStr := range []string{
@@ -147,9 +147,11 @@ func TestRewrite_JSON_NestedPath_ArrayNotEqualRewriteAllowed(t *testing.T) {
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		unaryRange := expr.GetUnaryRangeExpr()
-		require.NotNil(t, unaryRange, "array-valued JSON NOT equality should become !=: %s", exprStr)
-		require.Equal(t, planpb.OpType_NotEqual, unaryRange.GetOp(), exprStr)
+		require.NotNil(t, expr.GetUnaryExpr(), exprStr)
+		require.Equal(t, planpb.UnaryExpr_Not, expr.GetUnaryExpr().GetOp())
+		eq := expr.GetUnaryExpr().GetChild().GetUnaryRangeExpr()
+		require.Equal(t, planpb.OpType_Equal, eq.GetOp(), exprStr)
+		require.Len(t, eq.GetValue().GetArrayVal().GetArray(), 2)
 	}
 }
 

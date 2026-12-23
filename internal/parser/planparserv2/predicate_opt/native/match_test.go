@@ -169,6 +169,7 @@ func TestPredicateNativeMatch(t *testing.T) {
 	}{
 		{"bounds", "$[price] > 10 AND $[price] > 20", validOnly(func(v int64) bool { return v > 20 }), true},
 		{"membership", "$[price] == 1 OR $[price] == 3", validOnly(func(v int64) bool { return v == 1 || v == 3 }), true},
+		{"repeated membership", "$[price] IN [3, 1, 3]", validOnly(func(v int64) bool { return v == 1 || v == 3 }), false},
 		{"compact union", "(4 <= $[price] <= 6) OR (0 <= $[price] <= 3) OR (8 <= $[price] <= 9)", validOnly(func(v int64) bool { return v >= 0 && v <= 6 || v >= 8 && v <= 9 }), true},
 		{"inner not", "NOT ($[price] > 10 AND $[price] > 20)", validOnly(func(v int64) bool { return v <= 20 }), true},
 		{"contradictory equalities", "$[price] == 1 AND $[price] == 3", validOnly(func(int64) bool { return false }), true},

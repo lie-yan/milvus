@@ -52,12 +52,58 @@ func TestNormalizeMembership(t *testing.T) {
 		{"singleton", intTerm(i, 5), intTerm(i, 5)},
 		{"not multiple", negate(intTerm(i, 3, 1, 1)), negate(intTerm(i, 1, 3))},
 		{"not singleton", negate(intTerm(i, 5)), negate(intTerm(i, 5))},
-		{"bool", term(b, boolean(true), boolean(false), boolean(true)), term(b, boolean(false), boolean(true))},
-		{"string", term(s, text("c"), text("b"), text("a"), text("b"), text("a")), term(s, text("a"), text("b"), text("c"))},
+		{"bool", term(b, boolean(true), boolean(false), boolean(true)), term(b, boolean(true), boolean(false), boolean(true))},
+		{"string", term(s, text("b"), text("a"), text("b")), term(s, text("b"), text("a"), text("b"))},
 		{"integer", intTerm(i, 10, 9, 4, 6, 6, 7, 1, 2, 3, 5, 8), intTerm(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireNormalized(t, tc.input, tc.want) })
 	}
+}
+
+func TestNormalizeMembershipByConsumer(t *testing.T) {
+	subscript := &planpb.ColumnInfo{DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64, NestedPath: []string{"0"}}
+	requireNormalized(t, intTerm(subscript, 3, 1, 3), intTerm(subscript, 3, 1, 3))
+
+	pk := &planpb.ColumnInfo{DataType: schemapb.DataType_VarChar, IsPrimaryKey: true}
+	requireNormalized(t, term(pk, text("b"), text("a"), text("b")), term(pk, text("b"), text("a")))
+	got := Normalize(term(pk, text(""), nil, text(""), nil))
+	require.Len(t, got.GetTermExpr().Values, 2)
+	require.True(t, proto.Equal(text(""), got.GetTermExpr().Values[0]))
+	require.Nil(t, got.GetTermExpr().Values[1])
+}
+
+func TestNormalizeNumericScanCandidates(t *testing.T) {
+	// Small numeric terms use binary search for offsets and SIMD tails.
+	// The contract applies to the effective element type, not just the
+	// storage type of a struct subfield.
+	for _, kind := range []schemapb.DataType{
+		schemapb.DataType_Int8, schemapb.DataType_Int16, schemapb.DataType_Int32,
+		schemapb.DataType_Int64, schemapb.DataType_Timestamptz,
+		schemapb.DataType_Float, schemapb.DataType_Double,
+	} {
+		t.Run(kind.String(), func(t *testing.T) {
+			for _, col := range []*planpb.ColumnInfo{
+				{FieldId: 101, DataType: kind},
+				{FieldId: 102, DataType: schemapb.DataType_Array, ElementType: kind, IsElementLevel: true},
+			} {
+				if kind == schemapb.DataType_Float || kind == schemapb.DataType_Double {
+					requireNormalized(t, term(col, floating(3), floating(1), floating(3)), term(col, floating(1), floating(3)))
+				} else {
+					requireNormalized(t, intTerm(col, 3, 1, 3), intTerm(col, 1, 3))
+				}
+			}
+		})
+	}
+	// PK offset reads bypass the PK index. Keep exact integers above 2^53.
+	pk := &planpb.ColumnInfo{FieldId: 100, DataType: schemapb.DataType_Int64, IsPrimaryKey: true}
+	const n = 1 << 53
+	requireNormalized(t, intTerm(pk, n+1, n, n+1), intTerm(pk, n, n+1))
+
+	// Native preparation deduplicates plan literals before FLOAT narrowing.
+	// Do not collapse distinct doubles just because they round to one float.
+	f := &planpb.ColumnInfo{FieldId: 103, DataType: schemapb.DataType_Float}
+	next := math.Nextafter(1, 2)
+	requireNormalized(t, term(f, floating(next), floating(1), floating(next)), term(f, floating(1), floating(next)))
 }
 
 func TestNormalizeReverseMembership(t *testing.T) {

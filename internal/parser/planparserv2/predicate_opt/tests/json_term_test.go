@@ -4,11 +4,73 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	parser "github.com/milvus-io/milvus/internal/parser/planparserv2"
 	pt "github.com/milvus-io/milvus/internal/parser/planparserv2/internal/predicatetest"
 	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
+
+func TestJSONSingletonBucketServing(t *testing.T) {
+	helper := buildSchemaHelperWithJSON(t)
+	configure := pt.Switches(t)
+	for _, enabled := range []bool{false, true} {
+		configure(false, enabled)
+		single, err := parser.ParseExpr(helper, `JSONField["v"] in [1]`, nil)
+		require.NoError(t, err)
+		want := `JSONField["v"] in [1]`
+		if enabled {
+			want = `JSONField["v"] == 1`
+		}
+		require.True(t, proto.Equal(pt.ParseRaw(t, helper, want), single), "got %v", single)
+
+		// Array equality refuses typed import, so neither scalar branch
+		// should be simplified, even when optimization is enabled.
+		values := map[string]*schemapb.TemplateValue{
+			"items": {Val: &schemapb.TemplateValue_ArrayVal{ArrayVal: &schemapb.TemplateArrayValue{
+				Data: &schemapb.TemplateArrayValue_JsonData{JsonData: &schemapb.JSONArray{Data: [][]byte{[]byte(`"v"`), []byte("1"), []byte("[2]")}}},
+			}}},
+		}
+		for _, list := range []string{`[1, "v", [2]]`, `[[2], "v", 1]`, "{items}"} {
+			got, err := parser.ParseExpr(helper, `JSONField["v"] not in `+list, values)
+			require.NoError(t, err)
+			require.Equal(t, planpb.UnaryExpr_Not, got.GetUnaryExpr().GetOp())
+			body := got.GetUnaryExpr().GetChild()
+			require.Equal(t, planpb.BinaryExpr_LogicalOr, body.GetBinaryExpr().GetOp())
+			require.Equal(t, planpb.BinaryExpr_LogicalOr, body.GetBinaryExpr().GetLeft().GetBinaryExpr().GetOp())
+			for _, branch := range []string{`JSONField["v"] in [1]`, `JSONField["v"] in ["v"]`} {
+				require.Equal(t, 1, pt.CountEqual(body, pt.ParseRaw(t, helper, branch)), "%v", got)
+			}
+			array := body.GetBinaryExpr().GetRight().GetUnaryRangeExpr()
+			require.Equal(t, planpb.OpType_Equal, array.GetOp())
+			require.Equal(t, []string{"v"}, array.GetColumnInfo().GetNestedPath())
+			items := array.GetValue().GetArrayVal().GetArray()
+			require.Len(t, items, 1)
+			require.Equal(t, int64(2), items[0].GetInt64Val())
+		}
+	}
+}
+
+func TestJSONScalarBucketTruth(t *testing.T) {
+	helper := buildSchemaHelperWithJSON(t)
+	configure := pt.Switches(t)
+	for _, query := range []string{
+		`JSONField["v"] in [9007199254740993, 1.5]`,
+		`JSONField["v"] in [true, 1, "alice"]`,
+	} {
+		raw := pt.ParseRaw(t, helper, query)
+		for _, enabled := range []bool{false, true} {
+			configure(false, enabled)
+			got, err := parser.ParseExpr(helper, query, nil)
+			require.NoError(t, err)
+			pt.RequireSameThreeValued(t, raw, got, jsonRangeRows(), query)
+			negated, err := parser.ParseExpr(helper, "not ("+query+")", nil)
+			require.NoError(t, err)
+			pt.RequireSameThreeValued(t, pt.Negate(raw), negated, jsonRangeRows(), query)
+		}
+	}
+}
 
 func TestRewriteJSONMixedInSplitsHomogeneousTerms(t *testing.T) {
 	helper := buildSchemaHelperWithJSON(t)
