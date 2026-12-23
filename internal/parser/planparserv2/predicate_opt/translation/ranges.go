@@ -61,9 +61,6 @@ func (t *Translator) translateBinaryRange(context translatorContext, expectedTyp
 	templateNames := [2]string{node.LowerTemplateVariableName, node.UpperTemplateVariableName}
 	children := make([]expressions.Expression, 0, 2)
 	for i, bound := range []*planpb.GenericValue{node.LowerValue, node.UpperValue} {
-		if reference.Type().Kind() == schemapb.DataType_Float && len(node.ColumnInfo.NestedPath) != 0 {
-			bound = indexedFloatRangeBound(bound, operators[i])
-		}
 		literal, err := translateFieldLiteral(bound, reference.Type(), templateNames[i])
 		if err != nil {
 			return nil, err
@@ -79,23 +76,6 @@ func (t *Translator) translateBinaryRange(context translatorContext, expectedTyp
 	}
 	logical := expressions.NewLogicalExpression(expressions.And, children)
 	return logical, nil
-}
-
-// Segcore compares indexed ARRAY<FLOAT> binary ranges in double, but unary
-// comparisons in float. Preserve the set of matching floats: x > b and
-// x <= b use floor32(b); x >= b and x < b use ceil32(b).
-func indexedFloatRangeBound(bound *planpb.GenericValue, op functionutils.OperatorType) *planpb.GenericValue {
-	value := bound.GetFloatVal()
-	nearest := float32(value)
-	floor := op == functionutils.GreaterThan || op == functionutils.LessThanOrEqual
-	if floor && float64(nearest) > value {
-		nearest = math.Nextafter32(nearest, float32(math.Inf(-1)))
-	} else if !floor && float64(nearest) < value {
-		nearest = math.Nextafter32(nearest, float32(math.Inf(1)))
-	} else {
-		return bound
-	}
-	return &planpb.GenericValue{Val: &planpb.GenericValue_FloatVal{FloatVal: float64(nearest)}}
 }
 
 // Admit bounds supported by field-literal translation; NaN cannot order a range.

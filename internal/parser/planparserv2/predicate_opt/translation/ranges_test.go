@@ -138,24 +138,3 @@ func TestFloatRangeTemplateBounds(t *testing.T) {
 	}
 	require.True(t, proto.Equal(before, source))
 }
-
-func TestIndexedFloatRangeBound(t *testing.T) {
-	for _, value := range []float64{
-		-1.00000001, 0.99999999, 1, 1.00000001,
-		-math.SmallestNonzeroFloat64, math.SmallestNonzeroFloat64,
-		-math.MaxFloat64, math.MaxFloat64, math.Inf(-1), math.Inf(1),
-	} {
-		source := semantics.NewFloat(semantics.Float64Type, value).GetGenericValue()
-		nearest := float32(value)
-		for _, row := range []float32{math.Nextafter32(nearest, -math.MaxFloat32), nearest, math.Nextafter32(nearest, math.MaxFloat32)} {
-			bound := func(op functionutils.OperatorType) float32 {
-				return float32(indexedFloatRangeBound(source, op).GetFloatVal())
-			}
-			require.Equal(t, float64(row) > value, row > bound(functionutils.GreaterThan))
-			require.Equal(t, float64(row) >= value, row >= bound(functionutils.GreaterThanOrEqual))
-			require.Equal(t, float64(row) < value, row < bound(functionutils.LessThan))
-			require.Equal(t, float64(row) <= value, row <= bound(functionutils.LessThanOrEqual))
-		}
-		require.Equal(t, value, source.GetFloatVal())
-	}
-}

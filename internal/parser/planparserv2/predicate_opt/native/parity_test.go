@@ -131,6 +131,33 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		}
 		return err
 	}
+	// An exact 1 in the list would mask a mismatch between FLOAT and DOUBLE
+	// membership. Empty arrays and the NULL parent pass neither polarity.
+	for _, tc := range []struct {
+		query string
+		rows  []int64
+	}{
+		{`floats[0] in [1.00000001, 2]`, []int64{0, 2, 3}},
+		{`floats[0] not in [1.00000001, 2]`, []int64{4, 7}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			source, err := planparserv2.ParseExpr(helper, tc.query, nil)
+			require.NoError(t, err)
+			before := proto.Clone(source)
+			candidate, err := builtin.Optimize(source, helper, validate)
+			require.NoError(t, err)
+			require.False(t, proto.Equal(source, candidate))
+			require.True(t, proto.Equal(before, source))
+
+			require.NoError(t, params.Save(serving.Key, "true"))
+			t.Cleanup(func() { require.NoError(t, params.Save(serving.Key, "false")) })
+			served, err := planparserv2.ParseExpr(helper, tc.query, nil)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(candidate, served))
+			require.Equal(t, tc.rows, retrieveNative(t, collection, segment, source))
+			require.Equal(t, tc.rows, retrieveNative(t, collection, segment, served))
+		})
+	}
 	// Expected offsets are computed from the inserted rows, independently of either optimizer.
 	tests := []struct {
 		name, text          string
@@ -268,8 +295,11 @@ func TestPredicateNativeGrowingParity(t *testing.T) {
 		{"closed FLOAT chain", `1.0 <= small <= 1.00000001`, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
 		{"reverse FLOAT chain", `1.00000001 > small > 0.99999999`, nil, []int64{0, 1, 2, 3, 4, 5, 6}},
 		{"open DOUBLE chain", `0.99999999 < f < 1.00000001`, []int64{4}, []int64{0, 1, 2, 3, 5, 6}},
-		{"indexed FLOAT open chain", `0.99999999 < floats[0] < 1.00000001`, []int64{0, 3}, []int64{2, 4, 7}},
-		{"indexed FLOAT closed chain", `1.00000001 <= floats[0] <= 1.99999999`, nil, []int64{0, 2, 3, 4, 7}},
+		// Segcore rounds both ARRAY<FLOAT> endpoints to float32 before comparing.
+		{"indexed FLOAT open chain", `0.99999999 < floats[0] < 1.00000001`, nil, []int64{0, 2, 3, 4, 7}},
+		{"indexed FLOAT closed chain", `1.00000001 <= floats[0] <= 1.99999999`, []int64{0, 2, 3}, []int64{4, 7}},
+		{"indexed FLOAT lower-inclusive chain", `1.00000001 <= floats[0] < 2.00000001`, []int64{0, 3}, []int64{2, 4, 7}},
+		{"indexed FLOAT upper-inclusive chain", `0.99999999 < floats[0] <= 1.99999999`, []int64{2}, []int64{0, 3, 4, 7}},
 		{"strict float32 bounds", `small > 1.0 && small < 1.00000001`, nil, []int64{0, 1, 2, 3, 4, 5, 6}},
 		{"inclusive float32 bounds", `small >= 1.0 && small <= 1.00000001`, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},
 		{"float32 IN and equality", `small in [1.0, 2.0] && small == 1.00000001`, []int64{2, 3}, []int64{0, 1, 4, 5, 6}},

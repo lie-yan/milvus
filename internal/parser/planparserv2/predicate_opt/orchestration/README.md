@@ -121,14 +121,13 @@ and literal representability before constructing typed values. Scalar FLOAT
 comparisons and IN lists use float32 precision, including scoped elements.
 Term normalization removes equal FLOAT candidates in first-seen order,
 including signed zeros. Bound lists simplify like inline literals.
-Indexed ARRAY<FLOAT> IN also narrows candidates before deduplication.
-This can differ from native indexed IN, which compares against a DOUBLE set.
-Chained ranges check the original endpoint order before
-narrowing and retain each comparison's inclusivity and template name.
-For indexed ARRAY<FLOAT>, segcore evaluates chained ranges in DOUBLE but
-unary predicates in FLOAT. Lowering rounds bounds down for `>` and `<=`,
-up for `>=` and `<`, so the same stored elements match. Translation does
-not mutate the fallback or change generic literal and arithmetic conversion.
+For indexed ARRAY<FLOAT> elements, segcore uses float32 for IN, unary
+comparisons and chained ranges. Translation checks the original endpoint
+order before narrowing both bounds to float32, preserving inclusivity and
+template names. Distinct bounds can round to the same value: for example,
+`0.99999999 < floats[0] < 1.00000001` becomes `1 < floats[0] < 1`.
+Translation does not mutate the fallback or change generic literal and
+arithmetic conversion.
 
 FLOAT needs no extra rewrite pass. The existing [range analysis](../analysis/value_set/ranges/float_range.go)
 uses the declared width to find neighbors: no FLOAT lies strictly between
