@@ -1,10 +1,8 @@
 # Predicate optimization in the Go expression pipeline
 
 The shared parser produces an executable, normalized `planpb.Expr` before
-attempting typed rewrites. The built-in optimizer replaces the legacy Go
-rewriter. There is no shadow run, external framework dependency or legacy
-fallback. The [cutover review](../../../internal/parser/planparserv2/predicate_opt/CUTOVER_REVIEW.md)
-records an earlier migration stage, not the operating procedure.
+attempting typed rewrites. If optimization is disabled or fails, the parser
+returns that normalized predicate.
 
 **Rollout is on hold.** The current default is **on**. Neither setting guarantees
 equivalent request admission or delete behavior yet. See [safety gates](#safety-gates)
@@ -52,7 +50,7 @@ compatibility walk. Export uses existing protobuf nodes, not a new wire format.
 The [nine passes](../../../internal/parser/planparserv2/predicate_opt/orchestration/README.md)
 run once each: term normalization, flattening, scoped contextual rewriting,
 Boolean cleanup, common factoring, scalar domain merge, another Boolean cleanup,
-array containment normalization and array exclusion grouping. Factoring can
+array containment normalization and array containment grouping. Factoring can
 expose a disjunction of equalities for domain merge. The result need not have
 the original shape. A smaller plan alone does not establish faster execution.
 
