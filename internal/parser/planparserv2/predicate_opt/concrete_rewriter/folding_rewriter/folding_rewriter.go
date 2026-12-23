@@ -1,4 +1,6 @@
-package concrete_rewriter
+// Package folding_rewriter adapts the interpreter for explicit test schedules.
+// Keep it separate so serving rules do not depend on the interpreter.
+package folding_rewriter
 
 import (
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"

@@ -8,6 +8,7 @@ import (
 
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
 	cr "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter"
+	folding "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/concrete_rewriter/folding_rewriter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/expressions"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/interpreter"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/rewriter"
@@ -47,7 +48,8 @@ func composeConcrete(t *testing.T, node expressions.Expression, ctx *fc.Function
 		require.True(t, result.Type().Equal(node.Type()))
 		node = result
 	}
-	folded, err := rewriter.NewExpressionTreeRewriter[interpreter.Environment](cr.NewFoldingRewriter(interpreter.NewExpressionInterpreterWithFunctionContext(ctx), false)).Rewrite(node, missingCompositionInput)
+	rule := folding.NewFoldingRewriter(interpreter.NewExpressionInterpreterWithFunctionContext(ctx), false)
+	folded, err := rewriter.NewExpressionTreeRewriter[interpreter.Environment](rule).Rewrite(node, missingCompositionInput)
 	require.NoError(t, err)
 	require.True(t, folded.Type().Equal(node.Type()))
 	result, err := rewriter.NewExpressionTreeRewriter[struct{}](cr.NewBooleanCleanupRewriter(ctx)).Rewrite(folded, struct{}{})

@@ -1,4 +1,4 @@
-package concrete_rewriter
+package folding_rewriter
 
 import (
 	"testing"
@@ -59,7 +59,7 @@ func foldingTree(preserve bool) *rewriter.ExpressionTreeRewriter[interpreter.Env
 // Fold one whole subtree, preserve exact Types and literal identity, and visit residual descendants only once.
 func TestFoldingKnownAndResidual(t *testing.T) {
 	integer := semantics.Int64Type
-	one := cleanupLiteral(t, semantics.NewInteger(integer, 1))
+	one := expressions.NewLiteralExpression(semantics.NewInteger(integer, 1))
 	executions := 0
 	inner := foldingCall(t, integer, func([]*semantics.Value) (*semantics.Value, error) {
 		executions++
@@ -87,8 +87,9 @@ func TestFoldingKnownAndResidual(t *testing.T) {
 	result, err = tree.Rewrite(ref, env)
 	require.NoError(t, err)
 	require.True(t, result.Equal(one))
-	yes := cleanupLiteral(t, semantics.NewBool(semantics.BoolTypeNullable, true))
-	result, err = tree.Rewrite(flattenLogical(t, expressions.Not, yes), missingFoldingInput)
+	yes := expressions.NewLiteralExpression(semantics.NewBool(semantics.BoolTypeNullable, true))
+	not := expressions.NewLogicalExpression(expressions.Not, []expressions.Expression{yes})
+	result, err = tree.Rewrite(not, missingFoldingInput)
 	require.NoError(t, err)
 	require.False(t, result.(*expressions.LiteralExpression).Value().Bool())
 	require.True(t, result.Type().Equal(yes.Type()))
