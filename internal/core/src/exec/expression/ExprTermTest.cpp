@@ -762,9 +762,10 @@ TEST(ExprTermTest, NumericMembershipScanTailAndOffsets) {
                 continue;
             }
             auto* scalars = fd.mutable_scalars();
-            auto* data = type == DataType::INT64
-                             ? scalars->mutable_long_data()->mutable_data()
-                             : scalars->mutable_timestamptz_data()->mutable_data();
+            auto* data =
+                type == DataType::INT64
+                    ? scalars->mutable_long_data()->mutable_data()
+                    : scalars->mutable_timestamptz_data()->mutable_data();
             ASSERT_EQ(data->size(), N);
             for (int i = 0; i < N; ++i) {
                 data->Set(i, i == N - 1 ? 3 : i % 4);
@@ -780,8 +781,8 @@ TEST(ExprTermTest, NumericMembershipScanTailAndOffsets) {
 
         auto term = std::make_shared<expr::TermFilterExpr>(
             expr::ColumnInfo(field, type, {}, false), values);
-        auto plan = std::make_shared<plan::FilterBitsNode>(DEFAULT_PLANNODE_ID,
-                                                          term);
+        auto plan =
+            std::make_shared<plan::FilterBitsNode>(DEFAULT_PLANNODE_ID, term);
         auto scan = ExecuteQueryExpr(plan, seg.get(), N, MAX_TIMESTAMP);
         ASSERT_EQ(scan.size(), N);
         for (int i = 0; i < N; ++i) {

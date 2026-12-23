@@ -250,10 +250,11 @@ func isOrderedLiterals[K cmp.Ordered](literals []*expressions.LiteralExpression,
 	var prev K
 	for i, literal := range literals {
 		current := key(literal.Value())
-		if i > 0 && !(prev < current) {
-			return false
+		if i == 0 || prev < current {
+			prev = current
+			continue
 		}
-		prev = current
+		return false
 	}
 	return true
 }

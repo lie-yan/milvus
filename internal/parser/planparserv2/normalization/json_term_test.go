@@ -26,16 +26,20 @@ func TestNormalizeJSONMembership(t *testing.T) {
 	}{
 		{"mixed", term(col, integer(1), integer(2), text("3"), text("4"), boolean(true), floating(2.5)), mixed},
 		{"homogeneous", intTerm(col, 3, 1, 3), intTerm(col, 3, 1, 3)},
-		{"preserve bucket order and duplicates", term(col, text("4"), integer(2), text("3"), integer(1), text("4"), integer(2)),
-			logical(or, intTerm(col, 2, 1, 2), term(col, text("4"), text("3"), text("4")))},
+		{
+			"preserve bucket order and duplicates", term(col, text("4"), integer(2), text("3"), integer(1), text("4"), integer(2)),
+			logical(or, intTerm(col, 2, 1, 2), term(col, text("4"), text("3"), text("4"))),
+		},
 		{"not", negate(term(col, integer(1), integer(2), text("3"))), negate(logical(or, intTerm(col, 1, 2), term(col, text("3"))))},
 		{"distinct kinds", term(col, integer(1), text("1")), split},
 		{"call", call(term(col, integer(1), text("1"))), call(split)},
 		{"large integer", term(col, integer(9007199254740993), floating(1.5)), logical(or, term(col, integer(9007199254740993)), term(col, floating(1.5)))},
 		{"scalar and array", term(col, a, text("1"), integer(1)), logical(or, split, eq(a))},
 		{"arrays", term(col, a, b), logical(or, eq(a), eq(b))},
-		{"preserve missing and unsupported kinds", term(col, unsupported, missing, integer(1)),
-			logical(or, logical(or, intTerm(col, 1), term(col, missing)), term(col, unsupported))},
+		{
+			"preserve missing and unsupported kinds", term(col, unsupported, missing, integer(1)),
+			logical(or, logical(or, intTerm(col, 1), term(col, missing)), term(col, unsupported)),
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireNormalized(t, tc.input, tc.want) })
 	}
