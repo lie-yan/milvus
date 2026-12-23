@@ -20,20 +20,6 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/typeutil"
 )
 
-func countNodes(e *planpb.Expr) int {
-	if e == nil {
-		return 0
-	}
-	n := 1
-	switch real := e.GetExpr().(type) {
-	case *planpb.Expr_BinaryExpr:
-		n += countNodes(real.BinaryExpr.GetLeft()) + countNodes(real.BinaryExpr.GetRight())
-	case *planpb.Expr_UnaryExpr:
-		n += countNodes(real.UnaryExpr.GetChild())
-	}
-	return n
-}
-
 // Build schema metadata for the valid synthetic fixtures used by the migrated tests.
 func factoringFixtureSchema(t testing.TB, source *planpb.Expr) *typeutil.SchemaHelper {
 	t.Helper()

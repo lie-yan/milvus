@@ -53,27 +53,3 @@ func TestFunctionHandle(t *testing.T) {
 		require.False(t, different.Equal(handle))
 	}
 }
-
-func BenchmarkFunctionHandleEqual(b *testing.B) {
-	catalog := NewFunctionCatalog([]declarations.FunctionDeclaration{catalogDeclaration("n")})
-	bound := uint64(32)
-	text := semantics.NewVarCharType(&bound, false)
-	left, err := catalog.ComparisonFunction(functionutils.Equal, []*semantics.Type{text, text})
-	require.NoError(b, err)
-	right, err := catalog.ComparisonFunction(functionutils.Equal, []*semantics.Type{text, text})
-	require.NoError(b, err)
-	require.NotSame(b, left, right)
-	for _, tc := range []struct {
-		name  string
-		other *FunctionHandle
-	}{{"same_pointer", left}, {"equal_signature", right}} {
-		b.Run(tc.name, func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
-				if !left.Equal(tc.other) {
-					b.Fatal("equal handles compared unequal")
-				}
-			}
-		})
-	}
-}
