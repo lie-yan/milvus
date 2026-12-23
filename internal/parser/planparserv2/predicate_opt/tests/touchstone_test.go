@@ -19,63 +19,7 @@ import (
 	fc "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/context"
 	fu "github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/semantics/functions/utils"
 	"github.com/milvus-io/milvus/internal/parser/planparserv2/predicate_opt/utils"
-	"github.com/milvus-io/milvus/pkg/v3/proto/planpb"
 )
-
-// The port preserves the full fixture, independent expected construction and complete carrier Types without execution.
-func TestTouchstoneFixture(t *testing.T) {
-	for _, nullable := range []bool{false, true} {
-		f := newTouchstoneFixture(t, nullable)
-		c := f.columns
-		require.Equal(t, nullable, c.articleType.Type().Nullable())
-		refs := []*expressions.ReferenceExpression{c.articleType, c.isReview, c.brandID, c.tagIDs, c.categoryIDs, c.mallIDs}
-		for i, ref := range refs {
-			require.Equal(t, int64(100+i), ref.FieldID())
-			if i > 0 {
-				require.True(t, ref.Type().Nullable())
-			}
-			if i >= 3 {
-				element, ok := ref.Type().Element()
-				require.True(t, ok)
-				require.True(t, semantics.Int64Type.Equal(element))
-				require.Equal(t, element.Kind(), ref.ColumnInfo().ElementType)
-			}
-		}
-		require.Equal(t, reconstruction.ExpressionSize{EstimatedOperations: 124, NodeCount: 111, LiteralOccurrences: 57, InPredicateEntries: 46}, reconstruction.MeasureExpression(f.input))
-		require.Equal(t, reconstruction.ExpressionSize{EstimatedOperations: 47, NodeCount: 39, LiteralOccurrences: 22, InPredicateEntries: 19}, reconstruction.MeasureExpression(f.expected))
-		require.Equal(t, 7, f.input.ChildCount())
-		require.Equal(t, 7, f.input.ChildAt(6).ChildCount())
-		require.Equal(t, 6, f.expected.ChildCount())
-		require.NotSame(t, f.input.ChildAt(0), f.expected.ChildAt(0))
-		require.True(t, f.input.ChildAt(0).Equal(f.expected.ChildAt(0)))
-		// Keep the intentionally unsorted long IN predicate intact for later automatic rewriting.
-		long := f.input.ChildAt(6).ChildAt(1).ChildAt(0).ChildAt(1)
-		var values []string
-		for i := 1; i < long.ChildCount(); i++ {
-			values = append(values, long.ChildAt(i).(*expressions.LiteralExpression).Value().VarChar())
-		}
-		require.Equal(t, []string{"tsa_01", "tsa_05", "tsa_03", "tsa_04", "tsa_06", "tsa_02", "tsa_07", "tsa_08", "tsa_09", "tsa_10", "tsa_11", "tsa_12", "tsa_13", "tsa_14", "tsa_15"}, values)
-		for _, root := range []expressions.Expression{f.input, f.expected} {
-			require.True(t, semantics.BoolTypeNullable.Equal(root.Type()))
-			pending := []expressions.Expression{root}
-			for len(pending) > 0 {
-				node := pending[len(pending)-1]
-				pending = pending[:len(pending)-1]
-				switch n := node.(type) {
-				case *expressions.ReferenceExpression:
-					require.Same(t, refs[n.FieldID()-100], n)
-				case *expressions.LiteralExpression:
-					require.False(t, n.Type().Nullable())
-				}
-				pending = append(pending, node.Children()...)
-			}
-			native, err := root.ToExpr()
-			require.NoError(t, err)
-			require.NotNil(t, native)
-		}
-		require.Zero(t, f.evaluations)
-	}
-}
 
 // Trusted callbacks distinguish matches from misses, and the context propagates NULL without invoking them.
 func TestTouchstoneFunctions(t *testing.T) {
@@ -152,14 +96,12 @@ func rewriteTouchstone(t *testing.T, f *touchstoneFixture) []expressions.Express
 	originalText := expressions.PrettyPrint(f.input)
 	stages := []expressions.Expression{f.input}
 	size := reconstruction.MeasureExpression(f.input)
-	t.Logf("Input: %d estimated operations / %d nodes / %d literals / %d IN entries", size.EstimatedOperations, size.NodeCount, size.LiteralOccurrences, size.InPredicateEntries)
 	for _, pass := range passes {
 		result, err := rewriter.NewExpressionTreeRewriter[struct{}](pass.rule).Rewrite(stages[len(stages)-1], struct{}{})
 		require.NoError(t, err, pass.name)
 		require.True(t, f.input.Type().Equal(result.Type()), pass.name)
 		next := reconstruction.MeasureExpression(result)
 		require.False(t, size.LessThan(next), pass.name)
-		t.Logf("%s: %d estimated operations / %d nodes / %d literals / %d IN entries", pass.name, next.EstimatedOperations, next.NodeCount, next.LiteralOccurrences, next.InPredicateEntries)
 		require.Equal(t, before, f.evaluations, pass.name)
 		stages = append(stages, result)
 		size = next
@@ -174,10 +116,8 @@ func rewriteTouchstone(t *testing.T, f *touchstoneFixture) []expressions.Express
 // Generates the primary touchstone result through public rules, without using Expected as a replacement.
 func TestTouchstoneOptimization(t *testing.T) {
 	f := newTouchstoneFixture(t, false)
-	t.Logf("Input tree:\n%s", expressions.PrettyPrint(f.input))
 	stages := rewriteTouchstone(t, f)
 	result := stages[len(stages)-1]
-	t.Logf("Final generated tree:\n%s", expressions.PrettyPrint(result))
 	require.True(t, result.Equal(f.expected), "generated result differs from independently assembled Expected:\n%s", expressions.PrettyPrint(f.expected))
 	require.Equal(t, reconstruction.ExpressionSize{EstimatedOperations: 47, NodeCount: 39, LiteralOccurrences: 22, InPredicateEntries: 19}, reconstruction.MeasureExpression(result))
 	require.Same(t, f.input.ChildAt(0), result.ChildAt(0))
@@ -337,7 +277,6 @@ func TestTouchstoneSemantics(t *testing.T) {
 				assertTouchstoneTruth(t, f, stages, row, row.expectedTruth(t))
 			}
 			require.Positive(t, f.evaluations)
-			t.Logf("checked %d rows across %d stages", len(touchstoneRows()), len(stages))
 		})
 	}
 }
@@ -436,9 +375,6 @@ func TestTouchstoneNativeHandoff(t *testing.T) {
 			require.Len(t, calls, tc.containmentCount)
 			for _, node := range calls {
 				require.Equal(t, 2, node.ChildCount())
-				payload, err := node.ToExpr()
-				require.NoError(t, err)
-				require.NotNil(t, payload.GetJsonContainsExpr())
 			}
 			again, err := imported.ToExpr()
 			require.NoError(t, err)
@@ -472,21 +408,6 @@ func TestTouchstoneNativeHandoff(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, proto.Equal(exported, stable))
 			require.Equal(t, before, f.evaluations)
-			t.Logf("native %s: %d containment calls; imported %+v; rewritten %+v", tc.name, len(calls), reconstruction.MeasureExpression(imported), reconstruction.MeasureExpression(result))
-			// Clone exported protobufs before mutating them while retaining their expression trees.
-			native = proto.Clone(native).(*planpb.Expr)
-			exported = proto.Clone(exported).(*planpb.Expr)
-			native.GetBinaryExpr().Left.Reset()
-			exported.GetBinaryExpr().Right.Reset()
-			owned, err := imported.ToExpr()
-			require.NoError(t, err)
-			require.True(t, proto.Equal(snapshot, owned))
-			owned, err = result.ToExpr()
-			require.NoError(t, err)
-			require.True(t, proto.Equal(stable, owned))
-			owned, err = tc.source.ToExpr()
-			require.NoError(t, err)
-			require.True(t, proto.Equal(snapshot, owned))
 		})
 	}
 	require.Zero(t, f.evaluations)

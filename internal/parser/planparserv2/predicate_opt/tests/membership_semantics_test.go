@@ -132,6 +132,7 @@ func TestRewriteInNotEqualThreeValuedSemantics(t *testing.T) {
 }
 
 func TestRewriteAndInWithNotIn(t *testing.T) {
+	pt.Switches(t)(true, true)
 	helper := buildSchemaHelperForRewriteNullableT(t)
 	cases := []struct {
 		name, filter, want string
@@ -169,6 +170,7 @@ func TestRewriteAndInWithNotInTemplate(t *testing.T) {
 }
 
 func TestRewriteIntegerExclusions(t *testing.T) {
+	pt.Switches(t)(true, true)
 	helper := buildSchemaHelperForRewriteNullableT(t)
 	cases := []struct {
 		name, filter, want string
@@ -202,6 +204,7 @@ func TestRewriteIntegerExclusions(t *testing.T) {
 }
 
 func TestRewriteVarCharExclusions(t *testing.T) {
+	pt.Switches(t)(true, true)
 	helper := buildSchemaHelperForRewriteNullableT(t)
 	for _, tc := range []struct{ name, input, want string }{
 		{"and_in_difference", `VarCharField IN ["z","b","a"] AND VarCharField NOT IN ["z","x","z"]`, `VarCharField IN ["a","b"]`},

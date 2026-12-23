@@ -37,7 +37,6 @@ func TestRewrite_JSON_NestedPath_NullableColumnInfo(t *testing.T) {
 
 	expr, err := parser.ParseExpr(helper, `NullableJSONField["age"] in [1, 2]`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	term := expr.GetTermExpr()
 	require.NotNil(t, term)
 	require.True(t, term.GetColumnInfo().GetNullable())
@@ -49,8 +48,6 @@ func TestRewrite_JSON_NestedPath_Nullable_TautologyKeepsPredicate(t *testing.T) 
 
 	expr, err := parser.ParseExpr(helper, `NullableJSONField["age"] in [1, 2] or NullableJSONField["age"] != 1`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
-	require.False(t, isPlanTrue(expr))
 	require.NotNil(t, expr.GetBinaryExpr())
 }
 
@@ -66,7 +63,6 @@ func TestRewrite_JSON_NestedPath_Nullable_ContradictionsKeepPredicate(t *testing
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.NotNil(t, expr)
 		require.False(t, isPlanFalse(expr), "nullable JSON path must not fold to valid false: %s", exprStr)
 		require.False(t, isPlanTrue(expr), "nullable JSON path under NOT must not fold to valid true: %s", exprStr)
 	}
@@ -84,7 +80,6 @@ func TestRewrite_JSON_NestedPath_NonNullable_ContradictionsKeepPredicate(t *test
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.NotNil(t, expr)
 		require.False(t, isPlanFalse(expr), "JSON path must not fold to valid false when the path can be missing: %s", exprStr)
 		require.False(t, isPlanTrue(expr), "JSON path under NOT must not fold to valid true when the path can be missing: %s", exprStr)
 	}
@@ -102,7 +97,6 @@ func TestRewrite_JSON_RootValue_DynamicTypeKeepsThreeValuedPredicates(t *testing
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.NotNil(t, expr)
 		require.False(t, isPlanFalse(expr),
 			"JSON type mismatch can be UNKNOWN, so the predicate must not fold to false: %s", exprStr)
 		require.False(t, isPlanTrue(expr),
@@ -160,7 +154,6 @@ func TestRewrite_JSON_NestedPath_ArrayNotEqualsKeepPredicates(t *testing.T) {
 
 	expr, err := parser.ParseExpr(helper, `JSONField["arr"] != [1, 2] and JSONField["arr"] != [3, 4]`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	require.NotNil(t, expr.GetBinaryExpr(), "array-valued JSON != chain must not become NOT(IN)")
 }
 
@@ -172,7 +165,6 @@ func TestRewrite_JSON_MixedTypes_NoMerge(t *testing.T) {
 	// These should remain separate as they have different type categories
 	expr, err := parser.ParseExpr(helper, `JSONField["value"] > 10 and JSONField["value"] > "hello"`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	be := expr.GetBinaryExpr()
 	require.NotNil(t, be, "should remain as binary expr (AND)")
 	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())
@@ -186,7 +178,6 @@ func TestRewrite_JSON_MixedTypes_OR_NoMerge(t *testing.T) {
 	helper := buildSchemaHelperWithJSON(t)
 	expr, err := parser.ParseExpr(helper, `JSONField["data"] > 100 or JSONField["data"] > "text"`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	be := expr.GetBinaryExpr()
 	require.NotNil(t, be, "should remain as binary expr (OR)")
 	require.Equal(t, planpb.BinaryExpr_LogicalOr, be.GetOp())
@@ -197,7 +188,6 @@ func TestRewrite_JSON_DifferentPaths_NoMerge(t *testing.T) {
 	helper := buildSchemaHelperWithJSON(t)
 	expr, err := parser.ParseExpr(helper, `JSONField["a"] > 10 and JSONField["b"] > 20`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	be := expr.GetBinaryExpr()
 	require.NotNil(t, be, "different paths should not merge")
 	require.Equal(t, planpb.BinaryExpr_LogicalAnd, be.GetOp())

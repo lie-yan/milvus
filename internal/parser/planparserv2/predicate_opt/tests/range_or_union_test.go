@@ -52,6 +52,7 @@ func TestRewriteOrIntegerPointAndRange(t *testing.T) {
 }
 
 func TestRewriteVarCharEqualityAndRange(t *testing.T) {
+	pt.Switches(t)(true, true)
 	helper := buildSchemaHelperForRewriteNullableT(t)
 	for _, tc := range []struct{ name, input, want string }{
 		{"and_point_inside", `VarCharField == "aa" AND "a" <= VarCharField < "b"`, `VarCharField == "aa"`},

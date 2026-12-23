@@ -614,10 +614,6 @@ func TestFactoringAnd_Issue54692(t *testing.T) {
 	cnfRaw := pt.ParseRaw(t, helper, cnf)
 	cnfPlan := optimizeFactoring(t, cnfRaw, false)
 	originalPlan := optimizeFactoring(t, pt.ParseRaw(t, helper, original), false)
-	t.Logf("cnf filter:      %s", cnf)
-	t.Logf("cnf plan:        %v", cnfPlan)
-	t.Logf("original filter: %s", original)
-	t.Logf("original plan:   %v", originalPlan)
 	require.True(t, factoringShape(t, originalPlan) == factoringShape(t, cnfPlan), "original:\n%v\ncnf:\n%v", originalPlan, cnfPlan)
 
 	cAtom := optimizeFactoring(t, pt.ParseRaw(t, helper, c), false)

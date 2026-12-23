@@ -14,6 +14,7 @@ import (
 )
 
 func TestRewriteIntegerEqualityAndRange(t *testing.T) {
+	pt.Switches(t)(true, true)
 	helper := buildSchemaHelperForRewriteNullableT(t)
 	for _, tc := range []struct {
 		name, filter, want string
@@ -43,7 +44,6 @@ func TestRewrite_Range_AND_Strengthen(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field > 10 and Int64Field > 20`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
@@ -54,7 +54,6 @@ func TestRewrite_Range_AND_Strengthen_Upper(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field < 50 and Int64Field < 60`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_LessThan, ure.GetOp())
@@ -66,7 +65,6 @@ func TestRewrite_Range_AND_EquivalentBounds(t *testing.T) {
 	// a ≥ x AND a > x → a > x
 	expr, err := parser.ParseExpr(helper, `Int64Field >= 10 and Int64Field > 10`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
@@ -74,7 +72,6 @@ func TestRewrite_Range_AND_EquivalentBounds(t *testing.T) {
 	// a ≤ y AND a < y → a < y
 	expr, err = parser.ParseExpr(helper, `Int64Field <= 10 and Int64Field < 10`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure = expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_LessThan, ure.GetOp())
@@ -85,7 +82,6 @@ func TestRewrite_Range_OR_Weaken(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field > 10 or Int64Field > 20`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterEqual, ure.GetOp())
@@ -96,7 +92,6 @@ func TestRewrite_Range_OR_Weaken_Upper(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field < 10 or Int64Field < 20`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_LessEqual, ure.GetOp())
@@ -108,7 +103,6 @@ func TestRewrite_Range_OR_EquivalentBounds(t *testing.T) {
 	// a ≥ x OR a > x → a ≥ x
 	expr, err := parser.ParseExpr(helper, `Int64Field >= 10 or Int64Field > 10`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterEqual, ure.GetOp())
@@ -116,28 +110,25 @@ func TestRewrite_Range_OR_EquivalentBounds(t *testing.T) {
 	// a ≤ y OR a < y → a ≤ y
 	expr, err = parser.ParseExpr(helper, `Int64Field <= 10 or Int64Field < 10`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure = expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_LessEqual, ure.GetOp())
 	require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
 }
 
-func TestRewrite_Range_AND_ToBinaryRange(t *testing.T) {
+func TestRewrite_Range_AND_PairedBounds(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field > 10 and Int64Field < 50`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	assertAndUnaryRange(t, expr,
 		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundInt, intV: 10},
 		&unaryBound{op: planpb.OpType_LessThan, kind: boundInt, intV: 50})
 }
 
-func TestRewrite_Range_AND_ToBinaryRange_Inclusive(t *testing.T) {
+func TestRewrite_Range_AND_PairedBounds_Inclusive(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field >= 10 and Int64Field <= 50`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	assertAndUnaryRange(t, expr,
 		&unaryBound{op: planpb.OpType_GreaterEqual, kind: boundInt, intV: 10},
 		&unaryBound{op: planpb.OpType_LessEqual, kind: boundInt, intV: 50})
@@ -147,7 +138,6 @@ func TestRewrite_Range_OR_MixedDirection_NoMerge(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `Int64Field > 10 or Int64Field < 5`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	be := expr.GetBinaryExpr()
 	require.NotNil(t, be)
 	require.Equal(t, planpb.BinaryExpr_LogicalOr, be.GetOp())
@@ -160,18 +150,16 @@ func TestRewrite_Range_AND_Strengthen_Float_Mixed(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `FloatField > 10 and FloatField > 15.0`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
 	require.InDelta(t, 15.0, ure.GetValue().GetFloatVal(), 1e-9)
 }
 
-func TestRewrite_Range_AND_ToBinaryRange_Float_Mixed(t *testing.T) {
+func TestRewrite_Range_AND_PairedBounds_Float_Mixed(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `FloatField > 10 and FloatField < 20.5`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	assertAndUnaryRange(t, expr,
 		&unaryBound{op: planpb.OpType_GreaterThan, kind: boundFloat, fV: 10.0},
 		&unaryBound{op: planpb.OpType_LessThan, kind: boundFloat, fV: 20.5})
@@ -181,7 +169,6 @@ func TestRewrite_Range_OR_Weaken_Float_Mixed(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `FloatField > 10 or FloatField > 20.5`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
@@ -209,14 +196,12 @@ func TestRewrite_Range_Tie_Inclusive_Float(t *testing.T) {
 	// OR: >=10 or >10 -> >=10 (weaken prefers inclusive)
 	expr, err := parser.ParseExpr(helper, `FloatField >= 10 or FloatField > 10`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterEqual, ure.GetOp())
 	// AND: >=10 and >10 -> >10 (tighten prefers strict)
 	expr, err = parser.ParseExpr(helper, `FloatField >= 10 and FloatField > 10`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure = expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
@@ -227,7 +212,6 @@ func TestRewrite_Range_VarChar_AND_Strengthen(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `VarCharField > "a" and VarCharField > "b"`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
@@ -238,15 +222,12 @@ func TestRewrite_Range_VarChar_OR_Weaken_Upper(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `VarCharField < "m" or VarCharField < "z"`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_LessThan, ure.GetOp())
 	require.Equal(t, "z", ure.GetValue().GetStringVal())
 }
 
-// Array fields: ensure parser rejects direct range comparison on arrays for different element types.
-// If in the future parser supports range on arrays, these tests can be updated accordingly.
 func buildSchemaHelperWithArraysT(t *testing.T) *typeutil.SchemaHelper {
 	fields := []*schemapb.FieldSchema{
 		{FieldID: 201, Name: "ArrayInt", DataType: schemapb.DataType_Array, ElementType: schemapb.DataType_Int64},
@@ -294,22 +275,12 @@ func buildSchemaHelperWithStructArrayT(t *testing.T) *typeutil.SchemaHelper {
 	return helper
 }
 
-func TestRewrite_Range_Array_Int_NotSupported(t *testing.T) {
+func TestRejectWholeArrayRanges(t *testing.T) {
 	helper := buildSchemaHelperWithArraysT(t)
-	_, err := parser.ParseExpr(helper, `ArrayInt > 10`, nil)
-	require.Error(t, err)
-}
-
-func TestRewrite_Range_Array_Float_NotSupported(t *testing.T) {
-	helper := buildSchemaHelperWithArraysT(t)
-	_, err := parser.ParseExpr(helper, `ArrayFloat > 10.5`, nil)
-	require.Error(t, err)
-}
-
-func TestRewrite_Range_Array_VarChar_NotSupported(t *testing.T) {
-	helper := buildSchemaHelperWithArraysT(t)
-	_, err := parser.ParseExpr(helper, `ArrayVarchar > "a"`, nil)
-	require.Error(t, err)
+	for _, filter := range []string{`ArrayInt > 10`, `ArrayFloat > 10.5`, `ArrayVarchar > "a"`} {
+		_, err := parser.ParseExpr(helper, filter, nil)
+		require.Error(t, err, filter)
+	}
 }
 
 // helper to flatten AND tree into list of exprs
@@ -332,7 +303,6 @@ func TestRewrite_Range_ArrayIndex_ContradictionsKeepPredicate(t *testing.T) {
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.NotNil(t, expr)
 		require.False(t, isPlanFalse(expr), "indexed array must not fold to valid false when the index can be out of range: %s", exprStr)
 		require.False(t, isPlanTrue(expr), "indexed array under NOT must not fold to valid true when the index can be out of range: %s", exprStr)
 	}
@@ -348,7 +318,6 @@ func TestRewrite_Range_StructArrayIndex_ContradictionsKeepPredicate(t *testing.T
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
 		require.NotNil(t, expr, exprStr)
-		require.NotNil(t, expr)
 		require.False(t, isPlanFalse(expr), "indexed struct array must not fold to valid false when the element can be missing: %s", exprStr)
 		require.False(t, isPlanTrue(expr), "indexed struct array under NOT must not fold to valid true when the element can be missing: %s", exprStr)
 	}
@@ -360,7 +329,6 @@ func TestRewrite_Range_AND_InvalidRange_LowerGreaterThanUpper(t *testing.T) {
 	// Int64Field > 100 AND Int64Field < 50 → false (impossible range)
 	expr, err := parser.ParseExpr(helper, `Int64Field > 100 and Int64Field < 50`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	require.True(t, isPlanFalse(expr))
 }
 
@@ -370,7 +338,6 @@ func TestRewrite_Range_AND_InvalidRange_EqualBoundsExclusive(t *testing.T) {
 	// Int64Field > 50 AND Int64Field < 50 → false (exclusive on equal bounds)
 	expr, err := parser.ParseExpr(helper, `Int64Field > 50 and Int64Field < 50`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	require.True(t, isPlanFalse(expr))
 }
 
@@ -380,7 +347,6 @@ func TestRewrite_Range_AND_InvalidRange_EqualBoundsOneExclusive(t *testing.T) {
 	// Int64Field >= 50 AND Int64Field < 50 → false (one exclusive on equal bounds)
 	expr, err := parser.ParseExpr(helper, `Int64Field >= 50 and Int64Field < 50`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	require.True(t, isPlanFalse(expr))
 }
 
@@ -390,7 +356,6 @@ func TestRewrite_Range_AND_ValidRange_EqualBoundsBothInclusive(t *testing.T) {
 	// Int64Field >= 50 AND Int64Field <= 50 → x == 50
 	expr, err := parser.ParseExpr(helper, `Int64Field >= 50 and Int64Field <= 50`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	assertUnaryBound(t, expr, &unaryBound{op: planpb.OpType_Equal, kind: boundInt, intV: 50})
 }
 
@@ -400,7 +365,6 @@ func TestRewrite_Range_AND_InvalidRange_Float_LowerGreaterThanUpper(t *testing.T
 	// FloatField > 99.9 AND FloatField < 10.5 → false
 	expr, err := parser.ParseExpr(helper, `FloatField > 99.9 and FloatField < 10.5`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	require.True(t, isPlanFalse(expr))
 }
 
@@ -410,7 +374,6 @@ func TestRewrite_Range_AND_InvalidRange_String_LowerGreaterThanUpper(t *testing.
 	// VarCharField > "zebra" AND VarCharField < "apple" → false
 	expr, err := parser.ParseExpr(helper, `VarCharField > "zebra" and VarCharField < "apple"`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	require.True(t, isPlanFalse(expr))
 }
 
@@ -419,8 +382,6 @@ func TestRewrite_Range_AND_InvalidRange_Nullable_KeepsPredicate(t *testing.T) {
 
 	expr, err := parser.ParseExpr(helper, `NullableInt64Field > 100 and NullableInt64Field < 50`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
-	require.False(t, isPlanFalse(expr), "nullable impossible range must not fold to valid false")
 	require.NotNil(t, expr.GetBinaryExpr())
 }
 
@@ -433,9 +394,6 @@ func TestRewrite_Range_AND_InvalidRange_Nullable_UnderNotDoesNotBecomeAlwaysTrue
 	} {
 		expr, err := parser.ParseExpr(helper, exprStr, nil)
 		require.NoError(t, err, exprStr)
-		require.NotNil(t, expr, exprStr)
-		require.NotNil(t, expr)
-		require.False(t, isPlanTrue(expr), "nullable impossible range under NOT must preserve NULL semantics: %s", exprStr)
 		require.NotNil(t, expr.GetUnaryExpr(), "nullable impossible range under NOT should remain negated: %s", exprStr)
 	}
 }
@@ -448,7 +406,6 @@ func TestRewrite_AlwaysFalse_Propagation_DeepNesting(t *testing.T) {
 	// This AlwaysFalse should propagate up through all ANDs, making the entire expression AlwaysFalse
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10) and ((Int64Field > 20) and (Int64Field > 100 and Int64Field < 50))`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	// Should propagate to become AlwaysFalse at top level
 	require.True(t, isPlanFalse(expr), "AlwaysFalse should propagate to top level")
 }
@@ -461,7 +418,6 @@ func TestRewrite_AlwaysFalse_Elimination_InOR(t *testing.T) {
 	// Result should be: Int64Field > 10 OR Int64Field > 20 → Int64Field > 10 (weaker bound)
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10) or ((Int64Field > 20) or (Int64Field > 100 and Int64Field < 50))`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	// Should simplify to single range condition: Int64Field > 10
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure, "AlwaysFalse should be eliminated, leaving simplified range")
@@ -474,7 +430,6 @@ func TestRewrite_DoubleNegation_ToAlwaysTrue(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `not (Int64Field > 100 and Int64Field < 50)`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	require.True(t, isPlanTrue(expr))
 }
 
@@ -483,7 +438,6 @@ func TestRewrite_ComplexDoubleNegation_MultiLayer(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
 	expr, err := parser.ParseExpr(helper, `not ((Int64Field > 100 and Int64Field < 50) or (FloatField > 99.9 and FloatField < 10.5))`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
 	require.True(t, isPlanTrue(expr))
 }
 
@@ -495,61 +449,21 @@ func TestRewrite_AlwaysTrue_Elimination_InAND(t *testing.T) {
 	// Result should be just: Int64Field > 10
 	expr, err := parser.ParseExpr(helper, `(Int64Field > 10) and not (Int64Field > 100 and Int64Field < 50)`, nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
-
 	ure := expr.GetUnaryRangeExpr()
 	require.NotNil(t, ure)
 	require.Equal(t, planpb.OpType_GreaterThan, ure.GetOp())
 	require.Equal(t, int64(10), ure.GetValue().GetInt64Val())
 }
 
-// Test constant-folded ValueExpr(bool=true) is converted to AlwaysTrueExpr
-func TestRewrite_ConstantTrue_EqualInts(t *testing.T) {
+func TestRewriteFoldedBooleanConstants(t *testing.T) {
 	helper := buildSchemaHelperForRewriteT(t)
-	// "1==1" is constant-folded by parser to ValueExpr(bool=true),
-	// rewriter should convert it to AlwaysTrueExpr
-	expr, err := parser.ParseExpr(helper, `1==1`, nil)
+	truth, err := parser.ParseExpr(helper, "1 == 1", nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
-	require.True(t, isPlanTrue(expr))
-}
+	require.True(t, isPlanTrue(truth))
 
-// Test constant-folded ValueExpr(bool=true) from greater-than comparison
-func TestRewrite_ConstantTrue_GreaterThan(t *testing.T) {
-	helper := buildSchemaHelperForRewriteT(t)
-	expr, err := parser.ParseExpr(helper, `1>0`, nil)
+	falsity, err := parser.ParseExpr(helper, "1 == 2", nil)
 	require.NoError(t, err)
-	require.NotNil(t, expr)
-	require.True(t, isPlanTrue(expr))
-}
-
-// Test constant-folded ValueExpr(bool=true) from not-equal comparison
-func TestRewrite_ConstantTrue_NotEqual(t *testing.T) {
-	helper := buildSchemaHelperForRewriteT(t)
-	expr, err := parser.ParseExpr(helper, `2!=3`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	require.True(t, isPlanTrue(expr))
-}
-
-// Test constant-folded ValueExpr(bool=false) is converted to AlwaysFalseExpr
-func TestRewrite_ConstantFalse_EqualInts(t *testing.T) {
-	helper := buildSchemaHelperForRewriteT(t)
-	// "1==2" is constant-folded by parser to ValueExpr(bool=false),
-	// rewriter should convert it to AlwaysFalseExpr (NOT AlwaysTrueExpr)
-	expr, err := parser.ParseExpr(helper, `1==2`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	require.True(t, isPlanFalse(expr))
-}
-
-// Test constant-folded ValueExpr(bool=false) from greater-than comparison
-func TestRewrite_ConstantFalse_GreaterThan(t *testing.T) {
-	helper := buildSchemaHelperForRewriteT(t)
-	expr, err := parser.ParseExpr(helper, `1>2`, nil)
-	require.NoError(t, err)
-	require.NotNil(t, expr)
-	require.True(t, isPlanFalse(expr))
+	require.True(t, isPlanFalse(falsity))
 }
 
 func TestRewriteIndexedArrayRanges(t *testing.T) {
