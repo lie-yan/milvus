@@ -103,6 +103,7 @@ func (s *EmptyPipelineSuite) TestOptimizedDeleteParity() {
 						result, err := c.Delete(ctx, &milvuspb.DeleteRequest{CollectionName: name, Expr: expr, ExprTemplateValues: map[string]*schemapb.TemplateValue{"bf": {Val: &schemapb.TemplateValue_BytesVal{BytesVal: builder.Marshal()}}}})
 						r.NoError(err)
 						r.False(merr.Ok(result.GetStatus()))
+						r.Equal(int32(1100), result.GetStatus().GetCode())
 						if expr == "membership_match(pk, {bf}, type=bloom)" {
 							r.Contains(result.GetStatus().GetReason(), "approximate bloom filter blob")
 						} else {
@@ -112,10 +113,11 @@ func (s *EmptyPipelineSuite) TestOptimizedDeleteParity() {
 					}
 					if enabled {
 						expr := "not (pk == 1 and pk == 2)"
-						dirs := s.arm(schema, "optimize:5", expr)
+						dirs := s.arm(schema, fullSchedule, expr)
 						result, err := c.Delete(ctx, &milvuspb.DeleteRequest{CollectionName: name, Expr: expr})
 						r.NoError(err)
 						r.False(merr.Ok(result.GetStatus()))
+						r.Equal(int32(1100), result.GetStatus().GetCode())
 						r.Contains(result.GetStatus().GetReason(), "empty or always true")
 						s.translated(dirs, true, outcomeTranslated)
 						r.Equal(all, readIDs())
@@ -131,7 +133,7 @@ func (s *EmptyPipelineSuite) TestOptimizedDeleteParity() {
 				}
 				sort.Slice(expectedDeleted, func(i, j int) bool { return expectedDeleted[i] < expectedDeleted[j] })
 				sort.Slice(expectedSurvivors, func(i, j int) bool { return expectedSurvivors[i] < expectedSurvivors[j] })
-				dirs := s.arm(schema, "optimize:5", tc.expr)
+				dirs := s.arm(schema, fullSchedule, tc.expr)
 				deleted, err := c.Delete(ctx, &milvuspb.DeleteRequest{CollectionName: name, Expr: tc.expr})
 				r.NoError(merr.CheckRPCCall(deleted, err))
 				r.Equal(int64(len(expectedDeleted)), deleted.GetDeleteCnt())
@@ -149,7 +151,7 @@ func (s *EmptyPipelineSuite) TestOptimizedDeleteParity() {
 							After  int `json:"after_nodes"`
 						}
 						r.NoError(json.Unmarshal(data, &receipt))
-						r.Equal(5, receipt.Passes)
+						r.Equal(scheduleLength, receipt.Passes)
 						r.Less(receipt.After, receipt.Before, "must actually simplify, not just round-trip")
 					}
 				}

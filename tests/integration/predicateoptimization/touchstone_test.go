@@ -95,7 +95,10 @@ func (s *EmptyPipelineSuite) touchstoneExecutionParity(optimized bool) {
 			s.WaitForLoad(ctx, name)
 			actions := []string{"observe"}
 			if optimized {
-				actions = []string{"optimize:1", "optimize:2", "optimize:3", "optimize:4", "optimize:5"}
+				actions = nil
+				for count := 1; count <= scheduleLength; count++ {
+					actions = append(actions, "optimize:"+strconv.Itoa(count))
+				}
 			}
 			for _, action := range actions {
 				for _, enabled := range []bool{false, true} {

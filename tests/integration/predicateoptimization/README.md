@@ -13,7 +13,7 @@ The suite compares switch-off/on query/count, search, hybrid and scorer results.
 
 `TestMain` builds a temporary server using a Go compiler overlay. The call from the built-in `orchestration.Apply` to `Optimize` is wrapped; normal source files and the normal binary remain unchanged. The wrapper publishes receipts containing the proxy PID, outcome and error code. The build fails if that source seam changes. `probe.go.txt` is fixture input, not a production Go source file.
 
-Each test arms exact deterministic protobuf hashes computed from the same collection schema and post-legacy parser output. A per-attempt exclusive claim makes observations one-shot; unrelated expressions cannot consume them. Control files and atomic JSON receipts live under the suite's temporary directory until its processes stop. Only proxy processes receive the control path. There is no production configuration key, global runtime override or public diagnostic API.
+Each test arms exact deterministic protobuf hashes computed from the same collection schema and normalized parser output. A per-attempt exclusive claim makes observations one-shot; unrelated expressions cannot consume them. Control files and atomic JSON receipts live under the suite's temporary directory until its processes stop. Only proxy processes receive the control path. There is no production configuration key, global runtime override or public diagnostic API.
 
 The observation action runs the built-in no-op round trip. The pause action blocks one selected attempt behind a bounded release barrier, allowing the real client RPC to be canceled before optimization completes. The fault action injects a validation error and checks that query/search/scorer retain the original. Fault cases do not claim that an ordinary user can produce the injected error.
 
@@ -34,7 +34,7 @@ checks both native rewrite settings against independent three-valued expectation
 
 ## Optimized touchstone gate
 
-`TestTouchstoneOptimizedExecutionParity` repeats the touchstone matrix after each cumulative prefix of the five passes. The orchestration overlay selects the prefix from the exact source control and records `rewritten.json`; count 5 calls the production rewrite function. P/NOT P and UNKNOWN expectations remain independent of graph shape. `TestOptimizedExecutionParity` also runs the query/count/search/hybrid/scorer regression with all five passes. Unmatched requests use the production optimizer; explicit observation actions select the zero-pass baseline only in this test server.
+`TestTouchstoneOptimizedExecutionParity` repeats the touchstone matrix after each cumulative prefix of the nine passes. The orchestration overlay selects the prefix from the exact source control and records `rewritten.json`; count 9 calls the production rewrite function. P/NOT P and UNKNOWN expectations remain independent of graph shape. `TestOptimizedExecutionParity` also runs the query/count/search/hybrid/scorer regression with all nine passes. Unmatched requests use the production optimizer; explicit observation actions select the zero-pass baseline only in this test server.
 
 ```sh
 milvus-dev-cli go-integration local . -b master --allow-dirty \

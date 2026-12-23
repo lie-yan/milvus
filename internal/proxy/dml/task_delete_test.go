@@ -544,7 +544,13 @@ func (s *DeleteRunnerSuite) TestInitFailure() {
 		s.mockCache.EXPECT().GetCollectionInfo(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(deleteCollectionInfo(s.schema), nil)
 
 		dr.metaCache = s.mockCache
-		s.Error(dr.Init(context.Background()))
+		err := dr.Init(context.Background())
+		s.ErrorIs(err, merr.ErrQueryPlan)
+		s.ErrorIs(err, merr.ErrParameterInvalid)
+		s.Equal(merr.InputError, merr.GetErrorType(err))
+		s.Equal(int32(1100), merr.Status(err).GetCode())
+		s.False(merr.Status(err).GetRetriable())
+		s.Nil(dr.result)
 	})
 	s.Run("delete with always true expression failed", func() {
 		alwaysTrueExpr := " "
@@ -892,6 +898,9 @@ func TestDeleteRunner_Run(t *testing.T) {
 		}
 		err = dr.complexDelete(ctx)
 		require.ErrorIs(t, err, merr.ErrParameterTooLarge)
+		require.Equal(t, merr.InputError, merr.GetErrorType(err))
+		require.Equal(t, int32(1102), merr.Status(err).GetCode())
+		require.False(t, merr.Status(err).GetRetriable())
 		require.NotEmpty(t, plan.GetOutputFieldIds(),
 			"output fields must be finalized before the one-time marshal")
 	})

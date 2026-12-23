@@ -111,11 +111,11 @@ func (s *EmptyPipelineSuite) TestSegmentPruning() {
 	described, err := s.Cluster.MilvusClient.DescribeCollection(ctx, &milvuspb.DescribeCollectionRequest{CollectionName: name})
 	s.Require().NoError(merr.CheckRPCCall(described, err))
 	schema = described.GetSchema()
-	search := integration.ConstructSearchRequest("", name, "cluster_key == 42", "vec", schemapb.DataType_FloatVector, nil, metric.L2, map[string]any{"nprobe": 4}, 1, dim, 5, -1)
+	search := integration.ConstructSearchRequest("", name, "cluster_key == 42 and cluster_key > 0", "vec", schemapb.DataType_FloatVector, nil, metric.L2, map[string]any{"nprobe": 4}, 1, dim, 5, -1)
 	var baseline *schemapb.SearchResultData
 	for _, enabled := range []bool{false, true} {
 		s.setEnabled(ctx, enabled)
-		for _, expr := range []string{"cluster_key == 42", "cluster_key == -1"} {
+		for _, expr := range []string{"cluster_key == 42 and cluster_key > 0", "cluster_key == -1"} {
 			dirs := s.arm(schema, "observe", expr)
 			before := s.executionFeatures(ctx)["segment_prune"]
 			query, err := s.Cluster.MilvusClient.Query(ctx, &milvuspb.QueryRequest{CollectionName: name, Expr: expr, OutputFields: []string{"count(*)"}, UseDefaultConsistency: true})

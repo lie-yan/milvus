@@ -157,6 +157,11 @@ type attemptControl struct {
 type attemptOutcome string
 
 const (
+	scheduleLength = 9
+	fullSchedule   = "optimize:all"
+)
+
+const (
 	outcomeTranslated attemptOutcome = "translated"
 	outcomeFailed     attemptOutcome = "failed"
 )
@@ -182,12 +187,12 @@ func (s *EmptyPipelineSuite) parseNativeExpr(helper *typeutil.SchemaHelper, sour
 	return expr
 }
 
-// Select exact post-legacy expressions; one-shot receipts exclude unrelated requests.
+// Select exact normalized expressions; one-shot receipts exclude unrelated requests.
 func (s *EmptyPipelineSuite) arm(schema *schemapb.CollectionSchema, action string, sources ...string) []string {
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	s.Require().NoError(err)
 	if s.optimized && action == "observe" {
-		action = "optimize:5"
+		action = fullSchedule
 	}
 	controls := map[string]attemptControl{}
 	var dirs []string

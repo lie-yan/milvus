@@ -178,6 +178,8 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 			{"3 <= i < 12", func(i int) bool { return i >= 3 && i < 12 }},
 			{"i < j", func(int) bool { return true }},
 			{"i in [9, 2, 9, 0]", func(i int) bool { return i == 9 || i == 2 || i == 0 }},
+			{"i == 8 or i == 9", func(i int) bool { return i == 8 || i == 9 }},
+			{"not (i == 8 or i == 9)", func(i int) bool { return i != 8 && i != 9 }},
 			{"i > 7 and n is null", func(i int) bool { return i > 7 && i%2 != 0 }},
 			{"i + 1 < 20", func(i int) bool { return i < 19 }},
 			{"3 <= narrow < 12", func(i int) bool { return i >= 3 && i < 12 }},
@@ -241,13 +243,25 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 			r.NoError(merr.CheckRPCCall(found, err))
 			s.translated(dirs, enabled, outcomeTranslated)
 			r.Equal([]int64{8, 9, 10, 11, 12}, found.GetResults().GetIds().GetIntId().GetData())
+			r.Equal([]float32{81, 100, 121, 144, 169}, found.GetResults().GetScores())
 			if !enabled {
 				baselineSearch = proto.Clone(found.GetResults()).(*schemapb.SearchResultData)
 			} else {
 				r.Equal(baselineSearch.GetIds(), found.GetResults().GetIds())
 				r.Equal(baselineSearch.GetScores(), found.GetResults().GetScores())
 			}
-			for _, pair := range []struct{ main, scorer string }{{"i > 7", "i < 12"}, {"i + 1 < 20", "i < 12"}, {"i > 7", "i + 1 < 20"}, {"", "i < 12"}} {
+			// Distance to the zero vector is (pk+1)^2. A matching boost
+			// doubles the distance before ranking, not after top-k selection.
+			for _, pair := range []struct {
+				main, scorer string
+				ids          []int64
+				scores       []float32
+			}{
+				{"i > 7", "i < 12", []int64{8, 12, 13, 9, 14}, []float32{162, 169, 196, 200, 225}},
+				{"i + 1 < 20", "i < 12", []int64{0, 1, 2, 3, 4}, []float32{2, 8, 18, 32, 50}},
+				{"i > 7", "i + 1 < 20", []int64{8, 9, 10, 11, 12}, []float32{162, 200, 242, 288, 338}},
+				{"", "i < 12", []int64{0, 1, 2, 3, 4}, []float32{2, 8, 18, 32, 50}},
+			} {
 				request := proto.Clone(search).(*milvuspb.SearchRequest)
 				request.Dsl = pair.main
 				request.FunctionScore = &schemapb.FunctionScore{Functions: []*schemapb.FunctionSchema{{Name: "boost", Type: schemapb.FunctionType_Rerank, Params: []*commonpb.KeyValuePair{{Key: "reranker", Value: "boost"}, {Key: "filter", Value: pair.scorer}, {Key: "weight", Value: "2"}}}}}
@@ -263,6 +277,8 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 				}
 				s.translated(dirs, enabled, outcomes...)
 				key := pair.main + "/" + pair.scorer
+				r.Equal(pair.ids, result.GetResults().GetIds().GetIntId().GetData(), key)
+				r.Equal(pair.scores, result.GetResults().GetScores(), key)
 				if !enabled {
 					scorerBaselines[key] = proto.Clone(result.GetResults()).(*schemapb.SearchResultData)
 				} else {
@@ -280,6 +296,11 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 			r.NoError(merr.CheckRPCCall(hybrid, err))
 			s.translated(dirs, enabled, outcomeTranslated, outcomeTranslated)
 			r.Equal([]int64{8, 9, 10, 11, 12}, hybrid.GetResults().GetIds().GetIntId().GetData())
+			// Both subqueries have the same ordering. Each contributes 1/(60+rank).
+			r.Len(hybrid.GetResults().GetScores(), 5)
+			for i, score := range hybrid.GetResults().GetScores() {
+				r.InDelta(2.0/float64(61+i), score, 1e-7)
+			}
 			if !enabled {
 				baselineHybrid = proto.Clone(hybrid.GetResults()).(*schemapb.SearchResultData)
 			} else {
@@ -293,11 +314,51 @@ func (s *EmptyPipelineSuite) TestExecutionParity() {
 		if !indexed {
 			s.verifyFailures(ctx, name, schema, search)
 		}
+		if s.optimized {
+			s.checkPartialUpsert(ctx, name)
+		}
 		r.NoError(os.Remove(filepath.Join(s.controlDir, "control.json")))
 		status, err = c.ReleaseCollection(ctx, &milvuspb.ReleaseCollectionRequest{CollectionName: name})
 		r.NoError(merr.CheckRPCCall(status, err))
 		status, err = c.DropCollection(ctx, &milvuspb.DropCollectionRequest{CollectionName: name})
 		r.NoError(merr.CheckRPCCall(status, err))
+	}
+}
+
+// Partial updates requery the old rows by PK. Verify the updated column,
+// retained partition keys and an untouched neighbor after each write.
+func (s *EmptyPipelineSuite) checkPartialUpsert(ctx context.Context, name string) {
+	c, r := s.Cluster.MilvusClient, s.Require()
+	for mode, enabled := range []bool{false, true} {
+		s.setEnabled(ctx, enabled)
+		start := int64(3000 + 10*mode)
+		result, err := c.Upsert(ctx, &milvuspb.UpsertRequest{
+			CollectionName: name, PartialUpdate: true, NumRows: 2,
+			FieldsData: []*schemapb.FieldData{
+				integration.NewInt64FieldDataWithStart("pk", 2, 8),
+				integration.NewInt64FieldDataWithStart("i", 2, 8),
+				integration.NewInt64FieldDataWithStart("j", 2, start),
+			},
+		})
+		r.NoError(merr.CheckRPCCall(result, err))
+		r.Equal(int64(2), result.GetUpsertCnt())
+		r.ElementsMatch([]int64{8, 9}, result.GetIDs().GetIntId().GetData())
+		got, err := c.Query(ctx, &milvuspb.QueryRequest{
+			CollectionName: name, Expr: "pk in [7, 8, 9, 9]", OutputFields: []string{"pk", "i", "j", "text"},
+			ConsistencyLevel: commonpb.ConsistencyLevel_Strong,
+		})
+		r.NoError(merr.CheckRPCCall(got, err))
+		fields := make(map[string]*schemapb.ScalarField)
+		for _, field := range got.GetFieldsData() {
+			fields[field.GetFieldName()] = field.GetScalars()
+		}
+		ids := fields["pk"].GetLongData().GetData()
+		r.ElementsMatch([]int64{7, 8, 9}, ids)
+		r.Equal(ids, fields["i"].GetLongData().GetData())
+		for pos, id := range ids {
+			r.Equal(map[int64]int64{7: 8, 8: start, 9: start + 1}[id], fields["j"].GetLongData().GetData()[pos])
+			r.Equal(strconv.Itoa(int(id%3)), fields["text"].GetStringData().GetData()[pos])
+		}
 	}
 }
 

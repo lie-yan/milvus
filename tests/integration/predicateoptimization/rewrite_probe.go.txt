@@ -7,14 +7,18 @@ func probeRewriter(source *planpb.Expr) func(expressions.Expression, *functionco
 		if err != nil || marshalErr != nil || json.Unmarshal(raw, &controls) != nil { return rewrite(root, context) }
 		selected := controls[fmt.Sprintf("%x", sha256.Sum256(encoded))]
 		if !strings.HasPrefix(selected.Action, "optimize:") { return rewrite(root, context) }
-		count, err := strconv.Atoi(strings.TrimPrefix(selected.Action, "optimize:"))
-		if err != nil || count < 1 || count > 5 { panic("invalid test pass count") }
+		rules := rewriteRules(context)
+		count := len(rules)
+		if selected.Action != "optimize:all" {
+			count, err = strconv.Atoi(strings.TrimPrefix(selected.Action, "optimize:"))
+			if err != nil || count < 1 || count > len(rules) { panic("invalid test pass count") }
+		}
 		var nodes func(expressions.Expression) int
 		nodes = func(node expressions.Expression) int { n := 1; for i := 0; i < node.ChildCount(); i++ { n += nodes(node.ChildAt(i)) }; return n }
 		before := nodes(root)
 		start := time.Now()
 		var result expressions.Expression
-		if count == 5 { result, err = rewrite(root, context) } else { result, err = applyRewriters(root, rewriteRules(context)[:count]) }
+		if count == len(rules) { result, err = rewrite(root, context) } else { result, err = applyRewriters(root, rules[:count]) }
 		elapsed := time.Since(start).Nanoseconds()
 		if err != nil { return nil, err }
 		receipt, err := json.Marshal(map[string]any{"passes":count,"before_nodes":before,"after_nodes":nodes(result),"rewrite_ns":elapsed})
