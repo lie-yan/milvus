@@ -1,8 +1,7 @@
 // Package domain_merge_rewriter merges same-column atoms in flat AND/OR
 // regions by extracting exact per-column summaries, reconstructing one
-// candidate, and replacing only strictly smaller groups. It plays the role of
-// Presto's ExpressionDomainTranslator driver over the analysis/ value-set
-// algebra: AND intersects per-column true sets, OR unions them.
+// candidate, and replacing only strictly smaller groups. AND intersects the
+// sets of values that satisfy each predicate; OR takes their union.
 package domain_merge_rewriter
 
 import (
