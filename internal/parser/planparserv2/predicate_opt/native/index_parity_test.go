@@ -52,20 +52,25 @@ func TestPredicateNativeScalarIndexParity(t *testing.T) {
 
 	t.Run("int64", func(t *testing.T) {
 		field := &storage.Int64FieldData{Data: []int64{math.MinInt64, 0, 1, 2, 9007199254740992, 9007199254740993, math.MaxInt64, 0}, Nullable: true, ValidData: []bool{true, true, true, true, true, true, true, false}}
-		checkIndexedPredicates(t, 802, schemapb.DataType_Int64, field, []indexPredicate{
-			{"negated equality", "not (x == 1)", []int64{0, 1, 3, 4, 5, 6}, []int64{2}},
-			{"in_predicate", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}},
-			{"nullable guard", "x is null or x > 1", []int64{3, 4, 5, 6, 7}, []int64{0, 1, 2}},
-			{"large integers", "x > 9007199254740992 and x != 9223372036854775807", []int64{5}, []int64{0, 1, 2, 3, 4, 6}},
-		})
+		tests := []indexPredicate{
+			{"negated equality", "not (x == 1)", []int64{0, 1, 3, 4, 5, 6}, []int64{2}, true},
+			{"in_predicate", "x in [1] and x in [1, 2]", []int64{2}, []int64{0, 1, 3, 4, 5, 6}, true},
+			{"nullable guard", "x is null or x > 1", []int64{3, 4, 5, 6, 7}, []int64{0, 1, 2}, false},
+			{"large integers", "x > 9007199254740992 and x != 9223372036854775807", []int64{5}, []int64{0, 1, 2, 3, 4, 6}, false},
+		}
+		for i, indexType := range []string{"INVERTED", "BITMAP", "STL_SORT"} {
+			t.Run(indexType, func(t *testing.T) {
+				checkIndexedPredicates(t, 870+int64(i)*4, indexType, schemapb.DataType_Int64, field, tests)
+			})
+		}
 	})
 	t.Run("varchar", func(t *testing.T) {
 		field := &storage.StringFieldData{
 			Data: []string{"b", "a", "c", "", "b", "c", "a", ""}, DataType: schemapb.DataType_VarChar,
 			Nullable: true, ValidData: []bool{true, true, true, true, true, true, true, false},
 		}
-		checkIndexedPredicates(t, 830, schemapb.DataType_VarChar, field, []indexPredicate{
-			{"repeated strings", `x in ["b", "a", "b"]`, []int64{0, 1, 4, 6}, []int64{2, 3, 5}},
+		checkIndexedPredicates(t, 830, "INVERTED", schemapb.DataType_VarChar, field, []indexPredicate{
+			{"repeated strings", `x in ["b", "a", "b"]`, []int64{0, 1, 4, 6}, []int64{2, 3, 5}, true},
 		})
 	})
 	t.Run("bool", func(t *testing.T) {
@@ -73,8 +78,8 @@ func TestPredicateNativeScalarIndexParity(t *testing.T) {
 			Data:     []bool{true, false, false, true, true, false, true, false},
 			Nullable: true, ValidData: []bool{true, true, true, true, true, true, true, false},
 		}
-		checkIndexedPredicates(t, 840, schemapb.DataType_Bool, field, []indexPredicate{
-			{"repeated booleans", "x in [true, false, true]", []int64{0, 1, 2, 3, 4, 5, 6}, nil},
+		checkIndexedPredicates(t, 840, "INVERTED", schemapb.DataType_Bool, field, []indexPredicate{
+			{"repeated booleans", "x in [true, false, true]", []int64{0, 1, 2, 3, 4, 5, 6}, nil, true},
 		})
 	})
 	t.Run("json", func(t *testing.T) {
@@ -82,10 +87,36 @@ func TestPredicateNativeScalarIndexParity(t *testing.T) {
 			Data:     [][]byte{[]byte(`{"a":"v"}`), []byte(`{"a":"other"}`), []byte(`{}`), []byte(`{"a":null}`), []byte(`{"a":1}`), []byte(`{"a":[]}`), []byte(`{"a":false}`), nil},
 			Nullable: true, ValidData: []bool{true, true, true, true, true, true, true, false},
 		}
-		checkIndexedPredicates(t, 820, schemapb.DataType_JSON, field, []indexPredicate{
-			{"repeated strings", `x["a"] in ["v", "a", "v"]`, []int64{0}, []int64{1}},
-			{"singleton term", `x["a"] in ["v"]`, []int64{0}, []int64{1}},
-			{"equality", `x["a"] == "v"`, []int64{0}, []int64{1}},
+		checkIndexedPredicates(t, 820, "INVERTED", schemapb.DataType_JSON, field, []indexPredicate{
+			{"repeated strings", `x["a"] in ["v", "a", "v"]`, []int64{0}, []int64{1}, true},
+			{"singleton term", `x["a"] in ["v"]`, []int64{0}, []int64{1}, true},
+			{"equality", `x["a"] == "v"`, []int64{0}, []int64{1}, false},
+		})
+	})
+	t.Run("integer array", func(t *testing.T) {
+		row := func(values ...int64) *schemapb.ScalarField {
+			return &schemapb.ScalarField{Data: &schemapb.ScalarField_LongData{LongData: &schemapb.LongArray{Data: values}}}
+		}
+		field := &storage.ArrayFieldData{
+			ElementType: schemapb.DataType_Int64, Nullable: true,
+			ValidData: []bool{true, true, true, true, true, true, false, true},
+			Data:      []*schemapb.ScalarField{row(1), row(), row(2), row(1, 2), row(0), row(), row(), row(3)},
+		}
+		checkIndexedPredicates(t, 860, "BITMAP", schemapb.DataType_Array, field, []indexPredicate{
+			{"grouped contains", "array_contains(x, 1) or array_contains(x, 2)", []int64{0, 2, 3}, []int64{1, 4, 5, 7}, true},
+		})
+	})
+	t.Run("float array", func(t *testing.T) {
+		row := func(values ...float32) *schemapb.ScalarField {
+			return &schemapb.ScalarField{Data: &schemapb.ScalarField_FloatData{FloatData: &schemapb.FloatArray{Data: values}}}
+		}
+		field := &storage.ArrayFieldData{
+			ElementType: schemapb.DataType_Float, Nullable: true,
+			ValidData: []bool{true, true, true, true, true, true, false, true},
+			Data:      []*schemapb.ScalarField{row(1), row(), row(2), row(1, 2), row(0), row(), row(), row(3)},
+		}
+		checkIndexedPredicates(t, 850, "INVERTED", schemapb.DataType_Array, field, []indexPredicate{
+			{"contains any", "array_contains_any(x, [1.0, 2.0, 1.0])", []int64{0, 2, 3}, []int64{1, 4, 5, 7}, false},
 		})
 	})
 }
@@ -93,9 +124,10 @@ func TestPredicateNativeScalarIndexParity(t *testing.T) {
 type indexPredicate struct {
 	name, text          string
 	trueRows, falseRows []int64
+	requireRewrite      bool
 }
 
-func checkIndexedPredicates(t *testing.T, id int64, kind schemapb.DataType, fieldData storage.FieldData, tests []indexPredicate) {
+func checkIndexedPredicates(t *testing.T, id int64, indexType string, kind schemapb.DataType, fieldData storage.FieldData, tests []indexPredicate) {
 	t.Helper()
 	schema := &schemapb.CollectionSchema{Name: "predicate_index", Fields: []*schemapb.FieldSchema{
 		{FieldID: 0, Name: "RowID", DataType: schemapb.DataType_Int64},
@@ -105,6 +137,10 @@ func checkIndexedPredicates(t *testing.T, id int64, kind schemapb.DataType, fiel
 	}}
 	if kind == schemapb.DataType_VarChar {
 		schema.Fields[3].TypeParams = []*commonpb.KeyValuePair{{Key: common.MaxLengthKey, Value: "64"}}
+	}
+	if kind == schemapb.DataType_Array {
+		schema.Fields[3].ElementType = fieldData.(*storage.ArrayFieldData).ElementType
+		schema.Fields[3].TypeParams = []*commonpb.KeyValuePair{{Key: common.MaxCapacityKey, Value: "4"}}
 	}
 	helper, err := typeutil.CreateSchemaHelper(schema)
 	require.NoError(t, err)
@@ -131,7 +167,7 @@ func checkIndexedPredicates(t *testing.T, id int64, kind schemapb.DataType, fiel
 		}
 	}
 	require.NotEmpty(t, fieldPath)
-	indexParams := []*commonpb.KeyValuePair{{Key: common.IndexTypeKey, Value: "INVERTED"}, {Key: common.LoadPriorityKey, Value: "HIGH"}}
+	indexParams := []*commonpb.KeyValuePair{{Key: common.IndexTypeKey, Value: indexType}, {Key: common.LoadPriorityKey, Value: "HIGH"}}
 	if kind == schemapb.DataType_JSON {
 		indexParams = append(indexParams, &commonpb.KeyValuePair{Key: common.JSONPathKey, Value: "/a"}, &commonpb.KeyValuePair{Key: common.JSONCastTypeKey, Value: "VARCHAR"})
 	}
@@ -187,13 +223,6 @@ func checkIndexedPredicates(t *testing.T, id int64, kind schemapb.DataType, fiel
 	defer raw.Release()
 	require.NoError(t, raw.Load(ctx))
 
-	validate := func(predicate *planpb.Expr) error {
-		plan, err := newNativePlan(collection, predicate)
-		if err == nil {
-			plan.Delete()
-		}
-		return err
-	}
 	controlInfo := proto.Clone(loadInfo).(*querypb.SegmentLoadInfo)
 	controlInfo.SegmentID = id + 1
 	controlInfo.IndexInfos = nil
@@ -206,20 +235,57 @@ func checkIndexedPredicates(t *testing.T, id int64, kind schemapb.DataType, fiel
 	isNull, err := planparserv2.ParseExpr(helper, "x is null", nil)
 	require.NoError(t, err)
 	require.Equal(t, []int64{0, 1, 2, 3, 4, 5, 6, 7}, retrieveNative(t, collection, control, isNull))
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			source, err := planparserv2.ParseExpr(helper, test.text, nil)
-			require.NoError(t, err)
-			candidate, err := builtin.Optimize(source, helper, validate)
-			require.NoError(t, err)
-			for name, plan := range map[string]*planpb.Expr{"original": source, "built-in": candidate} {
-				require.NotNil(t, plan, name)
-				require.Equal(t, test.trueRows, retrieveNative(t, collection, raw, plan), "%s raw true", name)
-				require.Equal(t, test.trueRows, retrieveNative(t, collection, segment, plan), "%s true", name)
-				negated := &planpb.Expr{Expr: &planpb.Expr_UnaryExpr{UnaryExpr: &planpb.UnaryExpr{Op: planpb.UnaryExpr_Not, Child: plan}}}
-				require.Equal(t, test.falseRows, retrieveNative(t, collection, raw, negated), "%s raw false", name)
-				require.Equal(t, test.falseRows, retrieveNative(t, collection, segment, negated), "%s false", name)
+	check := func(t *testing.T, test indexPredicate, indexed bool) {
+		t.Helper()
+		for _, polarity := range []struct {
+			query string
+			want  []int64
+		}{{test.text, test.trueRows}, {"not (" + test.text + ")", test.falseRows}} {
+			plans := indexPlans(t, collection, helper, polarity.query)
+			if test.requireRewrite && polarity.query == test.text {
+				require.False(t, proto.Equal(plans["disabled"], plans["enabled"]), polarity.query)
 			}
+			for name, plan := range plans {
+				require.Equal(t, polarity.want, retrieveNative(t, collection, raw, plan), "%s raw: %s", name, polarity.query)
+				if indexed {
+					require.Equal(t, polarity.want, retrieveNative(t, collection, segment, plan), "%s index: %s", name, polarity.query)
+				}
+			}
+		}
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) { check(t, test, true) })
+	}
+	if schema.Fields[3].ElementType == schemapb.DataType_Float {
+		// An element index does not store positions. Empty arrays have no
+		// first element and pass neither polarity, unlike containment.
+		t.Run("subscript scan", func(t *testing.T) {
+			check(t, indexPredicate{"subscript", "x[0] in [1.00000001, 2]", []int64{0, 2, 3}, []int64{4, 7}, true}, false)
 		})
 	}
+}
+
+func indexPlans(t *testing.T, collection *segcore.CCollection, helper *typeutil.SchemaHelper, query string) map[string]*planpb.Expr {
+	t.Helper()
+	source, err := planparserv2.ParseExpr(helper, query, nil)
+	require.NoError(t, err)
+	before := proto.Clone(source)
+	candidate, err := builtin.Optimize(source, helper, func(predicate *planpb.Expr) error {
+		plan, err := newNativePlan(collection, predicate)
+		if err == nil {
+			plan.Delete()
+		}
+		return err
+	})
+	require.NoError(t, err)
+	require.NotNil(t, candidate)
+	require.True(t, proto.Equal(before, source))
+	serving := &paramtable.Get().ProxyCfg.EnablePredicateOptimization
+	old := serving.SwapTempValue("true")
+	defer serving.SwapTempValue(old)
+	served, err := planparserv2.ParseExpr(helper, query, nil)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(candidate, served), query)
+	t.Logf("%s: changed=%t", query, !proto.Equal(source, served))
+	return map[string]*planpb.Expr{"disabled": source, "enabled": served}
 }
